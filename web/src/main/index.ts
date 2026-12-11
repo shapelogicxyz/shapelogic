@@ -132,6 +132,9 @@ import {
 import { appDataDir, CacheFolderManager, systemCacheDir } from './cache-folder.ts';
 import { OffloadFolderManager } from './offload-folder.ts';
 import { CacheLinks, sweepOther } from './cache-files.ts';
+import type { InUse } from './cache-files.ts';
+import { CacheRuns } from './cache-runs.ts';
+import { CLOSING } from './search-folders.ts';
 import { cliLink, findCli } from './cli-tool.ts';
 import {
   DIAGNOSTICS_LOG_LINES,
@@ -240,6 +243,43 @@ const hosts = new Map<number, EngineHost>();
 const engineStops = new EngineStops(() => {
   app.quit();
 });
+/** The sliding and stacking runs each window told under way (the cache manager's running searches). */
+const cacheRuns = new CacheRuns();
+
+/**
+ * What the windows' running solves use now, asked of their engines (the
+ * last check before a search's files are deleted: a run the window has
+ * not told yet counts too): each problem's searches in use
+ * (solve.searchFolders) and their folders in offload folders, of every
+ * engine with a solve active. While the engine of a window that closed is
+ * still ending, its solves pause and write their folders, which no window
+ * tells any more: nothing of a search is deleted then.
+ */
+async function foldersInUse(): Promise<InUse> {
+  if (engineStops.size > 0) {
+    return { refused: CLOSING };
+  }
+  const each = await Promise.all(
+    [...hosts.values()]
+      .filter((h) => h.status.state === 'running')
+      .map(async (h) => {
+        const doc = await h.call('document.get').catch(() => null);
+        if (doc?.solving !== true) {
+          return [];
+        }
+        const found = await Promise.all(
+          doc.problems.map((p) =>
+            h.call('solve.searchFolders', { problem: p.id }).catch(() => null),
+          ),
+        );
+        return found.flatMap(
+          (r) =>
+            r?.searches.filter((x) => x.inUse).flatMap((x) => [x.folder, ...x.offloaded]) ?? [],
+        );
+      }),
+  );
+  return { folders: each.flat() };
+}
 let store: StateStore;
 /** The app's log (app-log.ts), made at the start. */
 let appLog: AppLog;
@@ -1042,6 +1082,8 @@ function createWindow(first?: AppCommand): void {
     servers.delete(id);
     hosts.delete(id);
     owners.release(id);
+    // its runs are its engine's, which pauses them as it ends (engineStops)
+    cacheRuns.forget(id);
     // a copy the window left (not answered, or not saved) stays for the next window
     rescue.release(id);
     void cache.forget(contents);
@@ -1455,6 +1497,23 @@ void app.whenReady().then(async () => {
     cache,
     offload,
     cacheLinks: new CacheLinks(app.getPath('userData')),
+    cacheRuns,
+    foldersInUse,
+    contents: (window) => {
+      const c = windows.get(window)?.win.webContents;
+      return c === undefined || c.isDestroyed() ? null : c;
+    },
+    raise: (window) => {
+      const x = windows.get(window);
+      // the tests' windows stay hidden (security.ts's showWindow)
+      if (x === undefined || x.win.isDestroyed() || env.background === true) {
+        return;
+      }
+      if (x.win.isMinimized()) {
+        x.win.restore();
+      }
+      x.win.focus();
+    },
     backups,
     log: appLog,
     background: env.background === true,

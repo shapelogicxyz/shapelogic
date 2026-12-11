@@ -237,6 +237,136 @@ export type OffloadChoice =
 export type CacheItemKind = 'sliding' | 'stacking' | 'rescue' | 'other';
 
 /**
+ * What state an item is in, which the cache manager says of every item in
+ * words (renderer/shell/cache-text.ts), so that no line stands for "idle"
+ * by having no label: a running solve uses it (`solving`), a paused search
+ * (`paused`), one cut by Free Disk and Continue (`switching`), the search a
+ * switch was made from (`kept`, or `goes` while the new search names it as
+ * to be deleted by itself), a search never saved (`notSaved`), an import or
+ * a switch cut short (`cutShort`), a deletion cut short (`deleting`), what
+ * nothing uses (`leftover`), the rescue copy (`recovery`).
+ */
+export type CacheItemState =
+  | 'solving'
+  | 'paused'
+  | 'switching'
+  | 'kept'
+  | 'goes'
+  | 'notSaved'
+  | 'cutShort'
+  | 'deleting'
+  | 'leftover'
+  | 'recovery';
+
+/**
+ * A run of a sliding or stacking problem under way in a window, as the
+ * window tells it (renderer/solver/cache-links.ts, `sl:cache-runs`): the
+ * main process names the items it uses after it, marks them running, and
+ * asks that window to abort it before they are deleted.
+ */
+export interface CacheRun {
+  /** The problem's id in the window's engine: what an abort or Show Solve names. */
+  problem: string;
+  kind: 'sliding' | 'stacking';
+  /** The puzzle's file, or null for a puzzle without one (the main process keeps only a file the window was handed). */
+  path: string | null;
+  /** The name the window's top bar shows the puzzle by. */
+  name: string;
+  /** The problem's name (its label when it has none). */
+  problemName: string;
+  /**
+   * The folders it uses (solve.searchFolders' searches in use, with their
+   * folders in offload folders), full paths; none while it starts (a
+   * search names its folder as it begins).
+   */
+  folders: string[];
+  /** When the window first saw it running (ms since 1970). */
+  since: number;
+  /** The problem's time used, its earlier runs' included (ms). */
+  usedMs: number;
+  /** How many moves deep its search is (0 when not known). */
+  moves: number;
+  /** What it does now, in words ("move 179, 42% expanded"); '' when not told. */
+  doing: string;
+}
+
+/** The most runs a window tells, and the most folders a run names. */
+const MAX_RUNS = 100;
+const MAX_RUN_FOLDERS = 1000;
+
+/** Whether a value is a window's runs (the main process checks what the renderer sends). */
+export function isCacheRuns(v: unknown): v is CacheRun[] {
+  if (!Array.isArray(v) || v.length > MAX_RUNS) {
+    return false;
+  }
+  const text = (x: unknown, max = 1000): boolean => typeof x === 'string' && x.length <= max;
+  const count = (x: unknown): boolean => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  return v.every((r: unknown) => {
+    if (typeof r !== 'object' || r === null) {
+      return false;
+    }
+    const x = r as Record<string, unknown>;
+    return (
+      text(x.problem) &&
+      x.problem !== '' &&
+      (x.kind === 'sliding' || x.kind === 'stacking') &&
+      (x.path === null || (text(x.path, 4096) && x.path !== '')) &&
+      text(x.name) &&
+      text(x.problemName) &&
+      Array.isArray(x.folders) &&
+      x.folders.length <= MAX_RUN_FOLDERS &&
+      x.folders.every((f) => text(f, 4096) && f !== '') &&
+      count(x.since) &&
+      count(x.usedMs) &&
+      count(x.moves) &&
+      text(x.doing)
+    );
+  });
+}
+
+/**
+ * The run an item is used by, as the main process tells the window that
+ * asked for the list (main/cache-runs.ts): the run's window, the problem
+ * there, and what the cache manager says of it.
+ */
+export interface CacheItemRun {
+  /** The main process's id of the window it runs in. */
+  window: number;
+  /** It runs in the window that asked for the list. */
+  here: boolean;
+  /** The problem's id in that window's engine. */
+  problem: string;
+  /** The puzzle as the item's title names it (its file's name, or the name it is shown by), and the problem's name. */
+  puzzle: string;
+  problemName: string;
+  /** Its search has no file on the disk yet (starting, or held in memory so far): the item is the run alone. */
+  starting: boolean;
+  since: number;
+  usedMs: number;
+  moves: number;
+  doing: string;
+}
+
+/** What the main process asks of a window for the cache manager (`sl:cache-request`). */
+export type CacheRequest =
+  /** Abort and Delete: abort this problem's run without asking, answer `cacheAborted` once it has ended. */
+  | { kind: 'abort'; token: number; problem: string }
+  /** Show Solve: show this problem in the Solver tab. */
+  | { kind: 'show'; problem: string };
+
+/** Whether a message from the main process is a cache request. */
+export function isCacheRequest(v: unknown): v is CacheRequest {
+  if (typeof v !== 'object' || v === null) {
+    return false;
+  }
+  const r = v as Record<string, unknown>;
+  if (typeof r.problem !== 'string' || r.problem === '') {
+    return false;
+  }
+  return r.kind === 'show' || (r.kind === 'abort' && Number.isInteger(r.token));
+}
+
+/**
  * One item of View ▸ Manage Cache and Autosave Files (main/cache-files.ts):
  * one thing the user would name, which may be several files or folders
  * (the saved searches of a problem's starts, the rescue copy and its
@@ -270,6 +400,10 @@ export interface CacheItem {
   moreFiles: number;
   /** Its folders, full paths (a search's as solve.searchFolders names them): which problem it is. */
   folders: string[];
+  /** What state it is in (`solving` while a running solve uses it). */
+  state: CacheItemState;
+  /** The running solve that uses it; null when none does. */
+  run: CacheItemRun | null;
 }
 
 /** What a window tells of the search folders its problem saved (solve.searchFolders). */
@@ -918,6 +1052,17 @@ export interface AppChannels {
   'sl:cache-items-start': { kind: 'invoke'; args: []; result: CacheItem[] | null };
   'sl:cache-delete': { kind: 'invoke'; args: [id: string]; result: CacheDeleteResult | null };
   'sl:cache-link': { kind: 'send'; args: [link: CacheLink] };
+  // the running searches (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2)
+  'sl:cache-items-update': { kind: 'invoke'; args: []; result: CacheItem[] | null };
+  'sl:cache-runs': { kind: 'send'; args: [runs: CacheRun[]] };
+  'sl:cache-abort-delete': {
+    kind: 'invoke';
+    args: [id: string];
+    result: CacheDeleteResult | null;
+  };
+  'sl:cache-show': { kind: 'send'; args: [window: number, problem: string] };
+  'sl:cache-request': { kind: 'event'; args: [request: CacheRequest] };
+  'sl:cache-aborted': { kind: 'send'; args: [token: number, ended: boolean] };
   // the offload folder (decision 0050), and what the cache folder takes of its disk
   'sl:offload-folder': { kind: 'invoke'; args: []; result: OffloadFolderInfo | null };
   'sl:offload-choose': { kind: 'invoke'; args: [off: boolean]; result: OffloadChoice | null };
@@ -1015,6 +1160,12 @@ export const APP_CHANNELS = {
   'sl:cache-items-start': 'invoke',
   'sl:cache-delete': 'invoke',
   'sl:cache-link': 'send',
+  'sl:cache-items-update': 'invoke',
+  'sl:cache-runs': 'send',
+  'sl:cache-abort-delete': 'invoke',
+  'sl:cache-show': 'send',
+  'sl:cache-request': 'event',
+  'sl:cache-aborted': 'send',
   'sl:offload-folder': 'invoke',
   'sl:offload-choose': 'invoke',
   'sl:cache-use': 'invoke',
@@ -1163,10 +1314,30 @@ export interface SlApp {
    * gets them, every other ask an empty list (null where there is none).
    */
   cacheItemsAtStart(): Promise<CacheItem[] | null>;
-  /** Deletes a cache item's files (refused while a solve runs, for a search's). */
+  /**
+   * The same, listed again for the cache manager's update while it is open:
+   * only the folders running solves use (and used at the last listing) are
+   * walked again, the others' files and sizes as they were.
+   */
+  cacheItemsUpdate(): Promise<CacheItem[] | null>;
+  /** Deletes a cache item's files (refused while a running solve uses them: abortAndDeleteCacheItem). */
   deleteCacheItem(id: string): Promise<CacheDeleteResult>;
+  /**
+   * Abort and Delete: the window running the solve that uses the item is
+   * asked to abort it, its end waited for (within the engine's grace),
+   * then the item's files deleted; a solve that does not end leaves them.
+   */
+  abortAndDeleteCacheItem(id: string): Promise<CacheDeleteResult>;
   /** These search folders belong to this puzzle and problem: the cache manager names them so. */
   linkCacheFolders(link: CacheLink): void;
+  /** The window's runs of sliding and stacking problems under way, all of them (none: an empty list). */
+  tellCacheRuns(runs: CacheRun[]): void;
+  /** Show Solve: the window running this problem brought forward at its Solver tab. */
+  showCacheSolve(window: number, problem: string): void;
+  /** Listens to what the main process asks of the window for the cache manager; returns the unsubscribe. */
+  onCacheRequest(handler: (request: CacheRequest) => void): () => void;
+  /** The answer to an abort request: whether the problem's run has ended. */
+  cacheAborted(token: number, ended: boolean): void;
   /**
    * Before a write of the puzzle file at `path` (the window's own, or a
    * Save As's): the file as it is now kept as a `before` backup when it

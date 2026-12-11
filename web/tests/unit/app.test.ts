@@ -37,6 +37,8 @@ import {
   isFileKind,
   isMenuState,
   isCacheLink,
+  isCacheRequest,
+  isCacheRuns,
   isRescueInfo,
   rescueInfoOf,
   OPEN_KINDS,
@@ -1142,6 +1144,39 @@ describe('the bridge’s checks', () => {
     expect(isCacheLink({ folders: [''], path: null, name: 'x', problem: 'P1' })).toBe(false);
     expect(isCacheLink({ folders: ['/a'], path: '', name: 'x', problem: 'P1' })).toBe(false);
     expect(isCacheLink({ folders: '/a', path: null, name: 'x', problem: 'P1' })).toBe(false);
+  });
+
+  it('checks the runs a window tells, and the cache manager’s requests to a window (F.2)', () => {
+    const r = {
+      problem: 'P1',
+      kind: 'sliding',
+      path: null,
+      name: 'x',
+      problemName: 'Main',
+      folders: ['/c/slide-1'],
+      since: 1,
+      usedMs: 0,
+      moves: 0,
+      doing: '',
+    };
+    expect(isCacheRuns([])).toBe(true);
+    expect(isCacheRuns([r, { ...r, kind: 'stacking', path: '/p/a.xmpuzzle' }])).toBe(true);
+    expect(isCacheRuns(r)).toBe(false);
+    expect(isCacheRuns([{ ...r, problem: '' }])).toBe(false);
+    expect(isCacheRuns([{ ...r, kind: 'assembly' }])).toBe(false);
+    expect(isCacheRuns([{ ...r, path: '' }])).toBe(false);
+    expect(isCacheRuns([{ ...r, folders: [''] }])).toBe(false);
+    expect(isCacheRuns([{ ...r, since: -1 }])).toBe(false);
+    expect(isCacheRuns([{ ...r, usedMs: Number.NaN }])).toBe(false);
+    expect(isCacheRuns([{ ...r, doing: 3 }])).toBe(false);
+    expect(isCacheRuns(Array.from({ length: 101 }, () => r))).toBe(false);
+    expect(isCacheRequest({ kind: 'abort', token: 3, problem: 'P1' })).toBe(true);
+    expect(isCacheRequest({ kind: 'show', problem: 'P1' })).toBe(true);
+    expect(isCacheRequest({ kind: 'abort', problem: 'P1' })).toBe(false);
+    expect(isCacheRequest({ kind: 'abort', token: 1.5, problem: 'P1' })).toBe(false);
+    expect(isCacheRequest({ kind: 'show', problem: '' })).toBe(false);
+    expect(isCacheRequest({ kind: 'delete', problem: 'P1' })).toBe(false);
+    expect(isCacheRequest(null)).toBe(false);
   });
 });
 

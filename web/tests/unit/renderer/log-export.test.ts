@@ -54,6 +54,8 @@ const item = (kind: CacheItem['kind'], title: string, bytes: number): CacheItem 
   files: [],
   moreFiles: 0,
   folders: [],
+  state: kind === 'rescue' ? 'recovery' : 'paused',
+  run: null,
 });
 
 describe('the notice of the cache files at the start', () => {

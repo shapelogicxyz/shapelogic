@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* cache-files.ts's rules (cleanup item 13.1): after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win; each area's density overrides follow its base rules here. Compact, as styles.css. */
+/* cache-files.ts's rules (cleanup item 13.1): after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win; each area's density overrides follow its base rules here. Compact, as styles.css. Every item's state is a badge (cache-text.ts); a running search's, Solving now, is the accent one with its activity mark, which stands still under reduced motion (the words stay). */
 .cfm .cf-list{height:calc(5 * (40px + 2 * var(--fs)) + 6px);flex:none;overflow:auto;border:1px solid var(--line2);border-radius:8px;background:var(--panel2);padding:2px}
 .cfm .cf-list:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .cf-row{display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:calc(40px + 2 * var(--fs));box-sizing:border-box;padding:3px 10px;border-radius:6px;cursor:pointer;user-select:none}
@@ -8,13 +8,28 @@
 .cf-row .cf-t{font-size:calc(13px + var(--fs));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cf-row .cf-m{font-size:calc(11.5px + var(--fs));color:var(--muted)}
 .cf-row[aria-selected="true"] .cf-m{color:rgba(255,255,255,.85)}
+.cf-row.run{box-shadow:inset 3px 0 0 var(--accent)}
+.cf-row[aria-selected="true"].run{box-shadow:none}
+.cf-st{display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:9px;background:var(--line);color:var(--text);font-size:calc(10.5px + var(--fs));font-weight:600;line-height:1.7;white-space:nowrap;vertical-align:1px}
+.cf-st.run{background:var(--accentFill);color:#fff}
+.cf-row[aria-selected="true"] .cf-st{background:rgba(255,255,255,.22);color:#fff}
+.cf-row[aria-selected="true"] .cf-st.run{background:#fff;color:var(--accent)}
+.cf-spin{display:inline-block;flex:none;width:.8em;height:.8em;box-sizing:border-box;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:cf-spin 1s linear infinite}
+@keyframes cf-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.cf-spin{animation:none}}
+.cfm .cb p.cf-note{margin:0 0 6px;color:var(--text);font-size:calc(12px + var(--fs))}
+.cfm .cb p.cf-note:empty{display:none}
 .cf-empty,.cf-none{padding:18px 12px;color:var(--muted);text-align:center}
 .cfm .cf-total{margin:4px 2px 8px;font-size:calc(11.5px + var(--fs));min-height:1.2em}
 .cfm .cb p.cf-err{color:var(--danger);margin:0 0 8px}
 .cf-detail{min-height:300px;border-top:1px solid var(--line);padding-top:10px}
 .cf-head{display:flex;align-items:flex-start;gap:12px;margin:0 0 4px}
 .cf-head h4{flex:1;min-width:0;margin:3px 0 0;font-size:calc(14px + var(--fs));overflow-wrap:anywhere}
+.cf-head h4.run{color:var(--accent)}
+.cf-head h4.run .cf-spin{margin-right:7px;vertical-align:-1px}
+.cf-head .cf-st{margin-top:4px}
 .cf-dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 14px;margin:0 0 10px;font-size:calc(13px + var(--fs))}
+.cf-dl>.cf-r{display:contents}
 .cf-dl dt{color:var(--muted);font-weight:600}
 .cf-dl dd{margin:0;min-width:0;overflow-wrap:anywhere;user-select:text}
 .cf-dl code{font:calc(12px + var(--fs)) ui-monospace,Menlo,monospace}

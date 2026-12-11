@@ -143,13 +143,44 @@ than by file name: "Paused sliding solve of Block 15.xmpuzzle, Main", say,
 or "Crash recovery copy of Untitled". Each item can be several files: the
 saved searches of all the starts of one sliding problem are one item.
 
+Every item says what state it is in, in a label beside its size:
+**Paused** (Continue carries it on), **Not saved** (left by a crash),
+**Being switched**, **Crash recovery**, **Leftover** and so on.
+
 Select an item to see below the list what it is, the disk space it takes,
 the puzzle file and problem it belongs to, when it was made and last
 written, and every file it is, by its full path. **Delete…** removes it
-from the disk after asking. Searches can't be deleted while a solve is
-running. A paused solve whose search you delete is no longer paused: the
-Solver tab says **Search aborted. Previous search progress was deleted.**,
-and **Solve** searches again from the beginning. **Refresh** lists the files again.
+from the disk after asking. A paused solve whose search you delete is no
+longer paused: the Solver tab says **Search aborted. Previous search
+progress was deleted.**, and **Solve** searches again from the beginning.
+**Refresh** lists the files again.
+
+### A search that is running
+
+A sliding or stacking solve's search is in the list as soon as you press
+**Solve**, at the top, labeled **Solving now** in the accent color with a
+turning mark, in any ShapeLogic window: "in another window" when another
+window runs it. Until the search writes its first file the line says
+**Starting** (or **No files yet** while a small search is held in memory).
+While the window is open its size and "written now" or "written 5 s ago"
+follow the search every few seconds, with "growing" while it grows; the
+details say the move under way ("Move 179, 42% expanded") and the time
+used. The selection and the details you are reading stay where they are.
+
+- **Show Solve** shows that solve on the Solver tab of the window running
+  it.
+- **Abort and Delete…** asks first (**Cancel** is the default), then
+  aborts that solve, waits for it to stop and deletes its files. Its moves
+  so far are lost. Other solves, in that window or others, go on. A solve
+  that doesn't stop within 10 seconds keeps its files, and the window says
+  so.
+
+When a solve ends while the window is open, the line below the list says
+so ("The solve of … paused: its search is kept, and Continue carries it
+on"), and the item becomes the paused search, or goes. Items no running
+solve uses can be deleted while solves run. While a window that was
+closed is still pausing its solves, searches can't be deleted for a
+moment.
 
 For a paused sliding or stacking solve, **Open**, beside **Delete…**, opens
 its puzzle file in this window (asking about unsaved changes first) and

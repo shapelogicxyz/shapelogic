@@ -4,104 +4,61 @@
 // original): what solves, pauses, the crash recovery journal and crashes
 // left in the cache folder and the app's data folder, one item for each
 // thing a person would name (main/cache-files.ts names them and lists their
-// files). The list is on top, the newest first; below it the selected
-// item's details: what it is, the disk space it takes, the puzzle file and
-// problem it belongs to, when it was made and last written, every file by
-// its full path, and Delete beside its title, which asks first. A paused
-// search's Open, left of Delete, opens its puzzle file in this window at the
-// Solver tab, its problem shown (Files.openSearch); a file no longer there
-// says where it was and offers Update File Location (the file chosen where
-// it is now, opened so: the window links the search to it again) or Delete
-// Search. Refresh lists it again. The renderer deletes an item by its id;
-// the main process finds its files.
+// files), and the searches running solves write now, in any window
+// (main/cache-runs.ts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2).
+// The list is on top, the running searches first, then the newest first;
+// below it the selected item's details: what it is, the disk space it
+// takes, the puzzle file and problem it belongs to, when it was made and
+// last written, every file by its full path, and Delete beside its title,
+// which asks first. Every item says its state in words (cache-text.ts): a
+// running search's Solving now badge, in the accent color with an activity
+// mark, its size growing and its last write "now" or "5 s ago", stands
+// apart from the paused and unsaved ones. While the window is open the
+// list is updated every few seconds (only what running solves write is
+// walked again), the selection, the list's scroll and the details shown
+// kept: only the parts of the details that changed are drawn again. A run
+// that ends is said in the window's status line.
+//
+// A paused search's Open, left of Delete, opens its puzzle file in this
+// window at the Solver tab, its problem shown (Files.openSearch); a file no
+// longer there says where it was and offers Update File Location (the file
+// chosen where it is now, opened so: the window links the search to it
+// again) or Delete Search. A running search's buttons are Show Solve (the
+// window running it brought forward at its Solver) and Abort and Delete…,
+// which asks first and then has the main process abort that solve in its
+// window and delete the files once it has ended. Refresh lists it again.
+// The renderer deletes an item by its id; the main process finds its files.
 
 import './cache-files.css';
 import type { SlApp, CacheItem } from '../../engine/app-bridge.ts';
 import { cacheDeleted } from './cache-events.ts';
-import { itemMeta, sizeText, when } from './cache-text.ts';
+import {
+  deleteQuestion,
+  detailHtml,
+  detailParts,
+  detailTitle,
+  endedNote,
+  followSelection,
+  listHtml,
+  runKey,
+  sizeText,
+  totalHtml,
+} from './cache-text.ts';
+import type { Growth, Shown } from './cache-text.ts';
 import { askChoice, closeDialog, openDialog } from './dialog.ts';
-import { esc } from './dom.ts';
 import { flash, reportError } from './status.ts';
 import { listKeys } from './widgets.ts';
 
 const ID = 'cacheFiles';
 
-/** What the dialog needs of the window's files: Open (files.ts). */
+/** How often the list is updated while the window is open (ms). */
+export const UPDATE_MS = 5000;
+
+/** What the dialog needs of the window: Open (files.ts) and Show Solve (the Solver). */
 export interface CacheFilesHost {
   openSearch(path: string, folders: readonly string[]): Promise<boolean>;
-}
-
-/** A paused search's Open: its puzzle file opened at the Solver; off when the file is not known. */
-function openHtml(item: CacheItem): string {
-  if (item.kind !== 'sliding' && item.kind !== 'stacking') {
-    return '';
-  }
-  const tip =
-    item.puzzle !== null
-      ? `Open ${item.puzzle} and show this search’s problem in the Solver`
-      : item.puzzleName !== null
-        ? 'Its puzzle was never saved to a file'
-        : 'Its puzzle file is not known';
-  return `<button class="btn sm" data-act="open" title="${esc(tip)}"${item.puzzle === null ? ' disabled' : ''}>Open</button>`;
-}
-
-function rowHtml(item: CacheItem, selected: boolean): string {
-  return `<div class="cf-row" role="option" id="cf-${esc(item.id)}" data-id="${esc(item.id)}" aria-selected="${String(selected)}"><span class="cf-t">${esc(item.title)}</span><span class="cf-m">${esc(itemMeta(item))}</span></div>`;
-}
-
-function listHtml(items: readonly CacheItem[], selected: string | null): string {
-  if (items.length === 0) {
-    return `<div class="cf-empty">Nothing here: no paused sliding or stacking solves, unfinished searches or crash recovery copies.</div>`;
-  }
-  return items.map((i) => rowHtml(i, i.id === selected)).join('');
-}
-
-function totalHtml(items: readonly CacheItem[]): string {
-  if (items.length === 0) {
-    return '';
-  }
-  const bytes = items.reduce((n, i) => n + i.bytes, 0);
-  return `${items.length === 1 ? '1 item' : `${String(items.length)} items`}, ${esc(sizeText(bytes))} in all`;
-}
-
-function puzzleHtml(item: CacheItem): string {
-  if (item.puzzle !== null) {
-    return `<code>${esc(item.puzzle)}</code>`;
-  }
-  if (item.puzzleName !== null) {
-    return `${esc(item.puzzleName)} <span class="mute">(not saved to a file)</span>`;
-  }
-  return item.kind === 'other'
-    ? '<span class="mute">None</span>'
-    : '<span class="mute">Not known: made by a version of ShapeLogic before this one recorded it</span>';
-}
-
-function detailHtml(item: CacheItem | undefined): string {
-  if (item === undefined) {
-    return `<div class="cf-none">Select an item above to see its details.</div>`;
-  }
-  const n = item.files.length + item.moreFiles;
-  const files =
-    item.files.map((f) => `<div>${esc(f)}</div>`).join('') +
-    (item.moreFiles > 0
-      ? `<div class="mute">and ${String(item.moreFiles)} more in the same folders</div>`
-      : '');
-  const problem =
-    item.kind === 'sliding' || item.kind === 'stacking'
-      ? `<dt>Problem</dt><dd>${item.problem === null ? '<span class="mute">Not known</span>' : esc(item.problem)}</dd>`
-      : '';
-  return (
-    `<div class="cf-head"><h4>${esc(item.title)}</h4>${openHtml(item)}<button class="btn danger sm" data-act="delete" title="Delete these files from the disk">Delete…</button></div>` +
-    `<p>${esc(item.about)}</p>` +
-    `<dl class="cf-dl">` +
-    `<dt>Disk space</dt><dd>${esc(sizeText(item.bytes))}${item.bytes >= 1000 ? ` <span class="mute">(${item.bytes.toLocaleString()} bytes)</span>` : ''}</dd>` +
-    `<dt>Puzzle file</dt><dd>${puzzleHtml(item)}</dd>` +
-    problem +
-    `<dt>Created</dt><dd>${esc(when(item.created))}</dd>` +
-    `<dt>Last modified</dt><dd>${esc(when(item.modified))}</dd>` +
-    `<dt>${n === 1 ? 'File' : `Files (${n.toLocaleString()})`}</dt><dd><div class="cf-files">${files}</div></dd>` +
-    `</dl>`
-  );
+  /** Show Solve of a solve in this window: the Solver tab at its problem. */
+  showSolve(problem: string): void;
 }
 
 /** The dialog's state and its parts. */
@@ -112,6 +69,15 @@ class CacheFilesView {
   private items: CacheItem[] = [];
   private selected: string | null = null;
   private busy = false;
+  private updating = false;
+  private timer: number | null = null;
+  /** Each run's bytes at the last listing, and how they changed then, by its key (runKey). */
+  private bytes = new Map<string, number>();
+  private growth = new Map<string, Growth>();
+  /** The runs this window aborted with Abort and Delete: their end is said by the deletion. */
+  private readonly aborted = new Set<string>();
+  /** The details' parts shown, by key, in order. */
+  private parts: { key: string; html: string }[] = [];
 
   constructor(app: SlApp, host: CacheFilesHost, el: HTMLElement) {
     this.app = app;
@@ -142,6 +108,8 @@ class CacheFilesView {
         void this.remove();
       } else if (act === 'open') {
         void this.open();
+      } else if (act === 'show') {
+        this.showSolve();
       }
     });
   }
@@ -160,7 +128,35 @@ class CacheFilesView {
     e.hidden = text === null;
   }
 
-  /** Lists the items again, keeping the selection while its item is there. */
+  /** The window's status line: a run that ended, an abort under way. */
+  private note(text: string): void {
+    this.part('.cf-note').textContent = text;
+  }
+
+  /** No delete or Open under way (a method: read anew after an await). */
+  private idle(): boolean {
+    return !this.busy;
+  }
+
+  private shown(): Shown {
+    return { now: Date.now(), growth: this.growth };
+  }
+
+  /** The updates every few seconds, from now until the dialog closes (`stop`). */
+  start(): void {
+    this.timer ??= window.setInterval(() => {
+      void this.update();
+    }, UPDATE_MS);
+  }
+
+  stop(): void {
+    if (this.timer !== null) {
+      window.clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  /** Lists the items again, every folder walked again (Refresh), keeping the selection while its item is there. */
   async refresh(): Promise<void> {
     this.error(null);
     try {
@@ -170,21 +166,139 @@ class CacheFilesView {
     }
   }
 
-  /** Shows these items. */
-  show(items: CacheItem[]): void {
-    this.items = items;
-    if (!items.some((i) => i.id === this.selected)) {
-      this.selected = items[0]?.id ?? null;
+  /** The update: listed again, only what running solves write walked again; none while a delete is under way. */
+  async update(): Promise<void> {
+    if (this.busy || this.updating) {
+      return;
     }
+    this.updating = true;
+    try {
+      const items = await this.app.cacheItemsUpdate();
+      // a delete begun meanwhile shows its own list
+      if (items !== null && this.idle()) {
+        this.show(items);
+      }
+    } catch {
+      // the next update tries again; Refresh says why
+    } finally {
+      this.updating = false;
+    }
+  }
+
+  /** How each run's size changed since the listing before. */
+  private measure(items: readonly CacheItem[]): void {
+    const now = new Map<string, number>();
+    for (const i of items) {
+      const k = runKey(i);
+      if (k !== null && i.run?.starting !== true) {
+        now.set(k, (now.get(k) ?? 0) + i.bytes);
+      }
+    }
+    const growth = new Map<string, Growth>();
+    for (const [k, b] of now) {
+      const before = this.bytes.get(k);
+      growth.set(
+        k,
+        before === undefined || before === b ? null : b > before ? 'growing' : 'shrinking',
+      );
+    }
+    this.bytes = now;
+    this.growth = growth;
+  }
+
+  /** The runs shown before that are no longer: said in the status line (not those this window aborted). */
+  private noteEnded(before: readonly CacheItem[], items: readonly CacheItem[]): void {
+    const going = new Map<string, CacheItem>();
+    for (const was of before) {
+      const k = runKey(was);
+      if (k !== null && !going.has(k) && !items.some((i) => runKey(i) === k)) {
+        going.set(k, was);
+      }
+    }
+    const said: string[] = [];
+    for (const [k, was] of going) {
+      if (this.aborted.delete(k)) {
+        continue;
+      }
+      const now = items.find((i) => i.folders.some((f) => was.folders.includes(f)));
+      said.push(endedNote(was, now));
+    }
+    if (said.length > 0) {
+      this.note(said.join(' '));
+    }
+  }
+
+  /**
+   * Shows these items: the selection kept on its item (followed to the
+   * item holding its folders, a running search's grouped anew as it
+   * saves), the list's scroll where it was, and only the parts of the
+   * details that changed drawn again.
+   */
+  show(items: CacheItem[]): void {
+    const before = this.items;
+    const prev = before.find((i) => i.id === this.selected);
+    this.measure(items);
+    this.noteEnded(before, items);
+    this.items = items;
+    this.selected = followSelection(prev, items);
+    const shown = this.shown();
     const list = this.part('.cf-list');
-    list.innerHTML = listHtml(items, this.selected);
+    const top = list.scrollTop;
+    list.innerHTML = listHtml(items, this.selected, shown);
+    list.scrollTop = top;
     if (this.selected === null) {
       list.removeAttribute('aria-activedescendant');
     } else {
       list.setAttribute('aria-activedescendant', `cf-${this.selected}`);
     }
     this.part('.cf-total').innerHTML = totalHtml(items);
-    this.part('.cf-detail').innerHTML = detailHtml(items.find((i) => i.id === this.selected));
+    this.detail(false);
+  }
+
+  /**
+   * The selected item's details: drawn whole (`whole`, or when its parts
+   * are not those shown), else only the parts that changed, the focus on
+   * a button and the file list's scroll kept.
+   */
+  private detail(whole: boolean): void {
+    const el = this.part('.cf-detail');
+    const shown = this.shown();
+    const item = this.items.find((i) => i.id === this.selected);
+    const parts = detailParts(item, shown);
+    const keys = (ps: readonly { key: string }[]): string => ps.map((p) => p.key).join(' ');
+    if (whole || keys(parts) !== keys(this.parts)) {
+      el.innerHTML = detailHtml(item, shown);
+      this.parts = parts;
+      return;
+    }
+    parts.forEach((p, i) => {
+      if (this.parts[i]?.html === p.html) {
+        return;
+      }
+      const node = el.querySelector<HTMLElement>(`[data-part="${p.key}"]`);
+      if (node === null) {
+        return;
+      }
+      const active = document.activeElement;
+      const act =
+        active instanceof HTMLElement && node.contains(active) ? active.dataset.act : undefined;
+      const top = node.querySelector('.cf-files')?.scrollTop;
+      const tpl = document.createElement('template');
+      tpl.innerHTML = p.html;
+      const fresh = tpl.content.firstElementChild;
+      if (fresh === null) {
+        return;
+      }
+      node.replaceWith(fresh);
+      const files = fresh.querySelector('.cf-files');
+      if (files !== null && top !== undefined) {
+        files.scrollTop = top;
+      }
+      if (act !== undefined) {
+        fresh.querySelector<HTMLElement>(`[data-act="${act}"]`)?.focus();
+      }
+    });
+    this.parts = parts;
   }
 
   private select(id: string): void {
@@ -200,7 +314,21 @@ class CacheFilesView {
       }
     }
     this.part('.cf-list').setAttribute('aria-activedescendant', `cf-${id}`);
-    this.part('.cf-detail').innerHTML = detailHtml(this.items.find((i) => i.id === id));
+    this.detail(true);
+  }
+
+  /** Show Solve: the solve's window brought forward at its Solver (this one: the dialog closes first). */
+  private showSolve(): void {
+    const run = this.items.find((i) => i.id === this.selected)?.run ?? null;
+    if (run === null) {
+      return;
+    }
+    if (run.here) {
+      closeDialog(ID);
+      this.host.showSolve(run.problem);
+    } else {
+      this.app.showCacheSolve(run.window, run.problem);
+    }
   }
 
   /**
@@ -216,7 +344,7 @@ class CacheFilesView {
     try {
       await this.refresh();
       const item = this.items.find((i) => i.id === this.selected);
-      if (item?.puzzle == null) {
+      if (item?.puzzle == null || item.run !== null) {
         return;
       }
       let path: string | null = item.puzzle;
@@ -257,43 +385,64 @@ class CacheFilesView {
     }
   }
 
+  /** Delete…: asked first; a running search's Abort and Delete aborts its solve first. */
   private async remove(): Promise<void> {
     const item = this.items.find((i) => i.id === this.selected);
     if (item === undefined || this.busy) {
       return;
     }
-    const n = item.files.length + item.moreFiles;
-    const answer = await askChoice(
-      'cacheFilesDelete',
-      'Delete from the disk?',
-      `${item.title}\n\n${n === 1 ? 'Its file' : `Its ${n.toLocaleString()} files`} (${sizeText(item.bytes)}) will be deleted. This cannot be undone.`,
-      [
-        { key: 'cancel', label: 'Cancel', default: true },
-        { key: 'delete', label: 'Delete', kind: 'danger' },
-      ],
-    );
+    const q = deleteQuestion(item);
+    const answer = await askChoice(q.id, q.title, q.text, [
+      { key: 'cancel', label: 'Cancel', default: true },
+      { key: 'delete', label: q.confirm, kind: 'danger' },
+    ]);
     if (answer === 'delete') {
       await this.deleteItem(item);
     }
   }
 
-  /** Deletes an item's files (the main process finds them by its id), the buttons off meanwhile. */
+  /**
+   * Deletes an item's files (the main process finds them by its id), the
+   * buttons off meanwhile; a running search's solve is aborted in its
+   * window first, its end waited for.
+   */
   private async deleteItem(item: CacheItem): Promise<void> {
     if (this.busy) {
       return;
     }
     this.busy = true;
+    this.error(null);
     const buttons = this.el.querySelectorAll<HTMLButtonElement>('button');
     buttons.forEach((b) => {
       b.disabled = true;
     });
+    const run = item.run;
+    const key = runKey(item);
     try {
-      const r = await this.app.deleteCacheItem(item.id);
+      if (run !== null) {
+        this.note(`Aborting the solve of ${run.puzzle}, ${run.problemName}…`);
+      }
+      const r =
+        run === null
+          ? await this.app.deleteCacheItem(item.id)
+          : await this.app.abortAndDeleteCacheItem(item.id);
       cacheDeleted();
       if (r.ok) {
+        if (key !== null) {
+          this.aborted.add(key);
+        }
         this.show(r.items);
-        flash(`Deleted: ${item.title} (${sizeText(item.bytes)} freed)`, 5000);
+        const freed = run?.starting === true ? '' : ` (${sizeText(item.bytes)} freed)`;
+        if (run === null) {
+          flash(`Deleted: ${item.title}${freed}`, 5000);
+        } else {
+          this.note(
+            `The solve of ${run.puzzle}, ${run.problemName} was aborted and its search deleted${freed}.`,
+          );
+          flash(`Aborted and deleted: ${detailTitle(item)}${freed}`, 5000);
+        }
       } else {
+        this.note('');
         this.error(r.error);
       }
     } catch (e) {
@@ -303,7 +452,11 @@ class CacheFilesView {
       this.el.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
         b.disabled = false;
       });
+      // the details' own buttons as the item has them (Open off without a puzzle file)
+      this.detail(true);
     }
+    // what is there now: a refusal's item shown as the run using it, a run that did not end
+    void this.update();
   }
 }
 
@@ -326,9 +479,10 @@ export async function openCacheFiles(app: SlApp, host: CacheFilesHost): Promise<
     title: 'Cache and autosave files',
     wide: true,
     body:
-      `<p>What paused sliding and stacking solves, the crash recovery journal and crashes left on the disk. Select one to see its files, or to delete it and free the space.</p>` +
+      `<p>What paused sliding and stacking solves, the crash recovery journal and crashes left on the disk, and the searches running solves write now. Select one to see its files, or to delete it and free the space.</p>` +
       `<div class="cf-list" role="listbox" tabindex="0" aria-label="Cache and autosave files" data-focus></div>` +
       `<div class="cf-total mute"></div>` +
+      `<p class="cf-note" role="status" aria-live="polite"></p>` +
       `<p class="cf-err" role="alert" hidden></p>` +
       `<div class="cf-detail" aria-live="polite"></div>`,
     buttons: [
@@ -346,8 +500,13 @@ export async function openCacheFiles(app: SlApp, host: CacheFilesHost): Promise<
   const el = document.getElementById(ID);
   if (el !== null) {
     view = new CacheFilesView(app, host, el);
-    // the list as it was asked for; Refresh asks again
+    // the list as it was asked for; updated while the window is open, Refresh asks again
     view.show(items);
+    view.start();
   }
-  await shown;
+  try {
+    await shown;
+  } finally {
+    view?.stop();
+  }
 }

@@ -102,8 +102,15 @@ export function demoApp(version: string): DemoApp {
     chooseOffloadFolder: () => Promise.resolve({ status: 'canceled' }),
     cacheItems: () => Promise.resolve(null),
     cacheItemsAtStart: () => Promise.resolve(null),
+    cacheItemsUpdate: () => Promise.resolve(null),
     deleteCacheItem: () => Promise.resolve({ ok: false, error: NOT_HERE }),
+    abortAndDeleteCacheItem: () => Promise.resolve({ ok: false, error: NOT_HERE }),
     linkCacheFolders: nothing,
+    // the demo refuses a search (engine-bridge.ts): no run uses a cache folder
+    tellCacheRuns: nothing,
+    showCacheSolve: nothing,
+    onCacheRequest: () => nothing,
+    cacheAborted: nothing,
     // no file is written, so no save backup is kept
     keepBeforeSave: () => Promise.resolve(null),
     backUpSave: () => Promise.resolve(null),

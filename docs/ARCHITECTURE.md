@@ -583,13 +583,14 @@ Files in `web/src/engine/`:
 Files in `web/src/main/`:
 - `app-ipc.ts`: `window.slApp`'s main side: `installAppIpc` over the groups in `ipc/`, `AppIpcHost` their interfaces joined.
 - `app-log.ts`: the app's log file (`logs/shapelogic.log`; one handle, a tick's lines written together), its rotation and the Log File Manager's pages; the engines' stderr and protocol problems in it.
-- `cache-files.ts`: View ▸ Manage Cache and Autosave Files: the items (the search a switch was made from an item apart from the search keeping only its newest moves, by their `state.bin` signatures, said to be deleted by itself while the new search's state names it, `sourceNamed`; a search cut by Free Disk and Continue, `BTSLSV10`, the problem's, "being switched"; a deletion of it cut short, `state.deleting`; a search's folders in offload folders part of its item, or one of their own when it is gone), `CacheLinks`.
+- `cache-files.ts`: View ▸ Manage Cache and Autosave Files: the items (the search a switch was made from an item apart from the search keeping only its newest moves, by their `state.bin` signatures, said to be deleted by itself while the new search's state names it, `sourceNamed`; a search cut by Free Disk and Continue, `BTSLSV10`, the problem's, "being switched"; a deletion of it cut short, `state.deleting`; a search's folders in offload folders part of its item, or one of their own when it is gone), every item's state (`CacheItemState`: paused, being switched, kept, deleted soon, not saved, cut short, being deleted, leftover, crash recovery), `CacheLinks`; the walks an update keeps for the folders no running solve writes (`WalkCache`); `deleteItem` refuses only an item a running solve uses (`InUse`, asked of the engines just before the files go: `usesAny`), and every search while a closed window's solves still end.
+- `cache-runs.ts`: the running searches in the cache manager (SLIDE-PAUSE-KEEP-WORK F.2): the runs each window tells (`CacheRuns`, by window, forgotten as it closes; an abort asked of a window and its answer, or none within the engine's grace), a run's one item of the items its folders are (`withRuns`: Solving now, first, its id `run:<window>/<problem>` from Solve on, with no files before its search wrote one), and Abort and Delete (`abortAndDelete`: the run aborted in its window, then every item holding one of its folders deleted).
 - `cache-folder.ts`: the cache folder (`CacheFolderManager`): the engines' `slideFolder` and `panexFolder`, moves and deletes.
 - `offload-folder.ts`: the offload folder (`OffloadFolderManager`, decision 0050): the engines' `slideOffloadFolder`, chosen or turned off, the folders used before (the cache manager lists them), `diskUse`.
 - `cli-tool.ts`: the command line tool the app ships, and its install.
 - `diagnostics.ts`: Help ▸ Copy Diagnostics: the report, the system checks on request.
 - `engine-hash.ts`: the engine's SHA-256 against `engine.sha256`.
-- `engine-host.ts`: `EngineHost`: one engine per window, restarted when it dies, its status told.
+- `engine-host.ts`: `EngineHost`: one engine per window, restarted when it dies, its status told; `STOP_GRACE_MS`, how long a stop (and Abort and Delete) waits for a run to end.
 - `engine-stops.ts`: `EngineStops`: the engines of closed windows until they have ended (their solves pause first); a quit waits for them, up to `QUIT_WAIT_MS`.
 - `engine-path.ts`: where the programs are (`programFile`, `builtProgram`, `findProgram`, `findEngine`): the `.exe` and `build/<preset>/{engine,cli}/` rule of the app, the tools and the tests.
 - `env.d.ts`: what electron-vite puts into the main process at build.
@@ -599,7 +600,7 @@ Files in `web/src/main/`:
 - `health.ts`: the "App Health" block logged at every start.
 - `index.ts`: Electron's main process: windows, hosts, IPC, menus, files the system opens, the app's scheme, the OS shutdown (powerMonitor's `shutdown`, Windows' `session-end`).
 - `ipc/backups.ts`: the save backups around a write of the puzzle file (only of a path the window may save to: handed it, and `PathOwners.mayWrite`), listed, read (its file and the file it is of granted for Restore; a record for the details, granting nothing), opened as a copy in a new window (`openCopy`, the file named by main from the id) and deleted by id; a backup handed to the window as a file to open told as one (`sl:backup-at`: its untitled copy's name and time).
-- `ipc/cache.ts`: the cache folder's choice and its disk's use; the offload folder's choice; the cache manager's items (the offload folders' with their searches), deletes and links.
+- `ipc/cache.ts`: the cache folder's choice and its disk's use; the offload folder's choice; the cache manager's items (the offload folders' with their searches; the update walking again only what running solves write), deletes, links, each window's runs under way, Abort and Delete (the abort asked of the run's window) and Show Solve (that window raised and told).
 - `ipc/cli.ts`: the command line tool's info, install and uninstall.
 - `ipc/engine.ts`: the window's engine: `sl:call`, the first document, Try Again, held commands, Copy and Save Diagnostics.
 - `ipc/files.ts`: the open, save and folder dialogs (`KINDS`), the export grants and writes, a dropped file's grant.
@@ -615,7 +616,7 @@ Files in `web/src/main/`:
 - `replace-file.ts`: `replaceFile`, `replaceFileSync`: the one way the main process replaces a file (a temporary file of its own, synced, renamed); `tempName`, `isTempOf`: those files' names (the log's compression streams into one).
 - `rescue.ts`: `RescueStore`, `RescueSlots`: the rescue copies (the window's engine writes and opens each one: `document.saveRescue`, `document.open` with `as`); the record keeps the engine's `base` (at most `MAX_RESCUE_BASE`), or else its `firstSave`, which the reopen gives back.
 - `save-backups.ts`: `SaveBackups`, the save backups in the app's data folder (`save-backups/<16 hex of the path>/`: `file.json`, each backup's bytes and record): kept around each write of a puzzle file (a `before` copy of a file not the newest backup; none for the same bytes), listed, read, deleted by id, swept at the start at 90 days (a broken record by its file's time; what is not a backup left alone); the same bytes judged by the newest backup's own bytes, never its record's digest; `writeRefusal`, no call writes into the folder or opens a file there as its own (without `as`); `copyOf`, such a file opened as a file is an untitled copy (its name and time), never backed up itself.
-- `search-folders.ts`: what both cache modules know of the search folders: the engine's names, `isLockFile`, the walk, `errorCode`.
+- `search-folders.ts`: what both cache modules know of the search folders: the engine's names, `isLockFile`, the walk (`joinWalks`), `errorCode`, the refusals of a search in use (`IN_USE`, `CLOSING`).
 - `security.ts`: the Electron security checklist as data and pure functions.
 - `startup-line.ts`: each window's Startup line.
 - `state-store.ts`: `StateStore`, `state.json`.
@@ -677,9 +678,9 @@ Files in `web/src/renderer/state/`:
 Files in `web/src/renderer/shell/`:
 - `app.ts`: the shell put together; the status line.
 - `cache-events.ts`: the word that cache files were deleted in this window.
-- `cache-files.{ts,css}`: the Manage Cache and Autosave Files dialog.
+- `cache-files.{ts,css}`: the Manage Cache and Autosave Files dialog: updated every 5 s while open (selection, scroll and the details' parts kept), the state badges (Solving now with its activity mark, still under reduced motion), a running search's Show Solve and Abort and Delete…, the status line of a run that ended.
 - `cache-notice.{ts,css}`: the notice at the start of what the cache folder holds.
-- `cache-text.ts`: the cache files' words (DOM-free).
+- `cache-text.ts`: the cache files' words (DOM-free): every state's badge (`STATE_WORDS`), the rows, the details as parts, the buttons, the question before a delete or an Abort and Delete, which item stays selected (`followSelection`), a run's end (`endedNote`) and what a run does now (`runDoing`).
 - `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`, with `Store.unsavedRepairs`) drawn into the Unsaved changes question and the unsaved mark's dialog: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
 - `changes-text.ts`: that list's words (DOM-free): the groups (lost if you don't save; the searches, whose lines say which choice loses them; the changes), the origins, the changes undone, Don't Save's tooltip, the unsaved mark's tooltip (its first four lines).
 - `cli-tool.ts`: the Command Line Tool dialog.
@@ -801,7 +802,7 @@ Files in `web/src/renderer/puzzle/`:
 Files in `web/src/renderer/solver/`:
 - `autosave.ts`: `Autosave`, the crash recovery journal (sliding searches and stacking solves written as they run, assembly runs at a save point: the run's kind decides, a sliding puzzle's Assemble Only run is one, `assemblyRun`) and File ▸ Save's brief save point of an assembly solve (`saveFile`: asked when its estimate is under 3 minutes, waited for at most that long, the run carried on; a Save and the journal's save join one `Stop`); decisions 0024, 0034, 0043.
 - `boxes.ts`: the Search Options' check boxes in one ordered table (`BOXES`): where each shows, what stores it, its default and setting (DOM-free).
-- `cache-links.ts`: tells the main process which puzzle and problem each search folder belongs to.
+- `cache-links.ts`: tells the main process which puzzle and problem each search folder belongs to, and this window's sliding and stacking runs under way with the folders they use (from Solve on, asked again every 5 s while they run).
 - `cadence.ts`: when the journal saves (base/save_cadence.h's rule).
 - `close-wait.ts`: `CloseWait`, a close waiting for the end of the move (DOM-free): the pause at the move's end for each sliding run worth waiting for that can wait, asked before the Unsaved changes question (`ask`), every other run paused at once once it is answered (`pauseOthers`); ended when every run waited for has, at Close Now (`now`) or Don't Close (`takeBack`), or with a wait Keep Searching took back (`check`); a close taken back or given up after its Save failed (`giveUp`): the waits taken back, the runs it paused carried on, at once or at the end of the move (`CarryOn`), never one the user had paused or was pausing (`pausedAtOnce`, which also names the moves cut; Audit B's findings 1, 2 and 4).
 - `carry-text.ts`: the words around a paused sliding search carried on by a switch (decision 0053): the flashes of the switch and the deletion, Abort's words by the engine's word (`abortKeeps`: solve.status's abortKeepsPaused), a refusal's advice (DOM-free).

@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The words of View ▸ Manage Cache and Autosave Files (shell/cache-text.ts;
+// docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2): every state's badge
+// in words, a running search's row and details apart from a paused one's
+// (Solving now with its activity mark, its size growing, its last write
+// "now" or "5 s ago", the move under way), its buttons Show Solve and
+// Abort and Delete…, the question before it, which item stays selected as
+// the list is updated, and what is said when a run ends.
+
+import { describe, expect, it } from 'vitest';
+
+import type { SolveProgress } from '../../../src/engine/api.generated.ts';
+import type { CacheItem, CacheItemRun, CacheItemState } from '../../../src/engine/app-bridge.ts';
+import {
+  STATE_WORDS,
+  deleteQuestion,
+  detailButtons,
+  detailHtml,
+  detailParts,
+  endedNote,
+  followSelection,
+  listHtml,
+  rowHtml,
+  rowMeta,
+  runDoing,
+  writtenText,
+} from '../../../src/renderer/shell/cache-text.ts';
+import type { Growth, Shown } from '../../../src/renderer/shell/cache-text.ts';
+
+const NOW = 1_700_000_000_000;
+
+const item = (id: string, over: Partial<CacheItem> = {}): CacheItem => ({
+  id,
+  kind: 'sliding',
+  title: 'Paused sliding solve of Fifteen.xmpuzzle, Main',
+  about: 'A paused search.',
+  bytes: 1_200_000_000,
+  puzzle: '/p/Fifteen.xmpuzzle',
+  puzzleThere: true,
+  puzzleName: null,
+  problem: 'Main',
+  created: NOW - 3_600_000,
+  modified: NOW - 60_000,
+  files: ['/c/sliding/slide-a/f1.lvl'],
+  moreFiles: 0,
+  folders: ['/c/sliding/slide-a'],
+  state: 'paused',
+  run: null,
+  ...over,
+});
+
+const runOf = (over: Partial<CacheItemRun> = {}): CacheItemRun => ({
+  window: 1,
+  here: true,
+  problem: 'p1',
+  puzzle: 'Fifteen.xmpuzzle',
+  problemName: 'Main',
+  starting: false,
+  since: NOW - 7_200_000,
+  usedMs: 7 * 3_600_000 + 12 * 60_000,
+  moves: 179,
+  doing: 'move 179, 42% expanded',
+  ...over,
+});
+
+const running = (over: Partial<CacheItemRun> = {}, item_: Partial<CacheItem> = {}): CacheItem =>
+  item('run:1/p1', {
+    title: 'Sliding solve of Fifteen.xmpuzzle, Main',
+    about: 'This search is running: its files are being written as it goes.',
+    modified: NOW - 5000,
+    state: 'solving',
+    run: runOf(over),
+    ...item_,
+  });
+
+const shown = (growth: [string, Growth][] = []): Shown => ({ now: NOW, growth: new Map(growth) });
+
+describe('every item’s state', () => {
+  it('has words and a tip for every state, the running one apart', () => {
+    const states: CacheItemState[] = [
+      'solving',
+      'paused',
+      'switching',
+      'kept',
+      'goes',
+      'notSaved',
+      'cutShort',
+      'deleting',
+      'leftover',
+      'recovery',
+    ];
+    expect(Object.keys(STATE_WORDS).sort()).toEqual([...states].sort());
+    for (const s of states) {
+      expect(STATE_WORDS[s].label).not.toBe('');
+      expect(STATE_WORDS[s].tip).not.toBe('');
+    }
+    expect(new Set(states.map((s) => STATE_WORDS[s].label)).size).toBe(states.length);
+    expect(STATE_WORDS.solving.label).toBe('Solving now');
+    // every row carries its badge, the running one the activity mark too
+    for (const s of states) {
+      const html = rowHtml(item('x', { state: s }), false, shown());
+      expect(html).toContain(`data-state="${s}"`);
+      expect(html).toContain(`>${STATE_WORDS[s].label}</span>`);
+      expect(html.includes('cf-spin')).toBe(s === 'solving');
+    }
+  });
+});
+
+describe('a running search’s row and details', () => {
+  it('says Solving now, its size growing and its last write, apart from a paused one', () => {
+    const r = running();
+    const g = shown([['1/p1', 'growing']]);
+    expect(rowMeta(r, g)).toBe('Sliding solve · 1.2 GB, growing · written 5 s ago');
+    expect(rowMeta({ ...r, run: runOf({ here: false }) }, g)).toBe(
+      'in another window · Sliding solve · 1.2 GB, growing · written 5 s ago',
+    );
+    expect(rowMeta(item('a'), g)).toContain('Sliding solve · 1.2 GB · ');
+    const row = rowHtml(r, true, g);
+    expect(row).toContain('class="cf-row run"');
+    expect(row).toContain('<span class="cf-st run"');
+    expect(row).toContain('data-bytes="1200000000"');
+    // before its search wrote a file: Starting, then no files yet
+    const fresh = running({ starting: true, doing: '' }, { bytes: 0, files: [], folders: [] });
+    expect(rowMeta(fresh, g)).toBe('Sliding solve · Starting');
+    expect(rowMeta({ ...fresh, run: runOf({ starting: true }) }, g)).toBe(
+      'Sliding solve · No files yet',
+    );
+  });
+
+  it('titles its details Solving now and says the move under way', () => {
+    const parts = detailParts(running(), shown([['1/p1', 'growing']]));
+    expect(parts.map((p) => p.key)).toEqual([
+      'head',
+      'about',
+      'now',
+      'used',
+      'size',
+      'puzzle',
+      'problem',
+      'created',
+      'modified',
+      'files',
+    ]);
+    const html = (key: string): string => parts.find((p) => p.key === key)?.html ?? '';
+    expect(html('head')).toContain(
+      '<h4 class="run"><i class="cf-spin" aria-hidden="true"></i>Solving now: Fifteen.xmpuzzle, Main</h4>',
+    );
+    expect(html('about')).toContain(
+      'This search is running: its files are being written as it goes',
+    );
+    expect(html('now')).toContain('Move 179, 42% expanded');
+    expect(html('used')).toContain('7 h 12 min');
+    expect(html('size')).toContain('1.2 GB, growing');
+    expect(html('modified')).toContain('5 s ago');
+    // every part is an element of its own, for the update to replace
+    for (const p of parts) {
+      expect(p.html).toContain(`data-part="${p.key}"`);
+    }
+    // a starting run: no dates or files yet
+    const fresh = detailParts(
+      running({ starting: true, doing: '' }, { bytes: 0, files: [], folders: [] }),
+      shown(),
+    );
+    expect(fresh.map((p) => p.key)).toEqual([
+      'head',
+      'about',
+      'now',
+      'used',
+      'size',
+      'puzzle',
+      'problem',
+    ]);
+    // the details' rows sit in their list
+    expect(detailHtml(running(), shown())).toContain(
+      '<dl class="cf-dl"><div class="cf-r" data-part="now">',
+    );
+    expect(detailHtml(undefined, shown())).toContain('Select an item above');
+  });
+
+  it('names its buttons Show Solve and Abort and Delete…, a paused one’s Open and Delete…', () => {
+    expect(detailButtons(running()).map((b) => b.label)).toEqual([
+      'Show Solve',
+      'Abort and Delete…',
+    ]);
+    expect(detailButtons(item('a')).map((b) => b.label)).toEqual(['Open', 'Delete…']);
+    expect(
+      detailButtons(item('r', { kind: 'rescue', state: 'recovery' })).map((b) => b.label),
+    ).toEqual(['Delete…']);
+    expect(detailButtons(item('a', { puzzle: null }))[0]?.disabled).toBe(true);
+  });
+
+  it('asks before Abort and Delete what is lost, and in which window it runs', () => {
+    const q = deleteQuestion(running());
+    expect(q).toMatchObject({
+      id: 'cacheFilesAbort',
+      title: 'Abort the solve and delete its search?',
+      confirm: 'Abort and Delete',
+    });
+    expect(q.text).toBe(
+      'Deleting this search aborts the solve of Fifteen.xmpuzzle, Main running in this window. Its 179 moves so far, 7 h 12 min of work, are lost. Its files (1.2 GB) are deleted once the solve has stopped. This cannot be undone.',
+    );
+    expect(deleteQuestion(running({ here: false })).text).toContain('running in another window.');
+    expect(deleteQuestion(running({ starting: true, moves: 0, usedMs: 0 })).text).toContain(
+      'Its moves so far are lost. It has no files yet.',
+    );
+    expect(deleteQuestion(item('a'))).toMatchObject({
+      id: 'cacheFilesDelete',
+      title: 'Delete from the disk?',
+      confirm: 'Delete',
+    });
+    expect(deleteQuestion(item('a')).text).toContain('Its file (1.2 GB) will be deleted');
+  });
+
+  it('words a run’s progress', () => {
+    const g = (over: Partial<SolveProgress>): SolveProgress =>
+      ({
+        stage: 'search',
+        stopKind: null,
+        slidePickingUp: false,
+        slideMove: null,
+        slidePhase: null,
+        searchDepth: 0,
+        ...over,
+      }) as SolveProgress;
+    const move = (over: Record<string, unknown>): SolveProgress['slideMove'] =>
+      ({
+        level: 179,
+        made: false,
+        done: 42,
+        total: 100,
+        part: 1,
+        parts: 1,
+        ...over,
+      }) as SolveProgress['slideMove'];
+    expect(runDoing(null)).toBe('');
+    expect(runDoing(g({ slideMove: move({}) }))).toBe('move 179, 42% expanded');
+    expect(runDoing(g({ slideMove: move({ part: 2, parts: 3 }) }))).toBe(
+      'move 179, 42% expanded (part 2 of 3)',
+    );
+    expect(
+      runDoing(
+        g({
+          slideMove: move({ made: true }),
+          slidePhase: { part: 'saving' },
+        } as Partial<SolveProgress>),
+      ),
+    ).toBe('move 179 made, saving');
+    expect(runDoing(g({ stage: 'stopping', stopKind: 'pause' }))).toBe(
+      'pausing: saving its search',
+    );
+    expect(runDoing(g({ stage: 'stopping', stopKind: 'abort' }))).toBe('aborting');
+    expect(runDoing(g({ slidePickingUp: true }))).toBe('taking up its saved search');
+    expect(runDoing(g({ searchDepth: 12 }))).toBe('12 moves deep');
+  });
+});
+
+describe('the list as it is updated', () => {
+  it('says a running search’s last write as now, seconds or minutes ago', () => {
+    expect(writtenText(NOW - 1000, NOW)).toBe('now');
+    expect(writtenText(NOW - 5000, NOW)).toBe('5 s ago');
+    expect(writtenText(NOW - 180_000, NOW)).toBe('3 min ago');
+    expect(writtenText(NOW - 2 * 3_600_000, NOW)).toBe('2 h ago');
+    expect(writtenText(NOW + 5000, NOW)).toBe('now');
+  });
+
+  it('keeps the selection on its item, followed when its folders are grouped anew', () => {
+    const a = item('sliding:slide-a');
+    const b = item('sliding:slide-b', { folders: ['/c/sliding/slide-b'] });
+    const r = running({}, { folders: ['/c/sliding/slide-a', '/c/sliding/slide-c'] });
+    expect(followSelection(b, [a, b])).toBe('sliding:slide-b');
+    // the run ended: its search paused, listed by its folders
+    expect(followSelection(r, [b, a])).toBe('sliding:slide-a');
+    // a paused search a run took up: the run's item holds it
+    expect(followSelection(a, [r, b])).toBe('run:1/p1');
+    // gone: the first
+    expect(followSelection(item('sliding:slide-q', { folders: ['/q'] }), [b, a])).toBe(
+      'sliding:slide-b',
+    );
+    expect(followSelection(undefined, [b])).toBe('sliding:slide-b');
+    expect(followSelection(a, [])).toBeNull();
+    expect(listHtml([], null, shown())).toContain('Nothing here');
+  });
+
+  it('says how a run it showed ended', () => {
+    const r = running({}, { folders: ['/c/sliding/slide-a'] });
+    expect(endedNote(r, item('sliding:slide-a'))).toBe(
+      'The solve of Fifteen.xmpuzzle, Main paused: its search is kept, and Continue carries it on.',
+    );
+    expect(endedNote(r, item('sliding:slide-a', { state: 'notSaved' }))).toBe(
+      'The solve of Fifteen.xmpuzzle, Main stopped without saving its search.',
+    );
+    expect(endedNote(r, undefined)).toBe(
+      'The solve of Fifteen.xmpuzzle, Main ended: no search of it is left on the disk.',
+    );
+  });
+});

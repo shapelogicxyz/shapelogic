@@ -10,24 +10,52 @@
 // (a sliding search saves itself as it goes, which a crash leaves behind),
 // and for every problem when such a puzzle opens (searches saved before
 // this was told). Nothing is sent for a folder the engine does not name.
+//
+// It also tells main which of this window's sliding and stacking solves
+// run now and which folders their searches write (main/cache-runs.ts,
+// docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2), so the cache window
+// shows a running search's line from Solve on: at once when a run is
+// launched or seen (no folder named yet: the line says Starting), its
+// folders asked again every few seconds while it runs (a fresh solve names
+// its search's folder only once its search began), what it does now with
+// its progress, and the run gone when it ends or the document goes.
 
-import type { SlApp } from '../../engine/app-bridge.ts';
+import type { CacheRun, SlApp } from '../../engine/app-bridge.ts';
+import { runDoing } from '../shell/cache-text.ts';
 import type { Solves } from '../state/solves.ts';
 import type { Store } from '../state/store.ts';
 
 /** The least time between two links of one problem while its run goes on (ms). */
 const WHILE_RUNNING_MS = 60_000;
 
+/** The least time between two askings of a running search's folders, and two tellings of its progress (ms). */
+const RUN_FOLDERS_MS = 5000;
+const RUN_TELL_MS = 2000;
+
+/** A run of this window as the linker keeps it: the folders its search uses, since when it runs. */
+interface Running {
+  folders: string[];
+  since: number;
+  /** When its folders were last asked for. */
+  asked: number;
+}
+
 export class CacheLinker {
   private readonly store: Store;
+  private readonly solves: Solves;
   private readonly app: SlApp;
   private readonly name: () => string;
   /** When each problem was last linked while its run went on. */
   private readonly last = new Map<string, number>();
+  /** This window's sliding and stacking runs, by problem. */
+  private readonly runs = new Map<string, Running>();
+  /** When the runs were last told (progress tells at most so often). */
+  private told = 0;
 
   /** `name`: the name the top bar shows the puzzle by. */
   constructor(store: Store, solves: Solves, app: SlApp, name: () => string) {
     this.store = store;
+    this.solves = solves;
     this.app = app;
     this.name = name;
     let generation = -1;
@@ -37,6 +65,10 @@ export class CacheLinker {
       }
       generation = store.generation;
       this.last.clear();
+      if (this.runs.size > 0) {
+        this.runs.clear();
+        this.tell();
+      }
       if (this.searching()) {
         for (const p of store.snapshot.problems) {
           void this.link(p.id);
@@ -44,17 +76,25 @@ export class CacheLinker {
       }
     });
     solves.subscribe((c) => {
+      if (c.kind === 'cleared') {
+        if (this.runs.size > 0) {
+          this.runs.clear();
+          this.tell();
+        }
+        return;
+      }
       if (c.problem === null || !this.searching()) {
         return;
       }
-      if (c.kind === 'ended') {
+      if (c.kind === 'launch' || c.kind === 'state') {
+        this.follow(c.problem);
+      } else if (c.kind === 'ended') {
+        if (this.runs.delete(c.problem)) {
+          this.tell();
+        }
         void this.link(c.problem);
       } else if (c.kind === 'progress') {
-        const now = Date.now();
-        if (now - (this.last.get(c.problem) ?? 0) >= WHILE_RUNNING_MS) {
-          this.last.set(c.problem, now);
-          void this.link(c.problem);
-        }
+        this.progress(c.problem);
       }
     });
   }
@@ -63,6 +103,106 @@ export class CacheLinker {
   private searching(): boolean {
     const grid = this.store.snapshot?.grid;
     return grid === 'sliding' || grid === 'stacking';
+  }
+
+  /** Whether a problem's run is under way here (launched, or told active). */
+  private isRunning(problem: string): boolean {
+    const r = this.solves.peek(problem);
+    return r !== undefined && (r.launched || r.phase === 'active');
+  }
+
+  /** A run launched or told: kept and told at once, its folders asked for. */
+  private follow(problem: string): void {
+    if (this.runs.has(problem) || !this.isRunning(problem)) {
+      return;
+    }
+    this.runs.set(problem, { folders: [], since: Date.now(), asked: 0 });
+    this.tell();
+    void this.ask(problem);
+  }
+
+  /** A run's progress: told now and then, its folders asked for again every few seconds. */
+  private progress(problem: string): void {
+    const run = this.runs.get(problem);
+    if (run === undefined) {
+      this.follow(problem);
+      return;
+    }
+    const now = Date.now();
+    if (now - run.asked >= RUN_FOLDERS_MS) {
+      void this.ask(problem);
+    } else if (now - this.told >= RUN_TELL_MS) {
+      this.tell();
+    }
+    if (now - (this.last.get(problem) ?? 0) >= WHILE_RUNNING_MS) {
+      this.last.set(problem, now);
+      void this.link(problem);
+    }
+  }
+
+  /**
+   * The folders a run's search uses now (in use, and its offloaded
+   * moves'), asked of the engine; told with the run, and linked to the
+   * puzzle when new ones came.
+   */
+  private async ask(problem: string): Promise<void> {
+    const run = this.runs.get(problem);
+    if (run === undefined) {
+      return;
+    }
+    run.asked = Date.now();
+    const gen = this.store.generation;
+    let searches: { folder: string; inUse: boolean; offloaded: string[] }[];
+    try {
+      ({ searches } = await this.store.engine.call('solve.searchFolders', { problem }));
+    } catch {
+      return;
+    }
+    if (this.store.generation !== gen || this.runs.get(problem) !== run) {
+      return;
+    }
+    const folders: string[] = [];
+    for (const s of searches) {
+      if (s.inUse) {
+        folders.push(s.folder, ...s.offloaded);
+      }
+    }
+    const fresh = folders.some((f) => !run.folders.includes(f));
+    run.folders = folders;
+    this.tell();
+    if (fresh) {
+      void this.link(problem);
+    }
+  }
+
+  /** Tells main this window's runs as they are now (none: the window has none). */
+  tell(): void {
+    this.told = Date.now();
+    const snap = this.store.snapshot;
+    const kind = snap?.grid;
+    const runs: CacheRun[] = [];
+    if (snap !== null && (kind === 'sliding' || kind === 'stacking')) {
+      for (const [problem, run] of this.runs) {
+        const p = snap.problems.find((x) => x.id === problem);
+        if (p === undefined) {
+          continue;
+        }
+        const g = this.solves.peek(problem)?.progress ?? null;
+        runs.push({
+          problem,
+          kind,
+          path: snap.path,
+          name: this.name(),
+          problemName: p.name !== '' ? p.name : p.label,
+          folders: run.folders,
+          since: run.since,
+          usedMs: g?.usedMs ?? 0,
+          moves: g?.searchDepth ?? 0,
+          doing: runDoing(g),
+        });
+      }
+    }
+    this.app.tellCacheRuns(runs);
   }
 
   private async link(problem: string): Promise<void> {

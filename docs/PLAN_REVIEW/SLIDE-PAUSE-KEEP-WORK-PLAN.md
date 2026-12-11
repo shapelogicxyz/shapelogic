@@ -8,7 +8,7 @@ A.2 is dropped (open point 3: group D keeps the expansion through a pause
 in the visited wait, so no pause has to wait for that merge). Close Now,
 quit and an OS shutdown ask while the move's work is written (D.7, open
 point 5); dropping the half-built move is offered where it matters (D.6,
-open point 6). Nothing is built yet. The fix for a pause on a move's last
+open point 6). Built so far: see Status. The fix for a pause on a move's last
 block (this plan's former A.1) is
 docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md's step 1.5, merged.
 
@@ -245,13 +245,13 @@ nothing overall).
 
 ## Status
 
-Every group chosen (2026-12-11); A.2 dropped; nothing built yet.
+Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2).
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
 - [x] Stage M: the visited merge measured — Opus 5.5, medium. Done 2026-12-11 on Board 1 to move 155. The visited wait was 0 on every move (the merge beside the expansion is at most 0.45 of it). The pickup was 45 s for the largest merge (about 25 min at the user's depth). The flush at a halt is up to the whole memory budget: 2 s at 2 GB, 18 to 22 s at the app's 17.2 GB.
 - [x] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium. Done 2026-12-11: a cut move's time kept on the problem (`slideCutMs`, `slideCutMove`) and added once to the move's time when a later run makes it
-- [ ] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2)
+- [x] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2). Done 2026-12-11: `solve.searchFolders` says which folders a run holds (F.1); the window lists a running search from Solve on as Solving now, updated every 5 s, Abort and Delete aborting it in whichever window runs it (F.2)
 - [ ] Audit A: groups A and F — Opus 5.5, a fresh agent, high
 - [ ] Group P: picking up beside the first expansion — Fable 5.2, high
 - [ ] Group C: a checkpoint per part — Opus 5.5, high
@@ -619,6 +619,73 @@ changed (none holds solve.searchFolders).
   appear at once and its size grow, deletes it, and finds the solve
   aborted and its folder gone; one with two windows (the line marked "in
   window 2", Delete aborting the other window's solve).
+
+
+**Done (2026-12-11).** *Built.* Each window's `CacheLinker`
+(solver/cache-links.ts) tells the main process its sliding and stacking
+runs at once at Solve (and a run it sees under way without having
+launched it), with the folders `solve.searchFolders` names in use (their
+offloaded ones too), asked again every 5 s while the run goes on, what it
+does now and its time used every 2 s, and none at its end or with the
+document; main keeps them by window (main/cache-runs.ts, `CacheRuns`) and
+forgets a window's as it closes. A listing merges the items a run uses
+into one item of the run (`withRuns`), first, newest run first, by the id
+`run:<window>/<problem>` from Solve on (so the selection stays on it from
+Starting to its folder's first files), titled "Sliding solve of
+*puzzle*, *problem*". Every item has a state (`CacheItemState`, worded by
+cache-text.ts's `STATE_WORDS`: Solving now, Paused, Being switched, Kept,
+Deleted soon, Not saved, Cut short, Being deleted, Leftover, Crash
+recovery); Solving now is an accent badge with a turning ring (`cf-spin`,
+still under reduced motion), the row has an accent edge, its line says
+"in another window · Sliding solve · 131 MB, growing · written now", the
+details' title "Solving now: *puzzle*, *problem*" with the ring, the
+plan's first line, a Now row ("Move 46, merging", `runDoing` from the
+run's progress) and Time used. The window updates itself every 5 s while
+open (`sl:cache-items-update`: main's `WalkCache` walks again only the
+folders a run uses, those it used at the last listing, and new ones;
+Refresh walks all), keeping the selection (`followSelection`: same id,
+else the item holding most of its folders, else the same run), the
+list's scroll, and the details: only the parts that changed are drawn
+again (each a `data-part`), the focused button and the file list's scroll
+kept. A run that ends is said in a status line under the list
+(`endedNote`: "The solve of … paused: its search is kept, and Continue
+carries it on", "stopped without saving", "ended"). A running item's
+buttons are Show Solve (its own window: the dialog closes and the Solver
+shows the problem; another: main raises that window, not in the tests'
+background mode, and it shows the Solver at the problem) and Abort and
+Delete…, whose question (`cacheFilesAbort`, Cancel the default) says the
+moves so far, the time used and the size; main asks the run's window to
+abort (`sl:cache-request`, answered by `sl:cache-aborted` after the run's
+end, `Workspace.abortForCache`: no question, the end waited for), within
+`STOP_GRACE_MS` (10 s, the host's grace, now exported), then lists again
+and deletes every item holding one of the item's folders, the engines
+asked again just before the files go; a run that does not end leaves the
+files and says so. `deleteItem` refuses only items a running solve uses
+(`InUse`: every engine's `searchFolders` in use and offloaded, compared
+resolved), and every search while a closed window's engine still ends
+(`CLOSING`); the rescue copy never. *Decisions.* "In another window", not
+"in window 2": the app shows no window numbers, and Show Solve finds it.
+One item per run, not one per folder group: F.1 marks all of a problem's
+folders in use while it runs, so a switch's source or a saved search of
+another start would otherwise show as several Solving now lines with the
+same title; Abort and Delete then deletes all the run's folders, and
+`abortForCache` aborts a second time when the abort kept a switch's source
+paused (abortKeepsPaused), so the window keeps no paused solve whose files
+are gone. The spinner is the window's own (the run card has none). A run
+without files says "Starting" until its window tells what it does, then
+"No files yet" (a search held in memory, which on the fifteen at the
+default memory writes nothing for over 20 s). The update runs while the
+window is open even with no solve (cheap: nothing is walked again), so a
+solve started in another window appears. Abort and Delete of a run
+whose solve ended meanwhile says so and lists what it left. *Tests.*
+Unit: tests/unit/cache-runs.test.ts (12), tests/unit/renderer/cache-text.test.ts
+(9), tests/unit/renderer/cache-links.test.ts (3), states, the narrowed
+refusal and the kept walks in cache-files.test.ts, the validators in
+app.test.ts; e2e tests/e2e/cache-running.e2e.ts (3 tests, 16 s;
+`--repeat-each 5` 15 of 15 in 38 s). *Left.* D.6/D.8's half-built move
+line (the details have room: a row part); the question's move count is
+the last listing's (up to 5 s old); the site demo (`just site-demo`) is
+stale for web/src.
 
 **Commit messages.** `Engine: solve.searchFolders names a running solve's folders` (F.1), `Cache and Autosave Files: the running search from Solve on, its size kept current; Delete aborts it` (F.2).
 

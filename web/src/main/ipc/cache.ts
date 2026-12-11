@@ -7,19 +7,31 @@
 // The cache manager (cache-files.ts) lists what the cache folder and the
 // rescue copies hold and deletes an item by the id it listed it by; a
 // window's links of its search folders name only folders in the cache
-// folder in use, and a puzzle file only one the window was handed.
+// folder in use, and a puzzle file only one the window was handed. Each
+// window tells its runs under way (cache-runs.ts), which mark the items
+// they use for every window's list; the update a cache manager asks for
+// while it is open walks again only what they write (cache-files.ts's
+// WalkCache). An item a running solve uses is deleted by Abort and Delete:
+// its window asked to abort the solve, its end waited for within the
+// engine's grace; and before any search's files go, the engines are asked
+// what their runs use (`inUse`).
 
 import { app, dialog } from 'electron';
 import type { WebContents } from 'electron';
 
-import { isCacheAction, isCacheLink } from '../../engine/app-bridge.ts';
+import { isCacheAction, isCacheLink, isCacheRuns } from '../../engine/app-bridge.ts';
+import type { CacheDeleteResult, CacheItem } from '../../engine/app-bridge.ts';
 import type { CacheFolderManager } from '../cache-folder.ts';
 import type { OffloadFolderManager } from '../offload-folder.ts';
 import { diskUse } from '../offload-folder.ts';
-import { deleteItem, listItems } from '../cache-files.ts';
-import type { CacheLinks } from '../cache-files.ts';
+import { deleteItem, listItems, WalkCache } from '../cache-files.ts';
+import type { CacheLinks, InUse } from '../cache-files.ts';
+import { abortAndDelete, withRuns } from '../cache-runs.ts';
+import type { CacheRuns } from '../cache-runs.ts';
+import { STOP_GRACE_MS } from '../engine-host.ts';
 import type { PathGrants } from '../path-grants.ts';
 import type { RescueSlots } from '../rescue.ts';
+import { post } from './register.ts';
 import type { Registrar } from './register.ts';
 
 /** What the cache folder and the cache manager need of the main process. */
@@ -34,6 +46,14 @@ export interface CacheIpc {
   rescue: Pick<RescueSlots<number>, 'all'>;
   /** The files each window was handed (a link names only those). */
   paths: Pick<PathGrants<WebContents>, 'allows'>;
+  /** The runs each window told under way, and the aborts asked of them (cache-runs.ts). */
+  cacheRuns: CacheRuns;
+  /** What the windows' running solves use now, asked of their engines: a delete's last check. */
+  foldersInUse(): Promise<InUse>;
+  /** A window's renderer by its id (its web contents' id), or null when it is gone. */
+  contents(window: number): Pick<WebContents, 'send'> | null;
+  /** Show Solve: a window brought forward (not in the tests' background mode). */
+  raise(window: number): void;
 }
 
 /** Registers the cache folder's and the cache manager's channels. */
@@ -93,32 +113,102 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
   });
 
   // the cache manager: the renderer names an item by its id, never a path
-  let startListed = false;
-  r.handle('sl:cache-items', null, async () => {
+  const walks = new WalkCache();
+  /** The items as a window sees them (its runs here, the others' elsewhere); `fresh`: every folder walked again. */
+  const listFor = async (asker: number, fresh: boolean): Promise<CacheItem[]> => {
     await h.cache.start();
-    return listItems(h.cache.folders, h.rescue.all(), h.cacheLinks, h.offload.folders);
-  });
-  r.handle('sl:cache-items-start', null, async () => {
+    const w = walks.walks(fresh, h.cacheRuns.folders());
+    const items = await listItems(
+      h.cache.folders,
+      h.rescue.all(),
+      h.cacheLinks,
+      h.offload.folders,
+      w,
+    );
+    w.done();
+    return withRuns(items, h.cacheRuns.all(), asker);
+  };
+  /** Deletes an item no running solve uses, the engines asked just before. */
+  const removeFor = async (asker: number, id: string): Promise<CacheDeleteResult> => {
+    await h.cache.start();
+    const r = await deleteItem(
+      id,
+      h.cache.folders,
+      h.rescue.all(),
+      h.cacheLinks,
+      () => h.foldersInUse(),
+      h.offload.folders,
+    );
+    return r.ok ? { ok: true, items: withRuns(r.items, h.cacheRuns.all(), asker) } : r;
+  };
+  let startListed = false;
+  r.handle('sl:cache-items', null, (e) => listFor(e.sender.id, true));
+  r.handle('sl:cache-items-update', null, (e) => listFor(e.sender.id, false));
+  r.handle('sl:cache-items-start', null, async (e) => {
     await h.cache.start();
     // the notice at the start: once a run, to the first window that asks
     if (startListed) {
       return [];
     }
     startListed = true;
-    return listItems(h.cache.folders, h.rescue.all(), h.cacheLinks, h.offload.folders);
+    return listFor(e.sender.id, true);
   });
-  r.handle('sl:cache-delete', null, async (_e, _win, id) => {
-    await h.cache.start();
-    return typeof id === 'string'
-      ? deleteItem(
-          id,
-          h.cache.folders,
-          h.rescue.all(),
-          h.cacheLinks,
-          () => h.cache.solving(),
-          h.offload.folders,
-        )
-      : { ok: false, error: 'unknown item' };
+  r.handle('sl:cache-delete', null, (e, _win, id) =>
+    typeof id === 'string' ? removeFor(e.sender.id, id) : { ok: false, error: 'unknown item' },
+  );
+  r.handle('sl:cache-abort-delete', null, (e, _win, id) => {
+    if (typeof id !== 'string') {
+      return { ok: false, error: 'unknown item' };
+    }
+    const asker = e.sender.id;
+    return abortAndDelete(id, {
+      list: () => listFor(asker, false),
+      abort: (run) =>
+        h.cacheRuns.ask(
+          run.window,
+          (token) => {
+            const c = h.contents(run.window);
+            if (c === null) {
+              return false;
+            }
+            post(c, 'sl:cache-request', { kind: 'abort', token, problem: run.problem });
+            return true;
+          },
+          STOP_GRACE_MS,
+        ),
+      remove: (item) => removeFor(asker, item),
+      graceMs: STOP_GRACE_MS,
+    });
+  });
+  // each window's runs under way: a puzzle's file kept only when the window was handed it
+  r.on('sl:cache-runs', (e, _win, runs) => {
+    if (!isCacheRuns(runs)) {
+      return;
+    }
+    h.cacheRuns.tell(
+      e.sender.id,
+      runs.map((x) => ({
+        ...x,
+        path: x.path !== null && h.paths.allows(e.sender, x.path) ? x.path : null,
+      })),
+    );
+  });
+  r.on('sl:cache-aborted', (e, _win, token, ended) => {
+    if (typeof token === 'number' && typeof ended === 'boolean') {
+      h.cacheRuns.answer(e.sender.id, token, ended);
+    }
+  });
+  // Show Solve: only a run its window told
+  r.on('sl:cache-show', (_e, _win, window, problem) => {
+    if (typeof window !== 'number' || typeof problem !== 'string') {
+      return;
+    }
+    const c = h.contents(window);
+    if (c === null || h.cacheRuns.find(window, problem) === undefined) {
+      return;
+    }
+    h.raise(window);
+    post(c, 'sl:cache-request', { kind: 'show', problem });
   });
 
   r.on('sl:cache-link', (e, _win, link) => {

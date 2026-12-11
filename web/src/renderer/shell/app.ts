@@ -34,6 +34,7 @@ import { Files } from './files.ts';
 import { Imports } from './imports.ts';
 import { Merger } from './merge.ts';
 import { openCacheFiles } from './cache-files.ts';
+import type { CacheFilesHost } from './cache-files.ts';
 import { openSaveFiles } from './save-files.ts';
 import { noticeCacheAtStart } from './cache-notice.ts';
 import { openLogFiles } from './log-files.ts';
@@ -251,8 +252,35 @@ export function startApp(saved: StoredState = {}): {
     },
     () => rescue.discard(),
   );
-  // the cache manager names the search folders after the puzzle and problem
-  new CacheLinker(store, solves, app, () => files.name);
+  // the cache manager names the search folders after the puzzle and problem,
+  // and shows this window's running searches (told to main as they run)
+  const linker = new CacheLinker(store, solves, app, () => files.name);
+  const cacheHost: CacheFilesHost = {
+    openSearch: (path, folders) => files.openSearch(path, folders),
+    showSolve: (problem) => {
+      if (store.snapshot?.problems.some((p) => p.id === problem) === true) {
+        setTab('solver');
+        solver.selectProblem(problem);
+      }
+    },
+  };
+  // the cache window's Abort and Delete of a run of this window (asked
+  // there, in this window or another), and its Show Solve from another one
+  app.onCacheRequest((r) => {
+    if (r.kind === 'show') {
+      cacheHost.showSolve(r.problem);
+      return;
+    }
+    void solver.abortForCache(r.problem).then(
+      (ended) => {
+        linker.tell();
+        app.cacheAborted(r.token, ended);
+      },
+      () => {
+        app.cacheAborted(r.token, false);
+      },
+    );
+  });
   const exports = new Exports(store, app, view, {
     get name() {
       return files.name;
@@ -355,7 +383,7 @@ export function startApp(saved: StoredState = {}): {
         status.open();
       },
       cacheFiles: () => {
-        void openCacheFiles(app, files);
+        void openCacheFiles(app, cacheHost);
       },
       saveFiles: () => {
         void openSaveFiles(app, files);
@@ -489,7 +517,7 @@ export function startApp(saved: StoredState = {}): {
   // what else the cache folder holds, once the rescue copy's offer is answered
   void rescue.startLooked.then(() =>
     noticeCacheAtStart(app, () => {
-      void openCacheFiles(app, files);
+      void openCacheFiles(app, cacheHost);
     }),
   );
   return { store, view, entities, puzzle, solver, play };

@@ -4,9 +4,12 @@
 // rescue copy as items named after the puzzle a window linked them to,
 // the saved searches of one problem's starts as one item, unfinished
 // searches, what earlier versions and a cut-short import leave, and stray
-// files apart, no lock file listed, deleting by id (refused for a search
-// while a solve runs), the links kept by folder name, and the start's
-// sweep of stray files a week old, in a temporary directory.
+// files apart, no lock file listed, every item's state, deleting by id
+// (refused for a search a running solve uses, and for every search while a
+// closed window's solves still end), the listing's walks kept between
+// updates for the folders no solve writes, the links kept by folder name,
+// and the start's sweep of stray files a week old, in a temporary
+// directory.
 
 import {
   existsSync,
@@ -18,7 +21,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -30,9 +33,13 @@ import {
   OTHER_MAX_AGE,
   sourceNamed,
   sweepOther,
+  usesAny,
+  WalkCache,
 } from '../../src/main/cache-files.ts';
-import type { RescueFiles } from '../../src/main/cache-files.ts';
+import type { InUse, RescueFiles } from '../../src/main/cache-files.ts';
 import type { CacheFolders } from '../../src/main/cache-folder.ts';
+import { CLOSING, IN_USE } from '../../src/main/search-folders.ts';
+import { STATE_WORDS } from '../../src/renderer/shell/cache-text.ts';
 
 let dir: string;
 let f: CacheFolders;
@@ -63,7 +70,8 @@ const S1 = 'slide-0123456789abcdef';
 const S2 = 'slide-fedcba9876543210';
 const S3 = 'slide-00000000000000aa';
 const P1 = '0123456789abcdef';
-const never = (): Promise<boolean> => Promise.resolve(false);
+/** No running solve uses any folder. */
+const noneInUse = (): Promise<InUse> => Promise.resolve({ folders: [] });
 
 describe('the cache items', () => {
   it('lists nothing when there is nothing', async () => {
@@ -109,6 +117,8 @@ describe('the cache items', () => {
       puzzleName: null,
       problem: 'Main',
       moreFiles: 0,
+      state: 'paused',
+      run: null,
     });
     expect(sliding?.about).toContain('searches of 2 starts');
     expect(sliding?.files).toEqual([
@@ -143,6 +153,7 @@ describe('the cache items', () => {
       'Unfinished sliding search (puzzle not known)',
     ]);
     expect(items.every((i) => i.kind === 'other' || i.kind === 'sliding')).toBe(true);
+    expect(items.map((i) => i.state).sort()).toEqual(['leftover', 'leftover', 'notSaved']);
   });
 
   it('names what earlier versions and a cut-short import leave, and lists no lock file', async () => {
@@ -174,9 +185,14 @@ describe('the cache items', () => {
     const o = items.find((i) => i.title.includes('version 1.5'));
     expect(o?.kind).toBe('sliding');
     expect(o?.files).toEqual([join(older, 'f1.lvl')]);
+    expect(o?.state).toBe('leftover');
+    expect(items.filter((i) => i.title.includes('import')).map((i) => i.state)).toEqual([
+      'cutShort',
+      'cutShort',
+    ]);
     expect(items.every((i) => i.kind !== 'other')).toBe(true);
     // deleted as any item is
-    const r = await deleteItem(o?.id ?? '', f, rescue, links, never);
+    const r = await deleteItem(o?.id ?? '', f, rescue, links, noneInUse);
     expect(r.ok).toBe(true);
     expect(existsSync(older)).toBe(false);
   });
@@ -213,10 +229,13 @@ describe('the cache items', () => {
       ]);
       const off = items.find((i) => i.title.endsWith('kept with every level'));
       expect(off?.files).toEqual([join(kept, 'f1.lvl'), join(kept, 'state.bin')]);
+      expect(off?.state).toBe('kept');
       const newest = items.find((i) => i.title.endsWith('keeping only the newest moves'));
       expect(newest?.about).toContain('searches of 2 starts');
+      expect(newest?.state).toBe('paused');
+      expect(items.find((i) => i.title.startsWith('Unfinished switch'))?.state).toBe('cutShort');
       // the kept search deleted alone: the new search is one item again
-      const r = await deleteItem(off?.id ?? '', f, rescue, links, never);
+      const r = await deleteItem(off?.id ?? '', f, rescue, links, noneInUse);
       expect(r.ok).toBe(true);
       expect(existsSync(kept)).toBe(false);
       expect(existsSync(met) && existsSync(half)).toBe(true);
@@ -270,6 +289,7 @@ describe('the cache items', () => {
     ]);
     const off = items.find((i) => i.title === going);
     expect(off?.files).toEqual([join(kept, 'f1.lvl'), join(kept, 'state.bin')]);
+    expect(off?.state).toBe('goes');
     expect(off?.about).toContain('Until then Abort while the new search runs goes back to it');
     // its ends met (BTSLSV09), its deletion begun: the same
     writeFileSync(join(carried, 'state.bin'), state('BTSLSV09', S1, true));
@@ -301,6 +321,7 @@ describe('the cache items', () => {
     let items = await listItems(f, rescue, links);
     expect(items.map((i) => i.title)).toEqual([switching]);
     expect(items[0]?.about).toContain('Continue carries the switch on');
+    expect(items[0]?.state).toBe('switching');
     // the switch begun: its window names the cut search as still to delete,
     // and the two stay one item, never the cut one kept apart
     const win = search(f.slide, S2, 20);
@@ -358,7 +379,8 @@ describe('the cache items', () => {
     const items = await listItems(f, rescue, links);
     expect(items.map((i) => i.title)).toEqual(['Sliding search of Heart, B1 being deleted']);
     expect(items[0]?.about).toContain('finishes deleting it when that search is next carried on');
-    const r = await deleteItem(items[0]?.id ?? '', f, rescue, links, never);
+    expect(items[0]?.state).toBe('deleting');
+    const r = await deleteItem(items[0]?.id ?? '', f, rescue, links, noneInUse);
     expect(r.ok).toBe(true);
     expect(existsSync(p)).toBe(false);
   });
@@ -376,6 +398,7 @@ describe('the cache items', () => {
       puzzle: '/p/Dad.xmpuzzle',
       problem: null,
       files: [rescue.file, rescue.record],
+      state: 'recovery',
     });
   });
 
@@ -385,7 +408,7 @@ describe('the cache items', () => {
     writeFileSync(left, '{');
     const [item] = await listItems(f, rescue, new CacheLinks(dir));
     expect(item?.files).toEqual([rescue.file, left]);
-    const r = await deleteItem(item?.id ?? '', f, rescue, new CacheLinks(dir), never);
+    const r = await deleteItem(item?.id ?? '', f, rescue, new CacheLinks(dir), noneInUse);
     expect(r.ok).toBe(true);
     expect(existsSync(left)).toBe(false);
   });
@@ -425,6 +448,60 @@ describe('the cache items', () => {
   });
 });
 
+describe('every item’s state', () => {
+  it('says each item’s state in words, none left without', async () => {
+    const links = new CacheLinks(dir);
+    const kept = search(f.slide, S1, 10);
+    writeFileSync(join(kept, 'state.bin'), 'BTSLSV02');
+    search(f.slide, S2, 10, false);
+    const cut = search(f.slide, S3, 10);
+    writeFileSync(join(cut, 'state.bin'), 'BTSLSV10');
+    search(f.panex, P1, 10);
+    search(f.panex, `${P1.slice(0, -2)}ff.import`, 5);
+    writeFileSync(join(f.panex, 'stray.txt'), 'x');
+    writeFileSync(rescue.file, 'x');
+    const items = await listItems(f, rescue, links);
+    expect(items.length).toBe(7);
+    for (const i of items) {
+      expect(STATE_WORDS[i.state].label, i.title).not.toBe('');
+    }
+    expect(new Set(items.map((i) => i.state))).toEqual(
+      new Set(['paused', 'notSaved', 'switching', 'cutShort', 'leftover', 'recovery']),
+    );
+    // no item of the listing says Solving now: only a run a window tells does (cache-runs.ts)
+    expect(items.every((i) => i.state !== 'solving' && i.run === null)).toBe(true);
+  });
+});
+
+describe('the walks kept between updates', () => {
+  it('walks again only the folders a running solve writes, those it wrote at the last listing, and new ones', async () => {
+    const a = search(f.slide, S1, 10);
+    const b = search(f.slide, S2, 10);
+    const links = new CacheLinks(dir);
+    const cache = new WalkCache();
+    const list = async (fresh: boolean, used: string[]): Promise<number> => {
+      const w = cache.walks(fresh, new Set(used));
+      const items = await listItems(f, rescue, links, [], w);
+      w.done();
+      return items.reduce((n, i) => n + i.bytes, 0);
+    };
+    expect(await list(true, [a])).toBe(2 * (10 + 8));
+    // both grow: only the one in use is seen to
+    writeFileSync(join(a, 'f2.lvl'), 'x'.repeat(100));
+    writeFileSync(join(b, 'f2.lvl'), 'x'.repeat(100));
+    expect(await list(false, [a])).toBe(2 * (10 + 8) + 100);
+    // its run ended: walked once more (its last writes), then kept
+    writeFileSync(join(a, 'f3.lvl'), 'x'.repeat(1000));
+    expect(await list(false, [])).toBe(2 * (10 + 8) + 1100);
+    writeFileSync(join(a, 'f4.lvl'), 'x'.repeat(5));
+    expect(await list(false, [])).toBe(2 * (10 + 8) + 1100);
+    // a new folder is walked; Refresh walks them all
+    search(f.slide, S3, 1);
+    expect(await list(false, [])).toBe(3 * 8 + 10 + 10 + 1 + 1100);
+    expect(await list(true, [])).toBe(3 * 8 + 10 + 10 + 1 + 1205);
+  });
+});
+
 describe('deleting an item', () => {
   it('deletes its files and lists what is left', async () => {
     const a = search(f.slide, S1, 10);
@@ -433,32 +510,62 @@ describe('deleting an item', () => {
     const links = new CacheLinks(dir);
     await links.record({ folders: [a, b], path: null, name: 'X', problem: 'P1' }, f);
     const [item] = (await listItems(f, rescue, links)).filter((i) => i.kind === 'sliding');
-    const r = await deleteItem(item?.id ?? '', f, rescue, links, never);
+    const r = await deleteItem(item?.id ?? '', f, rescue, links, noneInUse);
     expect(r.ok).toBe(true);
     expect(existsSync(a) || existsSync(b)).toBe(false);
     expect(existsSync(c)).toBe(true);
     expect(r.ok && r.items.map((i) => i.kind)).toEqual(['stacking']);
   });
 
-  it('refuses a search while a solve runs, but not the rescue copy', async () => {
+  it('refuses only a search a running solve uses, asked just before deleting; never the rescue copy', async () => {
     const a = search(f.slide, S1, 10);
+    const b = search(f.slide, S2, 10);
     writeFileSync(rescue.file, 'x');
     const links = new CacheLinks(dir);
+    await links.record({ folders: [a], path: null, name: 'A', problem: 'P1' }, f);
+    await links.record({ folders: [b], path: null, name: 'B', problem: 'P2' }, f);
     const items = await listItems(f, rescue, links);
-    const solving = (): Promise<boolean> => Promise.resolve(true);
-    const slide = items.find((i) => i.kind === 'sliding');
-    const r = await deleteItem(slide?.id ?? '', f, rescue, links, solving);
-    expect(r).toMatchObject({ ok: false });
-    expect(!r.ok && r.error).toContain('Pause or stop it first');
+    const ofA = items.find((i) => i.folders.includes(a));
+    const ofB = items.find((i) => i.folders.includes(b));
+    let asked = 0;
+    // the solve's folder as the engine may spell it: resolved the same
+    const usingA = (): Promise<InUse> => {
+      asked++;
+      return Promise.resolve({ folders: [`${join(a, '..', S1)}${sep}`] });
+    };
+    const r = await deleteItem(ofA?.id ?? '', f, rescue, links, usingA);
+    expect(r).toEqual({ ok: false, error: IN_USE });
+    expect(asked).toBe(1);
     expect(existsSync(a)).toBe(true);
+    // another search, which no running solve uses: deleted while that solve runs
+    const r2 = await deleteItem(ofB?.id ?? '', f, rescue, links, usingA);
+    expect(r2.ok).toBe(true);
+    expect(existsSync(b)).toBe(false);
+    expect(existsSync(a)).toBe(true);
+    // while a closed window's solves still end, no search; the rescue copy all the same
+    const closing = (): Promise<InUse> => Promise.resolve({ refused: CLOSING });
+    expect(await deleteItem(ofA?.id ?? '', f, rescue, links, closing)).toEqual({
+      ok: false,
+      error: CLOSING,
+    });
     const copy = items.find((i) => i.kind === 'rescue');
-    expect((await deleteItem(copy?.id ?? '', f, rescue, links, solving)).ok).toBe(true);
+    expect((await deleteItem(copy?.id ?? '', f, rescue, links, closing)).ok).toBe(true);
     expect(existsSync(rescue.file)).toBe(false);
+    // the run gone: deleted
+    expect((await deleteItem(ofA?.id ?? '', f, rescue, links, noneInUse)).ok).toBe(true);
+    expect(existsSync(a)).toBe(false);
+  });
+
+  it('compares folders in use by their resolved paths', () => {
+    expect(usesAny(['/a/b'], ['/a/b/'])).toBe(true);
+    expect(usesAny(['/a/b'], ['/a/c/../b'])).toBe(true);
+    expect(usesAny(['/a/b'], ['/a/bc'])).toBe(false);
+    expect(usesAny([], ['/a/b'])).toBe(false);
   });
 
   it('refuses an id it does not list', async () => {
     search(f.slide, S1, 10);
-    const r = await deleteItem(`sliding:${S2}`, f, rescue, new CacheLinks(dir), never);
+    const r = await deleteItem(`sliding:${S2}`, f, rescue, new CacheLinks(dir), noneInUse);
     expect(r).toMatchObject({ ok: false });
     expect(existsSync(join(f.slide, S1))).toBe(true);
   });
@@ -490,12 +597,12 @@ describe('the offload folders (decision 0050)', () => {
     // without the offload folders, as before
     expect((await listItems(f, rescue, links)).map((i) => i.bytes)).toEqual([108]);
 
-    const r = await deleteItem(mine?.id ?? '', f, rescue, links, never, [off, earlier]);
+    const r = await deleteItem(mine?.id ?? '', f, rescue, links, noneInUse, [off, earlier]);
     expect(r.ok).toBe(true);
     expect(existsSync(a) || existsSync(moved)).toBe(false);
     expect(existsSync(orphan)).toBe(true);
     expect(existsSync(join(off, 'notes.txt'))).toBe(true);
-    const r2 = await deleteItem(gone?.id ?? '', f, rescue, links, never, [off, earlier]);
+    const r2 = await deleteItem(gone?.id ?? '', f, rescue, links, noneInUse, [off, earlier]);
     expect(r2.ok).toBe(true);
     expect(existsSync(orphan)).toBe(false);
     expect(r2.ok && r2.items).toEqual([]);
@@ -521,7 +628,7 @@ describe('the offload folders (decision 0050)', () => {
     ]);
     const newest = items.find((i) => i.title.endsWith('keeping only the newest moves'));
     expect(newest?.about).toContain('in the offload folder');
-    const r = await deleteItem(newest?.id ?? '', f, rescue, links, never, [off]);
+    const r = await deleteItem(newest?.id ?? '', f, rescue, links, noneInUse, [off]);
     expect(r.ok).toBe(true);
     expect(existsSync(win) || existsSync(moved)).toBe(false);
     expect(existsSync(kept)).toBe(true);

@@ -44,6 +44,13 @@ export interface EngineHostOptions {
 const defaultDelay = (attempt: number): number =>
   attempt <= 1 ? 0 : Math.min(5000, 250 * 2 ** (attempt - 2));
 
+/**
+ * The grace an engine has to end its solves before it is ended by force
+ * (`stop`); the cache manager's Abort and Delete waits as long for a run's
+ * end (main/cache-runs.ts).
+ */
+export const STOP_GRACE_MS = 10_000;
+
 /** When the latest launch began, its engine was spawned and said hello (Date.now() times). */
 export interface LaunchTimings {
   startedAt: number;
@@ -146,7 +153,7 @@ export class EngineHost implements EngineApi {
    * one that has not said hello at once, one still being spawned as soon
    * as it exists.
    */
-  async stop(graceMs = 10_000): Promise<void> {
+  async stop(graceMs = STOP_GRACE_MS): Promise<void> {
     this.stopping = true;
     if (this.restartTimer !== null) {
       clearTimeout(this.restartTimer);

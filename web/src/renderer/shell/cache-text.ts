@@ -2,11 +2,17 @@
 //
 // The words of the cache files (View ▸ Manage Cache and Autosave Files…,
 // cache-files.ts, and the notice at the start, cache-notice.ts): a size,
-// an item's kind, size and last change, and the notice's list and tip.
-// Free of the DOM (its own escape, as log-rows.ts), so the unit tests
-// drive it.
+// an item's kind, size and last change, and the notice's list and tip; the
+// window's rows and details, every item's state in words (a running
+// search's apart at a glance: docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
+// F.2), its buttons and the question before a delete, which item stays
+// selected as the list is updated, what is said when a run ends, and what
+// a run does now (its window tells it, solver/cache-links.ts). Free of the
+// DOM (its own escape, as log-rows.ts), so the unit tests drive it.
 
-import type { CacheItem } from '../../engine/app-bridge.ts';
+import type { SolveProgress } from '../../engine/api.generated.ts';
+import type { CacheItem, CacheItemState } from '../../engine/app-bridge.ts';
+import { durationText } from '../solver/performance.ts';
 
 /** Text as HTML: dom.ts's `esc`, which needs the DOM's types. */
 const esc = (text: string): string =>
@@ -69,4 +75,498 @@ export function noticeHtml(items: readonly CacheItem[]): string {
     `<p class="cn-err" role="alert" hidden></p>` +
     `<p class="cn-tip">Tip: These files can be managed using View ▸ Manage Cache and Autosave Files.</p>`
   );
+}
+
+// ---- the window: every item's state, the running searches ----
+
+/**
+ * Each state's badge and its tooltip: every item says what it is in, so a
+ * line with no label never stands for "idle" (the compiler holds the table
+ * to CacheItemState). Solving now is the accent badge with the activity
+ * mark; the others are plain gray.
+ */
+export const STATE_WORDS: Readonly<Record<CacheItemState, { label: string; tip: string }>> = {
+  solving: {
+    label: 'Solving now',
+    tip: 'A solve is running on this search now: its files are being written as it goes',
+  },
+  paused: { label: 'Paused', tip: 'Continue in the Solver carries this search on where it was' },
+  switching: {
+    label: 'Being switched',
+    tip: 'Free Disk and Continue cut this search: Continue carries the switch to keeping only the newest moves on',
+  },
+  kept: {
+    label: 'Kept',
+    tip: 'The search a switch was made from, kept as it was beside the search it made',
+  },
+  goes: {
+    label: 'Deleted soon',
+    tip: 'Deleted by itself once the search made from it has made its first moves',
+  },
+  notSaved: {
+    label: 'Not saved',
+    tip: 'Left by a solve that stopped without saving (a crash): it cannot be carried on',
+  },
+  cutShort: {
+    label: 'Cut short',
+    tip: 'An import or a switch that stopped part way: nothing uses it',
+  },
+  deleting: {
+    label: 'Being deleted',
+    tip: 'Its deletion stopped part way: nothing can carry it on',
+  },
+  leftover: { label: 'Leftover', tip: 'Nothing uses these files' },
+  recovery: {
+    label: 'Crash recovery',
+    tip: 'Unsaved changes kept in case of a crash: offered when ShapeLogic starts again',
+  },
+};
+
+/** The key a running item keeps across updates (its folders may be grouped anew): its window and problem. */
+export const runKey = (item: CacheItem): string | null =>
+  item.run === null ? null : `${String(item.run.window)}/${item.run.problem}`;
+
+/** How a running search's size changed since the update before. */
+export type Growth = 'growing' | 'shrinking' | null;
+
+/** What the window shows beside the items: the time now, and each running item's growth by its run key. */
+export interface Shown {
+  now: number;
+  growth: ReadonlyMap<string, Growth>;
+}
+
+/** A running item's growth as shown. */
+const growthOf = (item: CacheItem, shown: Shown): Growth =>
+  shown.growth.get(runKey(item) ?? '') ?? null;
+
+/**
+ * How long ago a running search last wrote: "now" within 3 seconds, then
+ * "5 s ago", "3 min ago", "2 h ago"; a day or more, the date.
+ */
+export function writtenText(ms: number, now: number): string {
+  const ago = Math.max(0, now - ms);
+  if (ago < 3000) {
+    return 'now';
+  }
+  if (ago < 60_000) {
+    return `${String(Math.floor(ago / 1000))} s ago`;
+  }
+  if (ago < 3_600_000) {
+    return `${String(Math.floor(ago / 60_000))} min ago`;
+  }
+  if (ago < 86_400_000) {
+    return `${String(Math.floor(ago / 3_600_000))} h ago`;
+  }
+  return when(ms);
+}
+
+/**
+ * A running item's size in words: "1.2 GB, growing"; before its search
+ * wrote a file, "Starting" until its window tells what it does, then "No
+ * files yet" (a search held in memory so far).
+ */
+export function runSizeText(item: CacheItem, shown: Shown): string {
+  if (item.run?.starting === true) {
+    return item.run.doing === '' ? 'Starting' : 'No files yet';
+  }
+  const g = growthOf(item, shown);
+  return `${sizeText(item.bytes)}${g === null ? '' : `, ${g}`}`;
+}
+
+/** The state's badge: Solving now with the activity mark (still under reduced motion), else plain. */
+export function badgeHtml(item: CacheItem): string {
+  const w = STATE_WORDS[item.state];
+  if (item.state === 'solving') {
+    return `<span class="cf-st run" title="${esc(w.tip)}"><i class="cf-spin" aria-hidden="true"></i>${esc(w.label)}</span>`;
+  }
+  return `<span class="cf-st" title="${esc(w.tip)}">${esc(w.label)}</span>`;
+}
+
+/**
+ * A row's second line after its badge: a running search's window, size and
+ * last write ("in another window · Sliding solve · 1.2 GB, growing ·
+ * written 5 s ago"), else its kind, size and last change.
+ */
+export function rowMeta(item: CacheItem, shown: Shown): string {
+  const run = item.run;
+  if (run === null) {
+    return itemMeta(item);
+  }
+  const where = run.here ? '' : 'in another window · ';
+  if (run.starting) {
+    return `${where}${KIND[item.kind]} · ${runSizeText(item, shown)}`;
+  }
+  return `${where}${KIND[item.kind]} · ${runSizeText(item, shown)} · written ${writtenText(item.modified, shown.now)}`;
+}
+
+/** A row of the list: its title, then its state's badge and the rest (`data-bytes`: its size, for the tests). */
+export function rowHtml(item: CacheItem, selected: boolean, shown: Shown): string {
+  return `<div class="cf-row${item.state === 'solving' ? ' run' : ''}" role="option" id="cf-${esc(item.id)}" data-id="${esc(item.id)}" data-state="${item.state}" data-bytes="${String(item.bytes)}" aria-selected="${String(selected)}"><span class="cf-t">${esc(item.title)}</span><span class="cf-m">${badgeHtml(item)} ${esc(rowMeta(item, shown))}</span></div>`;
+}
+
+/** The list, or what it says when there is nothing. */
+export function listHtml(
+  items: readonly CacheItem[],
+  selected: string | null,
+  shown: Shown,
+): string {
+  if (items.length === 0) {
+    return `<div class="cf-empty">Nothing here: no paused sliding or stacking solves, unfinished searches or crash recovery copies.</div>`;
+  }
+  return items.map((i) => rowHtml(i, i.id === selected, shown)).join('');
+}
+
+/** The line under the list: the items and their size in all. */
+export function totalHtml(items: readonly CacheItem[]): string {
+  if (items.length === 0) {
+    return '';
+  }
+  const bytes = items.reduce((n, i) => n + i.bytes, 0);
+  return `${items.length === 1 ? '1 item' : `${String(items.length)} items`}, ${esc(sizeText(bytes))} in all`;
+}
+
+/** A button of the details: what it does, its name and tip, and whether it is off. */
+export interface DetailButton {
+  act: 'open' | 'show' | 'delete';
+  label: string;
+  tip: string;
+  disabled: boolean;
+}
+
+/**
+ * The details' buttons: a running search's Show Solve and Abort and
+ * Delete…, so neither reads as a paused search's; a search's Open (its
+ * puzzle file opened at the Solver) and Delete…; Delete… alone otherwise.
+ */
+export function detailButtons(item: CacheItem): DetailButton[] {
+  if (item.run !== null) {
+    return [
+      {
+        act: 'show',
+        label: 'Show Solve',
+        tip: item.run.here
+          ? 'Show this solve in the Solver'
+          : 'Bring the window running this solve forward, at its Solver',
+        disabled: false,
+      },
+      {
+        act: 'delete',
+        label: 'Abort and Delete…',
+        tip: 'Abort the solve, then delete its files from the disk',
+        disabled: false,
+      },
+    ];
+  }
+  const del: DetailButton = {
+    act: 'delete',
+    label: 'Delete…',
+    tip: 'Delete these files from the disk',
+    disabled: false,
+  };
+  if (item.kind !== 'sliding' && item.kind !== 'stacking') {
+    return [del];
+  }
+  return [
+    {
+      act: 'open',
+      label: 'Open',
+      tip:
+        item.puzzle !== null
+          ? `Open ${item.puzzle} and show this search’s problem in the Solver`
+          : item.puzzleName !== null
+            ? 'Its puzzle was never saved to a file'
+            : 'Its puzzle file is not known',
+      disabled: item.puzzle === null,
+    },
+    del,
+  ];
+}
+
+function buttonHtml(b: DetailButton): string {
+  return `<button class="btn ${b.act === 'delete' ? 'danger ' : ''}sm" data-act="${b.act}" title="${esc(b.tip)}"${b.disabled ? ' disabled' : ''}>${esc(b.label)}</button>`;
+}
+
+function puzzleHtml(item: CacheItem): string {
+  if (item.puzzle !== null) {
+    return `<code>${esc(item.puzzle)}</code>`;
+  }
+  if (item.puzzleName !== null) {
+    return `${esc(item.puzzleName)} <span class="mute">(not saved to a file)</span>`;
+  }
+  return item.kind === 'other'
+    ? '<span class="mute">None</span>'
+    : '<span class="mute">Not known: made by a version of ShapeLogic before this one recorded it</span>';
+}
+
+/** The details' title: a running search's "Solving now: puzzle, problem", else the item's. */
+export function detailTitle(item: CacheItem): string {
+  return item.run === null
+    ? item.title
+    : `${STATE_WORDS.solving.label}: ${item.run.puzzle}, ${item.run.problemName}`;
+}
+
+/** One row of the details' list, as a part. */
+const row = (key: string, name: string, value: string): { key: string; html: string } => ({
+  key,
+  html: `<div class="cf-r" data-part="${key}"><dt>${name}</dt><dd>${value}</dd></div>`,
+});
+
+/**
+ * The details of an item as parts (each an element with its `data-part`),
+ * so that an update replaces only those that changed: the head (its title,
+ * the state's badge, its buttons), what it is, then the rows (a running
+ * search's move under way and time used first, its size growing and its
+ * last write as "now" or "5 s ago").
+ */
+export function detailParts(
+  item: CacheItem | undefined,
+  shown: Shown,
+): { key: string; html: string }[] {
+  if (item === undefined) {
+    return [
+      {
+        key: 'none',
+        html: `<div class="cf-none" data-part="none">Select an item above to see its details.</div>`,
+      },
+    ];
+  }
+  const run = item.run;
+  // a running search's title says Solving now beside the activity mark;
+  // any other's state is its badge
+  const title =
+    run === null
+      ? `<h4>${esc(detailTitle(item))}</h4>${badgeHtml(item)}`
+      : `<h4 class="run"><i class="cf-spin" aria-hidden="true"></i>${esc(detailTitle(item))}</h4>`;
+  const parts = [
+    {
+      key: 'head',
+      html: `<div class="cf-head" data-part="head">${title}${detailButtons(item).map(buttonHtml).join('')}</div>`,
+    },
+    { key: 'about', html: `<p class="cf-about" data-part="about">${esc(item.about)}</p>` },
+  ];
+  const rows: { key: string; html: string }[] = [];
+  if (run !== null) {
+    rows.push(
+      row(
+        'now',
+        'Now',
+        esc(run.doing !== '' ? capitalized(run.doing) : run.starting ? 'Starting' : 'Searching'),
+      ),
+    );
+    if (run.usedMs > 0) {
+      rows.push(row('used', 'Time used', esc(durationText(run.usedMs))));
+    }
+  }
+  const bytes =
+    item.bytes >= 1000 ? ` <span class="mute">(${item.bytes.toLocaleString()} bytes)</span>` : '';
+  rows.push(
+    row(
+      'size',
+      'Disk space',
+      run?.starting === true
+        ? '<span class="mute">None yet: its search’s folder is made when it first writes</span>'
+        : `${esc(run === null ? sizeText(item.bytes) : runSizeText(item, shown))}${bytes}`,
+    ),
+  );
+  rows.push(row('puzzle', 'Puzzle file', puzzleHtml(item)));
+  if (item.kind === 'sliding' || item.kind === 'stacking') {
+    rows.push(
+      row(
+        'problem',
+        'Problem',
+        item.problem === null ? '<span class="mute">Not known</span>' : esc(item.problem),
+      ),
+    );
+  }
+  if (run?.starting !== true) {
+    rows.push(row('created', 'Created', esc(when(item.created))));
+    rows.push(
+      row(
+        'modified',
+        'Last modified',
+        esc(run === null ? when(item.modified) : writtenText(item.modified, shown.now)),
+      ),
+    );
+    const n = item.files.length + item.moreFiles;
+    const files =
+      item.files.map((f) => `<div>${esc(f)}</div>`).join('') +
+      (item.moreFiles > 0
+        ? `<div class="mute">and ${String(item.moreFiles)} more in the same folders</div>`
+        : '');
+    rows.push(
+      row(
+        'files',
+        n === 1 ? 'File' : `Files (${n.toLocaleString()})`,
+        `<div class="cf-files">${files}</div>`,
+      ),
+    );
+  }
+  return [...parts, ...rows];
+}
+
+/** The details as one piece of HTML (the list's rows in their `dl`). */
+export function detailHtml(item: CacheItem | undefined, shown: Shown): string {
+  const parts = detailParts(item, shown);
+  const top = parts.filter((p) => p.key === 'head' || p.key === 'about' || p.key === 'none');
+  const rows = parts.filter((p) => !top.includes(p));
+  return (
+    top.map((p) => p.html).join('') +
+    (rows.length === 0 ? '' : `<dl class="cf-dl">${rows.map((p) => p.html).join('')}</dl>`)
+  );
+}
+
+const capitalized = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The question before a delete: its dialog's id, title, words and the button that deletes. */
+export interface DeleteQuestion {
+  id: string;
+  title: string;
+  text: string;
+  confirm: string;
+}
+
+/**
+ * The question Delete… asks: of a running search, that deleting it aborts
+ * that solve (in this window or another) and what is lost (Abort and
+ * Delete, Cancel the default); else what is deleted.
+ */
+export function deleteQuestion(item: CacheItem): DeleteQuestion {
+  const run = item.run;
+  if (run === null) {
+    const n = item.files.length + item.moreFiles;
+    return {
+      id: 'cacheFilesDelete',
+      title: 'Delete from the disk?',
+      text: `${item.title}\n\n${n === 1 ? 'Its file' : `Its ${n.toLocaleString()} files`} (${sizeText(item.bytes)}) will be deleted. This cannot be undone.`,
+      confirm: 'Delete',
+    };
+  }
+  const where = run.here ? 'in this window' : 'in another window';
+  const work = run.usedMs > 0 ? `, ${durationText(run.usedMs)} of work,` : '';
+  const lost =
+    item.kind === 'stacking'
+      ? `Its search so far${work} is lost.`
+      : run.moves > 0
+        ? `Its ${String(run.moves)} moves so far${work} are lost.`
+        : `Its moves so far${work} are lost.`;
+  const files = run.starting
+    ? 'It has no files yet.'
+    : `Its files (${sizeText(item.bytes)}) are deleted once the solve has stopped.`;
+  return {
+    id: 'cacheFilesAbort',
+    title: 'Abort the solve and delete its search?',
+    text: `Deleting this search aborts the solve of ${run.puzzle}, ${run.problemName} running ${where}. ${lost} ${files} This cannot be undone.`,
+    confirm: 'Abort and Delete',
+  };
+}
+
+/** The folders two items share (a running search's folders are grouped anew as it saves itself). */
+const shared = (a: CacheItem, b: CacheItem): number =>
+  a.folders.filter((f) => b.folders.includes(f)).length;
+
+/**
+ * Which item stays selected when the list is updated: the same id; else
+ * the one holding most of its folders; else the one of the same run; else
+ * the first. Null when the list is empty.
+ */
+export function followSelection(
+  prev: CacheItem | undefined,
+  items: readonly CacheItem[],
+): string | null {
+  if (prev !== undefined) {
+    if (items.some((i) => i.id === prev.id)) {
+      return prev.id;
+    }
+    let best: CacheItem | undefined;
+    let most = 0;
+    for (const i of items) {
+      const n = shared(prev, i);
+      if (n > most) {
+        most = n;
+        best = i;
+      }
+    }
+    const key = runKey(prev);
+    best ??= key === null ? undefined : items.find((i) => runKey(i) === key);
+    if (best !== undefined) {
+      return best.id;
+    }
+  }
+  return items[0]?.id ?? null;
+}
+
+/**
+ * What the window's status line says when a run it showed has ended: its
+ * search paused (kept for Continue), left unsaved, or gone (the solve
+ * finished, or was aborted). `now`: the item that holds its folders now.
+ */
+export function endedNote(was: CacheItem, now: CacheItem | undefined): string {
+  const run = was.run;
+  const name =
+    run === null
+      ? was.title
+      : `${run.puzzle}${run.problemName === '' ? '' : `, ${run.problemName}`}`;
+  if (now === undefined || run?.starting === true) {
+    return `The solve of ${name} ended: no search of it is left on the disk.`;
+  }
+  switch (now.state) {
+    case 'paused':
+    case 'switching':
+    case 'kept':
+      return `The solve of ${name} paused: its search is kept, and Continue carries it on.`;
+    case 'notSaved':
+      return `The solve of ${name} stopped without saving its search.`;
+    default:
+      return `The solve of ${name} ended.`;
+  }
+}
+
+/**
+ * What a run does now, in words, from its last progress (its window sends
+ * it with the run): "move 179, 42% expanded", "move 179 made, saving",
+ * "taking up its saved search", "pausing"; '' when nothing is told yet.
+ */
+export function runDoing(g: SolveProgress | null): string {
+  if (g === null) {
+    return '';
+  }
+  if (g.stage === 'stopping') {
+    return g.stopKind === 'abort' ? 'aborting' : 'pausing: saving its search';
+  }
+  if (g.slidePickingUp) {
+    return 'taking up its saved search';
+  }
+  const m = g.slideMove;
+  const phase = g.slidePhase?.part ?? null;
+  if (m !== null) {
+    if (m.made) {
+      const doing =
+        phase === 'saving'
+          ? ', saving'
+          : phase === 'writing'
+            ? ', writing to the disk'
+            : phase === 'offloading'
+              ? ', moving older moves to the offload folder'
+              : '';
+      return `move ${String(m.level)} made${doing}`;
+    }
+    const part = m.parts > 1 ? ` (part ${String(m.part)} of ${String(m.parts)})` : '';
+    if (phase === 'visited') {
+      return `move ${String(m.level)}, expanded, waiting for its merge${part}`;
+    }
+    if (phase === 'goal') {
+      return `move ${String(m.level)}, reaching the goal`;
+    }
+    if (m.total > 0 && phase !== 'merging') {
+      const pct = Math.floor((m.done / m.total) * 100);
+      return `move ${String(m.level)}, ${String(pct)}% expanded${part}`;
+    }
+    return phase === 'merging'
+      ? `move ${String(m.level)}, merging${part}`
+      : `move ${String(m.level)}`;
+  }
+  if (g.searchDepth > 0) {
+    return `${String(g.searchDepth)} moves deep`;
+  }
+  return g.stage === 'prepare' || g.stage === 'reduce' ? 'preparing' : '';
 }

@@ -36,23 +36,31 @@
 // listed and deleted with it, an unfinished copy there (`.partial`) said;
 // one whose search is gone is an item of its own.
 //
+// Every item says what state it is in (`state`, in words in the
+// renderer's cache-text.ts), so that none stands for "idle" by having no
+// label; cache-runs.ts marks those a running solve uses (`solving`).
+//
 // An item is deleted by its id, which the renderer has from the list:
 // the folders are listed again and the item found by it, so a path the
-// renderer names is never deleted. A search's item is refused while a
-// solve runs (its search writes the folders). At each start the files
-// that are no search ShapeLogic can carry on, not changed in a week, are
-// deleted, unasked (`sweepOther`); the lock files are left. Free of
-// Electron (the folders are given), so the unit tests run it in a
-// temporary directory.
+// renderer names is never deleted. An item a running solve uses is refused
+// (its search writes the folders), asked of the engines just before its
+// files go (`InUse`); the others are deleted while solves run. At each
+// start the files that are no search ShapeLogic can carry on, not changed
+// in a week, are deleted, unasked (`sweepOther`); the lock files are left.
+// The walks of the folders are kept between listings (`WalkCache`), so the
+// update the cache manager asks for while it is open walks again only what
+// running solves write. Free of Electron (the folders are given), so the
+// unit tests run it in a temporary directory.
 
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { rescueInfoOf } from '../engine/app-bridge.ts';
-import type { CacheItem, CacheItemKind, CacheLink } from '../engine/app-bridge.ts';
+import type { CacheItem, CacheItemKind, CacheItemState, CacheLink } from '../engine/app-bridge.ts';
 import type { CacheFolders } from './cache-folder.ts';
 import { isTempOf, replaceFile } from './replace-file.ts';
-import { isLockFile, SEARCH_NAME, SOLVING, walk } from './search-folders.ts';
+import { IN_USE, isLockFile, joinWalks, SEARCH_NAME, walk } from './search-folders.ts';
+import type { Walked } from './search-folders.ts';
 
 /** The most files an item lists. */
 export const MAX_FILES = 1000;
@@ -418,10 +426,42 @@ function named(g: Group): { title: string; about: string } {
       }
       return {
         title: `Unfinished ${g.kind} search${of}${problem}`,
-        about: `The files a ${kind} search writes while it runs, never saved: a solve under way, or one that stopped without saving (the app or the computer crashed). It cannot be carried on. Deleting it is safe once no solve runs.`,
+        about: `The files a ${kind} search wrote while it ran, never saved: its solve stopped without saving (the app or the computer crashed). It cannot be carried on, and no running solve uses it: deleting it is safe.`,
       };
     }
   }
+}
+
+/** What state a group is in, before any run is known (cache-runs.ts marks those in use). */
+function groupState(g: Group): CacheItemState {
+  switch (g.leftover) {
+    case 'deleting':
+      return 'deleting';
+    case 'import':
+    case 'making':
+      return 'cutShort';
+    case 'older':
+    case 'offloaded':
+      return 'leftover';
+    case undefined:
+      break;
+  }
+  if (g.kind === 'rescue') {
+    return 'recovery';
+  }
+  if (g.kind === 'other') {
+    return 'leftover';
+  }
+  if (!g.saved) {
+    return 'notSaved';
+  }
+  if (g.cut === true) {
+    return 'switching';
+  }
+  if (g.mode === 'kept') {
+    return g.toDelete === true ? 'goes' : 'kept';
+  }
+  return 'paused';
 }
 
 /** Whether a path in a search folder is a search's folder, by the engine's names. */
@@ -693,10 +733,67 @@ async function isFile(path: string): Promise<boolean> {
   }
 }
 
+/** How a listing walks each of its items' folders: afresh, or from a `WalkCache`. */
+export interface Walks {
+  walk(root: string): Promise<Walked>;
+}
+
+/** Every folder walked afresh. */
+const FRESH: Walks = { walk: (root) => walk([root]) };
+
+/**
+ * The walks of the items' folders, kept from one listing to the next. The
+ * cache manager's update (every few seconds while it is open) walks again
+ * only the folders running solves use, those they used at the update
+ * before (a run that ended meanwhile: its last writes) and those not
+ * walked yet; the others' files and sizes are as they were. A full listing
+ * (the manager opened, Refresh) walks everything again.
+ */
+export class WalkCache {
+  private walked = new Map<string, Walked>();
+  /** The folders in use at the last listing. */
+  private hot = new Set<string>();
+
+  /**
+   * A listing's walks: every folder afresh (`fresh`), or only those
+   * `inUse` (full paths, resolved) and the others above; `done` once it is
+   * listed forgets the folders it did not meet.
+   */
+  walks(fresh: boolean, inUse: ReadonlySet<string>): Walks & { done(): void } {
+    const seen = new Set<string>();
+    const hot = new Set<string>();
+    return {
+      walk: async (root) => {
+        const key = resolve(root);
+        seen.add(key);
+        const used = inUse.has(key);
+        if (used) {
+          hot.add(key);
+        }
+        const kept = this.walked.get(key);
+        if (!fresh && !used && !this.hot.has(key) && kept !== undefined) {
+          return kept;
+        }
+        const w = await walk([root]);
+        this.walked.set(key, w);
+        return w;
+      },
+      done: () => {
+        for (const k of [...this.walked.keys()]) {
+          if (!seen.has(k)) {
+            this.walked.delete(k);
+          }
+        }
+        this.hot = hot;
+      },
+    };
+  }
+}
+
 /** A group, named and walked. */
-async function itemOf(g: Group): Promise<{ item: CacheItem; roots: string[] }> {
+async function itemOf(g: Group, walks: Walks): Promise<{ item: CacheItem; roots: string[] }> {
   const all = [...g.roots, ...(g.offloaded ?? [])];
-  const w = await walk(all);
+  const w = joinWalks(await Promise.all(all.map((r) => walks.walk(r))));
   const { title, about } = named(g);
   return {
     item: {
@@ -714,6 +811,8 @@ async function itemOf(g: Group): Promise<{ item: CacheItem; roots: string[] }> {
       files: w.files.slice(0, MAX_FILES),
       moreFiles: Math.max(0, w.files.length - MAX_FILES),
       folders: all,
+      state: groupState(g),
+      run: null,
     },
     roots: all,
   };
@@ -725,6 +824,7 @@ async function listWithRoots(
   rescue: RescueCopies,
   links: CacheLinks,
   offload: readonly string[],
+  walks: Walks = FRESH,
 ): Promise<{ item: CacheItem; roots: string[] }[]> {
   const present = new Set<string>();
   const groups = [
@@ -741,7 +841,7 @@ async function listWithRoots(
   await links.keep(present);
   const items = [];
   for (const g of groups) {
-    items.push(await itemOf(g));
+    items.push(await itemOf(g, walks));
   }
   return items.sort((a, b) => b.item.modified - a.item.modified);
 }
@@ -749,36 +849,58 @@ async function listWithRoots(
 /**
  * What the cache folder, the offload folders (`offload`: the slide folders
  * of the one in use and of those used before) and the rescue copy hold,
- * the newest first.
+ * the newest first; `walks` gives each folder's walk (afresh by default).
  */
 export async function listItems(
   f: CacheFolders,
   rescue: RescueCopies,
   links: CacheLinks,
   offload: readonly string[] = [],
+  walks: Walks = FRESH,
 ): Promise<CacheItem[]> {
-  return (await listWithRoots(f, rescue, links, offload)).map((x) => x.item);
+  return (await listWithRoots(f, rescue, links, offload, walks)).map((x) => x.item);
+}
+
+/**
+ * What running solves use as a delete is about to happen, asked of the
+ * engines themselves (solve.searchFolders' searches in use, with their
+ * offload folders: full paths), or why nothing of a search may be deleted
+ * now (a closed window's engine still pausing its solves).
+ */
+export type InUse = { folders: readonly string[] } | { refused: string };
+
+/** Whether any of `paths` is one of `folders` (full paths, compared resolved). */
+export function usesAny(paths: readonly string[], folders: readonly string[]): boolean {
+  const used = new Set(folders.map((p) => resolve(p)));
+  return paths.some((p) => used.has(resolve(p)));
 }
 
 /**
  * Deletes the item of this id, found by listing again: the items left, or
- * why not. `solving` says whether a solve runs in any window (a search's
- * item waits for it).
+ * why not. `inUse` is asked just before the files go: an item a running
+ * solve uses is refused (Abort and Delete aborts that solve first:
+ * cache-runs.ts), and so is every one but the rescue copy while it refuses.
  */
 export async function deleteItem(
   id: string,
   f: CacheFolders,
   rescue: RescueCopies,
   links: CacheLinks,
-  solving: () => Promise<boolean>,
+  inUse: () => Promise<InUse>,
   offload: readonly string[] = [],
 ): Promise<{ ok: true; items: CacheItem[] } | { ok: false; error: string }> {
   const found = (await listWithRoots(f, rescue, links, offload)).find((x) => x.item.id === id);
   if (found === undefined) {
     return { ok: false, error: 'It is not there any more: another window may have deleted it.' };
   }
-  if (found.item.kind !== 'rescue' && (await solving())) {
-    return { ok: false, error: SOLVING };
+  if (found.item.kind !== 'rescue') {
+    const used = await inUse();
+    if ('refused' in used) {
+      return { ok: false, error: used.refused };
+    }
+    if (usesAny(found.roots, used.folders)) {
+      return { ok: false, error: IN_USE };
+    }
   }
   try {
     for (const p of found.roots) {

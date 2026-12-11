@@ -5,8 +5,9 @@
 // folders, in one place (cleanup item 7.3): the names the engine gives a
 // search's folder, which names are a solve's lock (decision 0035: never
 // listed, moved, counted or swept: only the system knows which are held),
-// the words of a running solve, the walk of a folder, and a system error's
-// code (export-file.ts's too). Free of Electron.
+// the words of a running solve and of a delete refused, the walk of a
+// folder, and a system error's code (export-file.ts's too). Free of
+// Electron.
 
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -30,6 +31,14 @@ export function isLockFile(name: string): boolean {
 /** The words of a running solve (a search's files are not changed while one runs). */
 export const SOLVING =
   'A solve is running in a ShapeLogic window. Pause or stop it first: its search writes to the cache folder.';
+
+/** The words of a delete refused because a running solve uses the item (cache-files.ts). */
+export const IN_USE =
+  'A solve running in a ShapeLogic window uses it now: its search writes these files. Delete it again to abort that solve first.';
+
+/** The words of a delete refused while the engine of a window that closed is still ending. */
+export const CLOSING =
+  'A window that closed is still pausing its solves, which write to the cache folder. Try again in a moment.';
 
 /** What walking a file or folder found. */
 export interface Walked {
@@ -73,6 +82,27 @@ export async function walk(paths: readonly string[]): Promise<Walked> {
   const w: Walked = { files: [], bytes: 0, created: Infinity, modified: 0 };
   for (const p of paths) {
     await walkInto(p, w);
+  }
+  if (!Number.isFinite(w.created)) {
+    w.created = w.modified;
+  }
+  return w;
+}
+
+/**
+ * The walks of several paths as one, in their order (what `walk` of them
+ * all finds): the files one after the other, the bytes summed, the oldest
+ * creation and the newest change of those where something was found.
+ */
+export function joinWalks(walks: readonly Walked[]): Walked {
+  const w: Walked = { files: [], bytes: 0, created: Infinity, modified: 0 };
+  for (const one of walks) {
+    w.files.push(...one.files);
+    w.bytes += one.bytes;
+    if (one.files.length > 0 || one.modified > 0) {
+      w.created = Math.min(w.created, one.created);
+      w.modified = Math.max(w.modified, one.modified);
+    }
   }
   if (!Number.isFinite(w.created)) {
     w.created = w.modified;

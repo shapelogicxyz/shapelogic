@@ -10,7 +10,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 
-import { isAppCommand } from '../engine/app-bridge.ts';
+import { isAppCommand, isCacheRequest } from '../engine/app-bridge.ts';
 import type {
   AppCommand,
   SlApp,
@@ -260,11 +260,33 @@ const slApp: SlApp = {
   cacheItemsAtStart() {
     return invoke('sl:cache-items-start');
   },
+  cacheItemsUpdate() {
+    return invoke('sl:cache-items-update');
+  },
   async deleteCacheItem(id) {
     return (await invoke('sl:cache-delete', id)) ?? { ok: false, error: NOT_OURS };
   },
+  async abortAndDeleteCacheItem(id) {
+    return (await invoke('sl:cache-abort-delete', id)) ?? { ok: false, error: NOT_OURS };
+  },
   linkCacheFolders(link) {
     send('sl:cache-link', link);
+  },
+  tellCacheRuns(runs) {
+    send('sl:cache-runs', runs);
+  },
+  showCacheSolve(window, problem) {
+    send('sl:cache-show', window, problem);
+  },
+  onCacheRequest(handler) {
+    return listen('sl:cache-request', (value) => {
+      if (isCacheRequest(value)) {
+        handler(value);
+      }
+    });
+  },
+  cacheAborted(token, ended) {
+    send('sl:cache-aborted', token, ended);
   },
   async keepBeforeSave(path) {
     return (await invoke('sl:backup-before', path)) ?? { ok: false, error: NOT_OURS };
