@@ -44,4 +44,9 @@ namespace sl::app {
 /// savesOnOpen) and for one with none.
 [[nodiscard]] std::vector<OpenedChange> openedChanges(const io::LoadReport& report);
 
+/// The question the first save of a file with this report asks (FirstSave):
+/// BurrTools for a BurrTools file, Newer for a newer version's, None for
+/// any other.
+[[nodiscard]] FirstSave firstSaveOf(const io::LoadReport& report);
+
 }  // namespace sl::app

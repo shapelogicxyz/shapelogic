@@ -1979,6 +1979,22 @@ TEST_CASE("file version: each of ShapeLogic's marks is found", "[io][file][versi
   CHECK(marksOf(versioned("2", "<images/>")) == io::kMarkImages);
   CHECK(marksOf("<puzzle version=\"2\" slideMarks=\"problem\"><gridType type=\"5\"/>"
                 "<colors/><shapes/><problems/></puzzle>") == io::kMarkSlideMarks);
+  // a grid the original does not have; its own grids, sliding and stacking
+  // among them, are none
+  const auto onGrid = [](int grid) {
+    return "<puzzle version=\"2\"><gridType type=\"" + std::to_string(grid) +
+           "\"/><colors/><shapes/><problems/></puzzle>";
+  };
+  for (int grid = 0; grid < kNumGridKinds; grid++) {
+    INFO(grid);
+    CHECK(marksOf(onGrid(grid)) == (grid >= 7 ? io::kMarkNewGrid : 0U));
+  }
+  for (const char* fixture : {"new-grids/HexSlab.xmpuzzle", "new-grids/CairoSlab.xmpuzzle"}) {
+    INFO(fixture);
+    const io::LoadReport r = reportOfFile(std::string("tests/data/puzzles/") + fixture);
+    CHECK((r.marks & io::kMarkNewGrid) != 0);
+    CHECK(r.origin == io::FileOrigin::OlderShapeLogic);
+  }
 
   // the table names each mark once, oldest first
   std::uint32_t all = 0;
@@ -1989,7 +2005,7 @@ TEST_CASE("file version: each of ShapeLogic's marks is found", "[io][file][versi
     all |= m.mark;
     last = m.since;
   }
-  CHECK(all == (io::kMarkOtherTilts << 1U) - 1U);
+  CHECK(all == (io::kMarkNewGrid << 1U) - 1U);
 }
 
 TEST_CASE("file version: the document writes its release and keeps what the read found",

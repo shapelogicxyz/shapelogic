@@ -2552,6 +2552,8 @@ std::string changeBaseText(const ChangeBase& base, const ChangeCarried& carried,
     w.n(static_cast<std::uint64_t>(carried.opened[i].severity));
     w.text(capped(carried.opened[i].text, kMaxChangeText));
   }
+  // (version 6: the first save's question)
+  w.n(static_cast<std::uint64_t>(carried.firstSave));
   w.word("end");
   if (w.size() > kMaxChangeBaseBytes) {
     return {};
@@ -2569,7 +2571,8 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
   r.word(kBaseSignature);
   // (version 2 is version 3 without the merges' section: read as one with
   // no merge; versions 2 and 3 hashed the definitions with the uids;
-  // version 4 is version 5 without what opening the file dropped)
+  // version 4 is version 5 without what opening the file dropped, version 5
+  // version 6 without the first save's question)
   const std::uint64_t version = r.n();
   if (version < kOldestChangeBaseVersion || version > kChangeBaseVersion || !r.ok()) {
     return std::nullopt;
@@ -2765,6 +2768,10 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
     }
     carried.opened.push_back(std::move(o));
   }
+  // the first save's question (none before version 6)
+  carried.firstSave =
+      version < 6 ? FirstSave::None
+                  : static_cast<FirstSave>(r.upTo(static_cast<std::uint64_t>(FirstSave::Newer)));
   r.word("end");
   if (!r.ok() || !r.atEnd()) {
     return std::nullopt;

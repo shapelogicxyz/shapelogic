@@ -4,8 +4,10 @@
 // each window has its own (rescue.ts's slots, decision 0036). The window's
 // engine writes and opens the copy itself (document.saveRescue, cleanup
 // item 10.11); only the record crosses here, and the comparison the
-// engine gives with the copy (`base`) goes from its answer into the record. The record's file and the
-// copy's own are granted to the window's engine (path-grants.ts).
+// engine gives with the copy (`base`) goes from its answer into the record,
+// with the first save's question (`firstSave`) when there is no base. The
+// record's file and the copy's own are granted to the window's engine
+// (path-grants.ts).
 
 import type { WebContents } from 'electron';
 
@@ -53,7 +55,11 @@ export function installRescueIpc(r: Registrar, h: RescueIpc): void {
         (file) =>
           engine
             .call('document.saveRescue', { path: file, revision: info.revision })
-            .then((res) => ({ revision: res.revision, base: res.base })),
+            .then((res) => ({
+              revision: res.revision,
+              base: res.base,
+              firstSave: res.firstSave,
+            })),
         { ...info, path },
       );
       return { ok: true };

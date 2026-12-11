@@ -12,6 +12,7 @@
 
 import { baseName } from '../shell/paths.ts';
 import type {
+  FirstSave,
   Grid,
   Methods,
   PlayGame,
@@ -352,7 +353,9 @@ export class Store {
    * the document stands for its file (`path`, or none) and has unsaved changes.
    * `base`, the record's comparison with the saved file, gives the engine
    * back the changes the document had (none, or one that does not fit the
-   * copy: they are not known).
+   * copy: they are not known); `firstSave`, the record's question for the
+   * first save, the one a copy without a base carries (the snapshot's
+   * `firstSave`).
    */
   async openRescue(
     file: string,
@@ -360,13 +363,15 @@ export class Store {
     name: string,
     revision: number | null = null,
     base?: string,
+    firstSave?: FirstSave,
   ): Promise<void> {
-    const snap = await this.engine.call(
-      'document.open',
-      base === undefined || base === ''
-        ? { path: file, as: path, dirty: true }
-        : { path: file, as: path, dirty: true, base },
-    );
+    const snap = await this.engine.call('document.open', {
+      path: file,
+      as: path,
+      dirty: true,
+      ...(base === undefined || base === '' ? {} : { base }),
+      ...(firstSave === undefined ? {} : { firstSave }),
+    });
     this.replaced(snap, path === null ? name : null, revision);
   }
 
@@ -431,13 +436,18 @@ export class Store {
    * Rejects as `superseded`, writing nothing, when another document took
    * this one's place before the write (document.save writes the engine's
    * document of the moment: an open sent meanwhile would be written, over
-   * its own file and without its backups).
+   * its own file and without its backups). The engine holds that too: the
+   * save names the revision of the document this store showed when it
+   * began, and an open the engine took before the save is refused there
+   * (not_found), which the store's own check cannot see when the open's
+   * answer comes after the save was sent.
    */
   async save(
     path?: string,
     why: SaveWhy = saveWhyOf(path),
   ): Promise<{ path: string; solving: SavedSolve[]; backup: string | null }> {
     const generation = this.generation;
+    const revision = this.snapshot?.revision;
     // the engine writes the games it holds: the Play tab's last changes are sent first
     await this.playSource?.flush();
     // (after the games: the changes list counts them)
@@ -456,7 +466,19 @@ export class Store {
     if (backupFirst(why) && backup?.kept !== true) {
       throw new Error(noBackupFirstText(backup?.failure ?? null));
     }
-    const r = await this.engine.call('document.save', path === undefined ? {} : { path });
+    let r: Methods['document.save']['result'];
+    try {
+      r = await this.engine.call('document.save', {
+        ...(path === undefined ? {} : { path }),
+        ...(revision === undefined ? {} : { revision }),
+      });
+    } catch (e) {
+      if (e instanceof EngineError && e.errc === 'not_found') {
+        // an open the engine took first: that document is not written
+        throw new EngineError(0, 'superseded', 'another document took its place', 'document.save');
+      }
+      throw e;
+    }
     if (generation === this.generation && this.unsavedRepairs.length > 0) {
       this.unsavedRepairs = [];
       this.emit({ kind: 'unsaved' });

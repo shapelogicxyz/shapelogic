@@ -275,11 +275,13 @@ constexpr bool named(io::RepairKind k) {
     case K::ShapeStarts:
     case K::ShapeMarksDropped:
     case K::PicturesDropped:
+    case K::PicturesLost:
     case K::TrayOffGrid:
     case K::StackingBoard:
     case K::SecondsOnly:
     case K::SlideTimesPadded:
     case K::PendingDropped:
+    case K::EmptyPendingDropped:
     case K::GameDropped:
     case K::OtherTiltsDropped:
     case K::ShapeRefsCleared:
@@ -289,6 +291,15 @@ constexpr bool named(io::RepairKind k) {
     case K::BoardsMoved:
     case K::SlideMarksLost:
     case K::OtherTiltsCleared: return true;
+  }
+  return false;
+}
+constexpr bool named(app::FirstSave f) {
+  switch (f) {
+    // (none is null)
+    case app::FirstSave::None: return false;
+    case app::FirstSave::BurrTools:
+    case app::FirstSave::Newer: return true;
   }
   return false;
 }
@@ -407,6 +418,7 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       {"types.json#/$defs/FileOrigin", namesOf(fileOriginNames())},
       {"types.json#/$defs/RepairKind", namesOf(repairKindNames())},
       {"types.json#/$defs/RepairClass", namesOf(repairClassNames())},
+      {"types.json#/$defs/FirstSave", namesOf(firstSaveNames())},
       {"engine.json#/$defs/LogSetting", namesOf(logSettingNames())},
       {"document.json#/methods/document.import/params/properties/format",
        namesOf(importFormatNames())},
@@ -515,6 +527,7 @@ TEST_CASE("api tables: every value the engine writes by name has one", "[engine]
   everyValueNamed(fileOriginNames());
   everyValueNamed(repairKindNames());
   everyValueNamed(repairClassNames());
+  everyValueNamed(firstSaveNames());
   everyValueNamed(tiltStateNames());
   everyValueNamed(mergeSectionNames());
   everyValueNamed(mergeStatusNames());

@@ -19,14 +19,15 @@
       "errors": ["invalid_argument"]
     },
     "document.open": {
-      "summary": "Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty` and its `base`). The open document goes as with document.new. Its snapshot says who wrote the file (`origin`, `fileVersion`), what opening it repaired (`repairs`) and whether the front end saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`). A file opened with a loss among its repairs or a conversion, or a BurrTools file, is `dirty` at once and document.changes lists why (kind opened), unless the document stands for no file (`as` null).",
+      "summary": "Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty` and its `base`). The open document goes as with document.new. Its snapshot says who wrote the file (`origin`, `fileVersion`), what opening it repaired (`repairs`) and whether the front end saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`) and what its first save asks (`firstSave`). A file opened with a loss among its repairs or a conversion, or a BurrTools file, is `dirty` at once and document.changes lists why (kind opened), unless the document stands for no file (`as` null).",
       "params": {
         "type": "object",
         "properties": {
           "path": {"type": "string", "minLength": 1},
           "as": {"type": ["string", "null"], "minLength": 1, "description": "The file the document stands for instead of `path`: the document's path, where document.save writes (a rescue copy of a puzzle that has a file); null for none (a rescue copy of an untitled puzzle)."},
           "dirty": {"type": "boolean", "description": "The document starts with unsaved changes (a rescue copy): dirty until saved."},
-          "base": {"type": "string", "description": "Only with `dirty` (else invalid_params): the base the rescue copy carried (document.saveRescue's `base`, as it was given), so that document.changes lists what it listed before the copy was written. One that is empty, of another version, cut short or not of this copy is no error: the changes are then not known in detail (document.changes's origin rescuedUnknown), as without it."}
+          "base": {"type": "string", "description": "Only with `dirty` (else invalid_params): the base the rescue copy carried (document.saveRescue's `base`, as it was given), so that document.changes lists what it listed before the copy was written. One that is empty, of another version, cut short or not of this copy is no error: the changes are then not known in detail (document.changes's origin rescuedUnknown), as without it."},
+          "firstSave": {"$ref": "types.json#/$defs/FirstSave", "description": "Only with `dirty` (else invalid_params): the first save's question the rescue copy's record kept (document.saveRescue's `firstSave`), for a copy whose `base` is empty: the reopened document's first save asks it (Snapshot's firstSave). A `base` carries it too."}
         },
         "required": ["path"],
         "additionalProperties": false
@@ -42,7 +43,8 @@
           "data": {"type": "string"},
           "path": {"type": "string", "minLength": 1, "description": "The file these bytes stand for: the document's path, where document.save writes (a rescue copy of a puzzle that has a file)."},
           "dirty": {"type": "boolean", "description": "The document starts with unsaved changes (a rescue copy): dirty until saved."},
-          "base": {"type": "string", "description": "Only with `dirty` (else invalid_params): the base the rescue copy carried (document.saveRescue's `base`, as it was given), so that document.changes lists what it listed before the copy was written. One that is empty, of another version, cut short or not of this copy is no error: the changes are then not known in detail (document.changes's origin rescuedUnknown), as without it."}
+          "base": {"type": "string", "description": "Only with `dirty` (else invalid_params): the base the rescue copy carried (document.saveRescue's `base`, as it was given), so that document.changes lists what it listed before the copy was written. One that is empty, of another version, cut short or not of this copy is no error: the changes are then not known in detail (document.changes's origin rescuedUnknown), as without it."},
+          "firstSave": {"$ref": "types.json#/$defs/FirstSave", "description": "Only with `dirty` (else invalid_params): the first save's question the rescue copy's record kept (document.saveRescue's `firstSave`), for a copy whose `base` is empty: the reopened document's first save asks it (Snapshot's firstSave). A `base` carries it too."}
         },
         "required": ["data"],
         "additionalProperties": false
@@ -99,11 +101,12 @@
       "errors": ["unsupported", "invalid_argument", "invalid_state"]
     },
     "document.save": {
-      "summary": "Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards, but while a solve the file is behind runs. Never pauses, stops or waits for a solve: each problem whose solve runs is written from its save copy, taken as the run goes on, and `solving` says how (SavedSolve: a sliding search as of its last finished move, which then saves itself in its folder at the end of the move under way; an assembly solve as at its last pause or save point; a stacking problem as before its run; or the problem as before Solve). An assembly solve is saved as it stands by a brief save point first: solve.savePoint while progress.savePointMs is under 3 minutes, document.save once the run says atSavePoint (kind now), then solve.continue. Refused (invalid_state) while solutions are taken apart afterwards (solution.analyse), the tray's placements are tried or its other tilts. The problems' games are the live ones (document.setPlayState), which are the file's from then on (playUnsaved false).",
+      "summary": "Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards, but while a solve the file is behind runs. Never pauses, stops or waits for a solve: each problem whose solve runs is written from its save copy, taken as the run goes on, and `solving` says how (SavedSolve: a sliding search as of its last finished move, which then saves itself in its folder at the end of the move under way; an assembly solve as at its last pause or save point; a stacking problem as before its run; or the problem as before Solve). An assembly solve is saved as it stands by a brief save point first: solve.savePoint while progress.savePointMs is under 3 minutes, document.save once the run says atSavePoint (kind now), then solve.continue. Refused (invalid_state) while solutions are taken apart afterwards (solution.analyse), the tray's placements are tried or its other tilts. The problems' games are the live ones (document.setPlayState), which are the file's from then on (playUnsaved false). `revision` is the revision the caller last saw: when it is not of the open document (another was opened since: an open sent while the caller made ready to save), the save would write another puzzle, over that document's own file, and is refused (not_found: the document of that revision is gone); nothing is written. A save clears the first save's question (Snapshot's firstSave).",
       "params": {
         "type": "object",
         "properties": {
-          "path": {"type": "string", "minLength": 1}
+          "path": {"type": "string", "minLength": 1},
+          "revision": {"$ref": "types.json#/$defs/Revision", "description": "The revision of the document the caller means to save (the app always gives it); none: whatever document is open."}
         },
         "additionalProperties": false
       },
@@ -117,7 +120,7 @@
         "required": ["revision", "path", "solving"],
         "additionalProperties": false
       },
-      "errors": ["invalid_state", "io_error", "invalid_argument"]
+      "errors": ["invalid_state", "io_error", "invalid_argument", "not_found"]
     },
     "document.saveBytes": {
       "summary": "The file's bytes as plain XML, base64, without marking the document clean, with the problems' live games (document.setPlayState): what document.save would write now, a problem whose solve runs as its save copy has it (never by pausing the run; a sliding search so written saves itself at the end of its move, as after document.save), refused (invalid_state) as document.save is. document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is).",
@@ -145,9 +148,10 @@
         "type": "object",
         "properties": {
           "revision": {"$ref": "types.json#/$defs/Revision", "description": "The revision the copy holds."},
-          "base": {"type": "string", "description": "What document.changes compares the document with (the file as opened or last saved), as this copy needs it: text for document.open's or openBytes's `base` when the copy is reopened, to keep as it is beside the copy and read nothing of. At most 1 MiB; empty when the changes are not known in detail (a copy reopened without its base) or it would be longer."}
+          "base": {"type": "string", "description": "What document.changes compares the document with (the file as opened or last saved), as this copy needs it: text for document.open's or openBytes's `base` when the copy is reopened, to keep as it is beside the copy and read nothing of. At most 1 MiB; empty when the changes are not known in detail (a copy reopened without its base) or it would be longer."},
+          "firstSave": {"oneOf": [{"$ref": "types.json#/$defs/FirstSave"}, {"type": "null"}], "description": "The question the document's first save still asks (Snapshot's firstSave), for the copy's record: document.open's `firstSave` gives it back when the copy is reopened without a `base` (none known, or past its longest), which carries it otherwise."}
         },
-        "required": ["revision", "base"],
+        "required": ["revision", "base", "firstSave"],
         "additionalProperties": false
       },
       "errors": ["invalid_state", "io_error"]

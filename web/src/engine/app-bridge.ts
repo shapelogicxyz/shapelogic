@@ -20,11 +20,12 @@ import {
   CHANGE_ENTRY_KIND_VALUES,
   CHANGE_ORIGIN_VALUES,
   CHANGE_SEVERITY_VALUES,
+  FIRST_SAVE_VALUES,
   MESH_STYLE_VALUES,
   REPAIR_CLASS_VALUES,
   REPAIR_KIND_VALUES,
 } from './api.generated.ts';
-import type { ChangeEntry, ChangeOrigin, MeshStyle, Repair } from './api.generated.ts';
+import type { ChangeEntry, ChangeOrigin, FirstSave, MeshStyle, Repair } from './api.generated.ts';
 import { toBase64 } from './base64.ts';
 import type { BridgeMessage, BridgeRequest } from './bridge.ts';
 
@@ -704,6 +705,14 @@ export interface RescueInfo {
    * main process alone (a window's own is not kept).
    */
   base?: string;
+  /**
+   * The question the document's first save still asked (document.saveRescue's
+   * `firstSave`), kept when the record has no `base` (none known, or past
+   * 1 MiB), which carries it otherwise: document.open takes it back, so the
+   * reopened document's first save asks it too. Written by the main process
+   * alone.
+   */
+  firstSave?: FirstSave;
 }
 
 /** A rescue copy on disk: its file (document.open's `path`) and its record. */
@@ -1325,21 +1334,27 @@ export function isRescueInfo(v: unknown): v is RescueInfo {
     typeof r.name === 'string' &&
     typeof r.revision === 'number' &&
     typeof r.time === 'number' &&
-    (r.base === undefined || typeof r.base === 'string')
+    (r.base === undefined || typeof r.base === 'string') &&
+    (r.firstSave === undefined || isFirstSave(r.firstSave))
   );
+}
+
+/** Whether `v` is one of the first save's questions (FirstSave). */
+function isFirstSave(v: unknown): v is FirstSave {
+  return (FIRST_SAVE_VALUES as readonly unknown[]).includes(v);
 }
 
 /**
  * A rescue record read back from disk, or null when its own fields are not
  * well formed. A `base` that is not text (or empty) is dropped alone: the
  * copy keeps its file and name, and the reopened document's changes are
- * not known.
+ * not known; so is a `firstSave` that is none of the questions.
  */
 export function rescueInfoOf(v: unknown): RescueInfo | null {
   if (typeof v !== 'object' || v === null) {
     return null;
   }
-  const { base, ...rest } = v as Record<string, unknown>;
+  const { base, firstSave, ...rest } = v as Record<string, unknown>;
   if (!isRescueInfo(rest)) {
     return null;
   }
@@ -1351,6 +1366,9 @@ export function rescueInfoOf(v: unknown): RescueInfo | null {
   };
   if (typeof base === 'string' && base !== '') {
     info.base = base;
+  }
+  if (isFirstSave(firstSave)) {
+    info.firstSave = firstSave;
   }
   return info;
 }

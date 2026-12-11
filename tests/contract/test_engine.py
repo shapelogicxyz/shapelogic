@@ -481,6 +481,23 @@ def document_files(e):
         e.fails("document.open", {"path": str(copy), "as": ""}, "invalid_params")
         e.fails("document.open", {"path": str(copy), "as": 3}, "invalid_params")
 
+        # a save names the revision of the document it means: one opened
+        # since (an open sent while the caller made ready) is not written,
+        # over its own file or any (not_found), and nothing is written
+        one = e.call("document.open", {"path": str(path)})
+        check(e.call("document.save", {"revision": one["revision"]})["path"] == str(path),
+              "a save of the document of that revision")
+        saved_bytes, fixture_bytes = path.read_bytes(), fixture.read_bytes()
+        two = e.call("document.open", {"path": str(fixture)})
+        e.fails("document.save", {"revision": one["revision"]}, "not_found")
+        e.fails("document.save", {"revision": one["revision"], "path": str(path)}, "not_found")
+        e.fails("document.save", {"revision": two["revision"] + 1}, "not_found")
+        check(path.read_bytes() == saved_bytes and fixture.read_bytes() == fixture_bytes,
+              "a refused save writes nothing")
+        check(e.call("document.get")["dirty"], "and the document stays unsaved")
+        check(e.call("document.save", {"revision": two["revision"]})["path"] == str(fixture),
+              "its own revision saves it")
+
     e.fails("document.open", {"path": str(FIXTURES / "no such file.xmpuzzle")}, "io_error")
     e.fails("document.open", {"path": str(ROOT / "api" / "types.json")}, "parse_error")
 
@@ -660,6 +677,84 @@ def document_open_report(e):
             "File: Opened without its tray: a shape does not fit it (Save removes the tray from the file)",
             "Tray: removed"], f"the tray dropped is unsaved and listed: {lines}")
         check("notice" not in e.call("document.get"), "the notice only in the open's reply")
+
+
+@test
+def document_first_save(e):
+    # what the first save over a file asks before it writes (the
+    # FILE-REPAIRS audit's findings 5 and 6): held by the engine, in every
+    # snapshot; kept by a grid conversion and a rescue copy, cleared by a
+    # save and by a document that stands for no file
+    release = e.call("engine.hello", {"protocol": 1})["version"]
+    check(e.call("document.new", {"grid": "bricks"})["firstSave"] is None, "a new puzzle asks nothing")
+    with tempfile.TemporaryDirectory() as tmp:
+        burr = pathlib.Path(tmp) / "burr.xmpuzzle"
+        shutil.copy(FIXTURES / "PelikanBurr.xmpuzzle", burr)
+        snap = e.call("document.open", {"path": str(burr)})
+        check(snap["origin"] == "burrTools" and snap["firstSave"] == "burrTools", f"a BurrTools file: {snap}")
+        check(e.call("document.get")["firstSave"] == "burrTools", "in every snapshot")
+        check(e.call("document.open", {"path": str(burr), "as": None})["firstSave"] is None,
+              "a document that stands for no file asks nothing")
+        check(e.call("document.open", {"path": str(burr), "as": str(burr) + ".other"})["firstSave"]
+              == "burrTools", "one that stands for another file (Restore) asks")
+
+        # kept by a grid conversion, whose Save writes over the file it was read from
+        e.call("document.open", {"path": str(burr)})
+        conv = e.call("document.convertGrid", {"grid": "rhombic"})
+        check(conv["origin"] == "current" and conv["path"] == str(burr) and conv["firstSave"] == "burrTools",
+              f"a conversion keeps it: {conv}")
+
+        # a rescue copy carries it: in its base, and in the reply for its
+        # record, which document.open takes back when there is no base
+        copy = pathlib.Path(tmp) / "__rescue.xmpuzzle"
+        written = e.call("document.saveRescue", {"path": str(copy), "revision": conv["revision"]})
+        check(written["firstSave"] == "burrTools" and written["base"], f"the copy's reply: {written['firstSave']}")
+        back = e.call("document.open", {"path": str(copy), "as": str(burr), "dirty": True,
+                                        "base": written["base"]})
+        check(back["origin"] == "current" and back["firstSave"] == "burrTools", "by its base")
+        back = e.call("document.open", {"path": str(copy), "as": str(burr), "dirty": True})
+        check(back["firstSave"] is None, "neither base nor record: not known")
+        back = e.call("document.open", {"path": str(copy), "as": str(burr), "dirty": True,
+                                        "firstSave": "burrTools"})
+        check(back["firstSave"] == "burrTools", "by its record")
+        data = base64.b64encode(copy.read_bytes()).decode()
+        check(e.call("document.openBytes", {"data": data, "path": str(burr), "dirty": True,
+                                            "firstSave": "newer"})["firstSave"] == "newer",
+              "openBytes takes it too")
+        e.fails("document.open", {"path": str(copy), "firstSave": "burrTools"}, "invalid_params")
+        e.fails("document.open", {"path": str(copy), "dirty": True, "firstSave": "none"}, "invalid_params")
+        e.fails("document.openBytes", {"data": data, "firstSave": "newer"}, "invalid_params")
+
+        # a base past its longest (a shape's name of 1 MiB) is none: the reply
+        # still carries the question
+        big = pathlib.Path(tmp) / "big.xmpuzzle"
+        big.write_text('<?xml version="1.0"?>\n<puzzle version="2"><gridType type="0"/><colors/><shapes>'
+                       '<voxel x="1" y="1" z="1" type="0" name="' + "x" * (1 << 20) + '">#</voxel>'
+                       '</shapes><problems/><comment/></puzzle>')
+        snap = e.call("document.open", {"path": str(big)})
+        written = e.call("document.saveRescue", {"path": str(copy), "revision": snap["revision"]})
+        check(written["base"] == "" and written["firstSave"] == "burrTools",
+              f"no base, the question kept: {written['firstSave']}")
+
+        # a newer version's file asks, and so does its rescue copy (a build
+        # without a release tells no file newer)
+        newer = pathlib.Path(tmp) / "newer.xmpuzzle"
+        newer.write_text('<?xml version="1.0"?>\n<puzzle version="9.0.0"><gridType type="0"/><colors/>'
+                         '<shapes/><problems/><comment/></puzzle>')
+        snap = e.call("document.open", {"path": str(newer)})
+        want = "newer" if release != "0.0.0" else None
+        check(snap["firstSave"] == want, f"a newer file: {snap['firstSave']}")
+        written = e.call("document.saveRescue", {"path": str(copy), "revision": snap["revision"]})
+        check(written["firstSave"] == want, "its copy's reply")
+        back = e.call("document.open", {"path": str(copy), "as": str(newer), "dirty": True,
+                                        "base": written["base"]})
+        check(back["firstSave"] == want, f"its copy reopened: {back['firstSave']}")
+
+        # a save clears it, and the file it wrote asks nothing
+        e.call("document.open", {"path": str(burr)})
+        e.call("document.save")
+        check(e.call("document.get")["firstSave"] is None, "saved: nothing to ask")
+        check(e.call("document.open", {"path": str(burr)})["firstSave"] is None, "nor its file")
 
 
 @test

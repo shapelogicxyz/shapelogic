@@ -99,6 +99,7 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings,
   // (a report with no version read is of no file: a new puzzle, an import,
   // a conversion, a paused solve imported)
   saveOnOpen_ = !openReport_.version.empty() && savesOnOpen(openReport_);
+  firstSave_ = openReport_.version.empty() ? FirstSave::None : firstSaveOf(openReport_);
   // what was dropped or converted leaves the document unsaved, and is listed
   setOpened(app::openedChanges(openReport_));
 }
@@ -111,6 +112,8 @@ void Document::setOpened(std::vector<OpenedChange> opened) {
 
 void Document::openedUntitled() {
   openedAsCopy();
+  // (Save As writes it: no file of the kind it was read from is written over)
+  firstSave_ = FirstSave::None;
   if (opened_.empty()) {
     return;
   }
@@ -217,6 +220,9 @@ Result<Document> Document::convertGrid(GridKind target) const {
   Document d(std::make_unique<Puzzle>(std::move(*p)), settings_);
   d.solveDirty_ = true;
   d.origin_ = ChangeOrigin::Converted;
+  // the file it is saved to is the one it was read from (the engine keeps
+  // the path): its first save asks what this one's would
+  d.firstSave_ = firstSave_;
   // the games go with their problems, by place; no file holds them
   d.playFile_ = std::map<Id, FileGame>{};
   for (unsigned int i = 0; i < ids_.problems.size() && i < d.ids_.problems.size(); i++) {
@@ -370,6 +376,7 @@ Result<SaveReport> Document::save(const std::filesystem::path& path) {
   // dropped or converted)
   saveOnOpen_ = false;
   setOpened({});
+  firstSave_ = FirstSave::None;
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     const Id id = ids_.problems[i];
     if (!copies.copied(i) && runsStarted_.contains(id)) {
@@ -559,9 +566,9 @@ std::string Document::changeBaseText() const {
   if (!base_ || !playFile_) {
     return {};
   }
-  return app::changeBaseText(*base_,
-                             ChangeCarried{origin_, *playFile_, edits_, merged_, opened_},
-                             *puzzle_, changeIds(), problemReader());
+  return app::changeBaseText(
+      *base_, ChangeCarried{origin_, *playFile_, edits_, merged_, opened_, firstSave_}, *puzzle_,
+      changeIds(), problemReader());
 }
 
 void Document::addMerged(const Step& step) {
@@ -625,6 +632,11 @@ bool Document::adoptChangeBase(std::string_view text) {
     }
   }
   setOpened(std::move(opened));
+  // the question of the file the copy is of (the copy's own file is this
+  // version's)
+  if (taken->second.firstSave != FirstSave::None) {
+    firstSave_ = taken->second.firstSave;
+  }
   return true;
 }
 
@@ -961,9 +973,9 @@ Result<WrittenBytes> Document::writeBytes(bool withBase) const {
   // the base keyed by these bytes' places and counted by their solutions
   // (the file's games are known whenever the base is)
   if (withBase && base_ && playFile_) {
-    out.base = app::changeBaseText(*base_,
-                                   ChangeCarried{origin_, *playFile_, edits_, merged_, opened_},
-                                   *puzzle_, changeIds(), writtenReader(copies));
+    out.base = app::changeBaseText(
+        *base_, ChangeCarried{origin_, *playFile_, edits_, merged_, opened_, firstSave_},
+        *puzzle_, changeIds(), writtenReader(copies));
   }
   askSaveSoon(copies);
   out.solving = copies.solving;

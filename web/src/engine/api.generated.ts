@@ -1329,18 +1329,29 @@ export type FileOrigin = 'current' | 'newer' | 'olderShapeLogic' | 'burrTools';
 export const FILE_ORIGIN_VALUES = ['current', 'newer', 'olderShapeLogic', 'burrTools'] as const satisfies readonly FileOrigin[];
 
 /**
+ * The question the first save over a file asks before it writes (the front end's): burrTools, a
+ * BurrTools file (or an early ShapeLogic's), which the save writes in ShapeLogic's format; newer,
+ * a newer version's file, which may lose what this version does not know.
+ */
+export type FirstSave = 'burrTools' | 'newer';
+/** FirstSave's values, in the schema's order. */
+export const FIRST_SAVE_VALUES = ['burrTools', 'newer'] as const satisfies readonly FirstSave[];
+
+/**
  * What opening the file repaired (Repair): problems or shapes given the uid the file lacked; a
  * sliding puzzle's starts held as cell colors (BurrTools' layout) made start marks; starts and
  * goals on the shapes moved to their problems (an older layout); starts and goals on shapes no
- * problem uses dropped; pictures missing from the file or broken taken off their shapes; a tilted
- * tray on a grid other than Brick dropped; a stacking puzzle's missing board added; a solve time
- * given in seconds alone kept in milliseconds; a paused sliding search's moves listed without
- * times; a paused solve's waiting entries without an assembly dropped; a game played by hand
- * longer than any game dropped; results at other tilts unreadable or given twice dropped; a
- * problem's result or goal naming no shape cleared; data this version does not know dropped (a
- * newer version's, counted by element or attribute); shapes fitted to the tray; a tray no shape
- * fits dropped; sliding boards moved above the pieces; starts and goals of pieces moved past the
- * 255th shape dropped; results at other tilts of a puzzle without a tray dropped.
+ * problem uses dropped; pictures missing from the file taken off their shapes; pictures the file
+ * holds taken off their shapes, broken (refused, a part shown that misses them, an attribute that
+ * cannot be read, past the most a stack holds); a tilted tray on a grid other than Brick dropped;
+ * a stacking puzzle's missing board added; a solve time given in seconds alone kept in
+ * milliseconds; a paused sliding search's moves listed without times; a paused solve's waiting
+ * entries without an assembly dropped, those that hold something else and those that hold nothing;
+ * a game played by hand longer than any game dropped; results at other tilts unreadable or given
+ * twice dropped; a problem's result or goal naming no shape cleared; data this version does not
+ * know dropped (a newer version's, counted by element or attribute); shapes fitted to the tray; a
+ * tray no shape fits dropped; sliding boards moved above the pieces; starts and goals of pieces
+ * moved past the 255th shape dropped; results at other tilts of a puzzle without a tray dropped.
  */
 export type RepairKind =
   | 'problemUids'
@@ -1349,11 +1360,13 @@ export type RepairKind =
   | 'shapeStarts'
   | 'shapeMarksDropped'
   | 'picturesDropped'
+  | 'picturesLost'
   | 'trayOffGrid'
   | 'stackingBoard'
   | 'secondsOnly'
   | 'slideTimesPadded'
   | 'pendingDropped'
+  | 'emptyPendingDropped'
   | 'gameDropped'
   | 'otherTiltsDropped'
   | 'shapeRefsCleared'
@@ -1364,11 +1377,12 @@ export type RepairKind =
   | 'slideMarksLost'
   | 'otherTiltsCleared';
 /** RepairKind's values, in the schema's order. */
-export const REPAIR_KIND_VALUES = ['problemUids', 'shapeUids', 'slideColorStarts', 'shapeStarts', 'shapeMarksDropped', 'picturesDropped', 'trayOffGrid', 'stackingBoard', 'secondsOnly', 'slideTimesPadded', 'pendingDropped', 'gameDropped', 'otherTiltsDropped', 'shapeRefsCleared', 'unknownDropped', 'trayRefit', 'trayDropped', 'boardsMoved', 'slideMarksLost', 'otherTiltsCleared'] as const satisfies readonly RepairKind[];
+export const REPAIR_KIND_VALUES = ['problemUids', 'shapeUids', 'slideColorStarts', 'shapeStarts', 'shapeMarksDropped', 'picturesDropped', 'picturesLost', 'trayOffGrid', 'stackingBoard', 'secondsOnly', 'slideTimesPadded', 'pendingDropped', 'emptyPendingDropped', 'gameDropped', 'otherTiltsDropped', 'shapeRefsCleared', 'unknownDropped', 'trayRefit', 'trayDropped', 'boardsMoved', 'slideMarksLost', 'otherTiltsCleared'] as const satisfies readonly RepairKind[];
 
 /**
  * What a repair is: cleanup, the data was missing or broken and is now what the file should have
- * held (nothing the user made is lost); loss, something the file holds is dropped, which a save
+ * held (nothing the file holds is lost: what is dropped is a reference to what the file does not
+ * have, or an entry that holds nothing); loss, something the file holds is dropped, which a save
  * removes from the file; conversion, BurrTools' layout written in ShapeLogic's.
  */
 export type RepairClass = 'cleanup' | 'loss' | 'conversion';
@@ -1970,6 +1984,14 @@ export interface Snapshot {
    * `as`, `dirty` or `base`; document.openBytes without a path; an import) and after a save.
    */
   saveOnOpen: boolean;
+  /**
+   * What the first save over the document's file asks first (FirstSave): set as a BurrTools or a
+   * newer version's file opens, kept by document.convertGrid (Save writes over the file it was
+   * read from) and by a rescue copy reopened (its `base`, or document.open's `firstSave`); null
+   * once a save wrote, for a document that stands for no file (document.open's `as` null,
+   * openBytes without a path) and for any other.
+   */
+  firstSave: FirstSave | null;
 }
 
 /**
@@ -3404,9 +3426,10 @@ export interface Methods {
    * read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty`
    * and its `base`). The open document goes as with document.new. Its snapshot says who wrote the
    * file (`origin`, `fileVersion`), what opening it repaired (`repairs`) and whether the front end
-   * saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`). A file opened with a loss
-   * among its repairs or a conversion, or a BurrTools file, is `dirty` at once and
-   * document.changes lists why (kind opened), unless the document stands for no file (`as` null).
+   * saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`) and what its first save
+   * asks (`firstSave`). A file opened with a loss among its repairs or a conversion, or a
+   * BurrTools file, is `dirty` at once and document.changes lists why (kind opened), unless the
+   * document stands for no file (`as` null).
    * (document.json)
    */
   'document.open': {
@@ -3430,6 +3453,12 @@ export interface Methods {
        * origin rescuedUnknown), as without it.
        */
       base?: string;
+      /**
+       * Only with `dirty` (else invalid_params): the first save's question the rescue copy's
+       * record kept (document.saveRescue's `firstSave`), for a copy whose `base` is empty: the
+       * reopened document's first save asks it (Snapshot's firstSave). A `base` carries it too.
+       */
+      firstSave?: FirstSave;
     };
     result: Snapshot;
     errors: 'io_error' | 'parse_error';
@@ -3460,6 +3489,12 @@ export interface Methods {
        * origin rescuedUnknown), as without it.
        */
       base?: string;
+      /**
+       * Only with `dirty` (else invalid_params): the first save's question the rescue copy's
+       * record kept (document.saveRescue's `firstSave`), for a copy whose `base` is empty: the
+       * reopened document's first save asks it (Snapshot's firstSave). A `base` carries it too.
+       */
+      firstSave?: FirstSave;
     };
     result: Snapshot;
     errors: 'invalid_argument' | 'parse_error';
@@ -3581,13 +3616,22 @@ export interface Methods {
    * (kind now), then solve.continue. Refused (invalid_state) while solutions are taken apart
    * afterwards (solution.analyse), the tray's placements are tried or its other tilts. The
    * problems' games are the live ones (document.setPlayState), which are the file's from then on
-   * (playUnsaved false).
+   * (playUnsaved false). `revision` is the revision the caller last saw: when it is not of the
+   * open document (another was opened since: an open sent while the caller made ready to save),
+   * the save would write another puzzle, over that document's own file, and is refused (not_found:
+   * the document of that revision is gone); nothing is written. A save clears the first save's
+   * question (Snapshot's firstSave).
    * (document.json)
    */
   'document.save': {
     params: {
       /** @minLength 1 */
       path?: string;
+      /**
+       * The revision of the document the caller means to save (the app always gives it); none:
+       * whatever document is open.
+       */
+      revision?: Revision;
     };
     result: {
       revision: Revision;
@@ -3598,7 +3642,7 @@ export interface Methods {
        */
       solving: SavedSolve[];
     };
-    errors: 'invalid_state' | 'io_error' | 'invalid_argument';
+    errors: 'invalid_state' | 'io_error' | 'invalid_argument' | 'not_found';
   };
   /**
    * The file's bytes as plain XML, base64, without marking the document clean, with the problems'
@@ -3652,6 +3696,12 @@ export interface Methods {
        * longer.
        */
       base: string;
+      /**
+       * The question the document's first save still asks (Snapshot's firstSave), for the copy's
+       * record: document.open's `firstSave` gives it back when the copy is reopened without a
+       * `base` (none known, or past its longest), which carries it otherwise.
+       */
+      firstSave: FirstSave | null;
     };
     errors: 'invalid_state' | 'io_error';
   };

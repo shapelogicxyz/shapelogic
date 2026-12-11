@@ -312,7 +312,14 @@ export class Rescue {
       if (k === 'open') {
         try {
           // with the record's base, the changes listed are those before the death
-          await this.store.openRescue(found.file, info.path, info.name, info.revision, info.base);
+          await this.store.openRescue(
+            found.file,
+            info.path,
+            info.name,
+            info.revision,
+            info.base,
+            info.firstSave,
+          );
           if (info.path !== null) {
             // held by this window: read-only when another window owns the file
             this.app.claimPath(info.path).catch(noop);

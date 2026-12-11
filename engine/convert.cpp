@@ -311,11 +311,13 @@ const Names<io::RepairKind>& repairKindNames() {
                              {"shapeStarts", K::ShapeStarts},
                              {"shapeMarksDropped", K::ShapeMarksDropped},
                              {"picturesDropped", K::PicturesDropped},
+                             {"picturesLost", K::PicturesLost},
                              {"trayOffGrid", K::TrayOffGrid},
                              {"stackingBoard", K::StackingBoard},
                              {"secondsOnly", K::SecondsOnly},
                              {"slideTimesPadded", K::SlideTimesPadded},
                              {"pendingDropped", K::PendingDropped},
+                             {"emptyPendingDropped", K::EmptyPendingDropped},
                              {"gameDropped", K::GameDropped},
                              {"otherTiltsDropped", K::OtherTiltsDropped},
                              {"shapeRefsCleared", K::ShapeRefsCleared},
@@ -332,6 +334,12 @@ const Names<io::RepairClass>& repairClassNames() {
   using C = io::RepairClass;
   static const Names<C> n = {
       {"cleanup", C::Cleanup}, {"loss", C::Loss}, {"conversion", C::Conversion}};
+  return n;
+}
+
+const Names<app::FirstSave>& firstSaveNames() {
+  using F = app::FirstSave;
+  static const Names<F> n = {{"burrTools", F::BurrTools}, {"newer", F::Newer}};
   return n;
 }
 
@@ -780,7 +788,13 @@ Json snapshot(const State& s) {
   j["fileVersion"] = opened.version.empty() ? Json(nullptr) : Json(opened.version);
   j["repairs"] = repairsJson(opened);
   j["saveOnOpen"] = d.saveOnOpen();
+  j["firstSave"] = firstSaveJson(d.firstSave());
   return j;
+}
+
+Json firstSaveJson(app::FirstSave question) {
+  return question == app::FirstSave::None ? Json(nullptr)
+                                          : Json(nameOf(firstSaveNames(), question));
 }
 
 Json repairsJson(const io::LoadReport& report) {

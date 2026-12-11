@@ -38,7 +38,10 @@ std::string repairText(const io::Repair& repair) {
              " dropped: no problem is on them (Save removes them from the file)";
     case K::PicturesDropped:
       return counted(n, "picture") + " taken off " + (n == 1 ? "its shape" : "their shapes") +
-             ": missing from the file or broken";
+             ": missing from the file";
+    case K::PicturesLost:
+      return counted(n, "picture") + " taken off " + (n == 1 ? "its shape" : "their shapes") +
+             ": broken (Save removes " + themOf(n) + " from the file)";
     case K::TrayOffGrid:
       return "Tilted tray dropped: only a Brick puzzle has one (Save removes it from the file)";
     case K::StackingBoard:
@@ -51,11 +54,18 @@ std::string repairText(const io::Repair& repair) {
              " listed without times (an older version kept none)";
     case K::PendingDropped:
       return counted(n, "waiting entry", "waiting entries") +
-             " without an assembly dropped from paused solves";
+             " without an assembly dropped from paused solves (Save removes " + themOf(n) +
+             " from the file)";
+    case K::EmptyPendingDropped:
+      return counted(n, "empty waiting entry", "empty waiting entries") +
+             " dropped from paused solves";
     case K::GameDropped:
-      return counted(n, "game") + " played by hand dropped: longer than any game";
+      return counted(n, "game") + " played by hand dropped: longer than any game (Save removes " +
+             themOf(n) + " from the file)";
     case K::OtherTiltsDropped:
-      return counted(n, "result") + " at other tilts dropped: unreadable or given twice";
+      return counted(n, "result") +
+             " at other tilts dropped: unreadable or given twice (Save removes " + themOf(n) +
+             " from the file)";
     case K::ShapeRefsCleared:
       return counted(n, "result or goal", "results or goals") + " naming no shape cleared";
     case K::UnknownDropped:
@@ -109,6 +119,19 @@ std::vector<OpenedChange> openedChanges(const io::LoadReport& report) {
     }
   }
   return out;
+}
+
+FirstSave firstSaveOf(const io::LoadReport& report) {
+  switch (report.origin) {
+    case io::FileOrigin::BurrTools:
+      return FirstSave::BurrTools;
+    case io::FileOrigin::Newer:
+      return FirstSave::Newer;
+    case io::FileOrigin::Current:
+    case io::FileOrigin::OlderShapeLogic:
+      return FirstSave::None;
+  }
+  return FirstSave::None;
 }
 
 }  // namespace sl::app

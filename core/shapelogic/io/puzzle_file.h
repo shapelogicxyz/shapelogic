@@ -99,6 +99,10 @@ enum ShapeLogicMark : std::uint32_t {
   kMarkHistory = 1U << 7U,
   /// A problem's <otherTilts> (after 2.3, decision 0056).
   kMarkOtherTilts = 1U << 8U,
+  /// A grid the original does not have: <gridType type="7"> (hexagonal
+  /// prisms) or "8" (cairo prisms), 1.7 (decision 0023). The sliding and
+  /// stacking grids (5, 6) are the original's (decisions 0014, 0015).
+  kMarkNewGrid = 1U << 9U,
 };
 
 /// One ShapeLogicMark and the release that began writing it.
@@ -111,8 +115,9 @@ struct ShapeLogicMarkInfo {
 };
 
 /// Every ShapeLogicMark, oldest first.
-inline constexpr std::array<ShapeLogicMarkInfo, 9> kShapeLogicMarks{{
+inline constexpr std::array<ShapeLogicMarkInfo, 10> kShapeLogicMarks{{
     {kMarkShapeStarts, "a shape's sliding starts", {1, 6, 0}},
+    {kMarkNewGrid, "a hexagonal or cairo grid", {1, 7, 0}},
     {kMarkSlideMarks, "a problem's sliding marks", {1, 7, 2}},
     {kMarkSlideCounts, "a sliding solve's counts", {1, 8, 1}},
     {kMarkImages, "pictures", {2, 0, 0}},
@@ -145,10 +150,16 @@ enum class RepairKind : std::uint8_t {
   /// a shape that is no board, a puzzle whose marks are the problems' or
   /// that is not sliding; counted by shape.
   ShapeMarksDropped,
-  /// Pictures taken off their shapes (and their tray borders): one the file
-  /// does not have or whose part shown misses it, one with an attribute
-  /// that cannot be read, one past the most a stack holds.
+  /// Pictures taken off their shapes (and their tray borders) that the file
+  /// does not have: no <image> of that id, or none at all.
   PicturesDropped,
+  /// Pictures the file holds (an <image> of that id) taken off their shapes
+  /// (and their tray borders): the image refused (its type is not its
+  /// bytes, its bytes cannot be read), a part shown that misses it, an
+  /// attribute that cannot be read, or past the most a stack holds. A save
+  /// writes the shape without it, and the image too when no other shape
+  /// shows it.
+  PicturesLost,
   /// A tilted tray on another grid than bricks, dropped.
   TrayOffGrid,
   /// A stacking puzzle without a board given one.
@@ -159,12 +170,16 @@ enum class RepairKind : std::uint8_t {
   /// Paused sliding solves of a version that kept no times: each move
   /// searched listed untimed.
   SlideTimesPadded,
-  /// A paused solve's `<pending>` items without an assembly, dropped.
+  /// A paused solve's `<pending>` items without an assembly that hold
+  /// something else (an attribute, an element), dropped.
   PendingDropped,
+  /// A paused solve's `<pending>` items that hold nothing (no attribute, no
+  /// element), dropped.
+  EmptyPendingDropped,
   /// Games played by hand (`<play>`) longer than any game, dropped.
   GameDropped,
   /// Results at other tilts (`<otherTilts>`) that cannot be read or come
-  /// twice, dropped.
+  /// twice, dropped (with the solutions they kept).
   OtherTiltsDropped,
   /// A problem's result or goal that names no shape of the puzzle, cleared.
   ShapeRefsCleared,
@@ -198,7 +213,9 @@ inline constexpr RepairKind kLastRepairKind = RepairKind::OtherTiltsCleared;
 /// as opened does.
 enum class RepairClass : std::uint8_t {
   /// The data was missing or broken and is now what the file should have
-  /// held; nothing the user made is lost.
+  /// held; nothing the user made is lost, and nothing the file holds is
+  /// dropped but references to what it does not have and items that hold
+  /// nothing.
   Cleanup,
   /// Something the file holds is dropped: the save loses it.
   Loss,

@@ -248,9 +248,24 @@ inline void writeKeptAttributes(XmlWriter& xml, const PreservedXml& p) {
 
 // ---- each element's reader and writer (its file) ------------------------------
 
+/// The ids of the <image> elements a file has, read or refused (heldImages):
+/// a shape's picture of one of them that is dropped is a loss of the file's
+/// (RepairKind::PicturesLost), one of another id a reference to nothing
+/// (RepairKind::PicturesDropped).
+using HeldImages = std::vector<int>;
+
+/// The ids of the root's <images> children named <image> whose id reads as
+/// one (a number, not negative), whether the reader keeps the image or not.
+HeldImages heldImages(const XmlElement& root);
+
+/// Whether the file holds an <image> of `id` (HeldImages).
+bool holdsImage(const HeldImages& held, int id);
+
 /// A <voxel>: what it drops goes into `report` (its pictures that cannot be
-/// read, its values this version does not know).
-std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt, LoadReport& report);
+/// read, by whether the file holds them: `held`; its values this version
+/// does not know).
+std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt, const HeldImages& held,
+                                 LoadReport& report);
 
 Assembly readAssembly(const XmlElement& e, unsigned int pieces, GridType gt);
 

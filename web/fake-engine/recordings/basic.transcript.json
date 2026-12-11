@@ -560,7 +560,8 @@
      "text": "Solve time of 1 problem kept in milliseconds too (the file gave seconds alone)"
     }
    ],
-   "saveOnOpen": false
+   "saveOnOpen": false,
+   "firstSave": "burrTools"
   },
   {
    "frame": {
@@ -1720,7 +1721,7 @@
    "assemblies": 1,
    "solutions": 1,
    "saved": 1,
-   "timeMs": 28,
+   "timeMs": 29,
    "searched": 1866,
    "searchDepth": 0,
    "triedApart": 1,
@@ -2406,7 +2407,7 @@
     "progress": {
      "stage": "done",
      "elapsedMs": 60,
-     "usedMs": 28,
+     "usedMs": 29,
      "piece": 0,
      "pieces": 0,
      "prepare": null,

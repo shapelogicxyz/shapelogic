@@ -367,6 +367,17 @@ a problem's `uid` 2.1 (a shape's after 2.3); `<play>` 2.3; `was`,
 `<otherTilts>` after 2.3. Contract tests compare the engine's saves with
 the fixture's version replaced by the engine's (`as_engine_writes`), and
 `imports.e2e.ts` maps the release back to "2" (`asRecorded`).
+**Audit fix (stage I, finding 7):** a mark for the grids only ShapeLogic
+has, hexagonal and cairo (`kMarkNewGrid`: `<gridType type="7">` or `"8"`,
+since 1.7, decision 0023): such a file written before 2.1 read as
+BurrTools'. Not for the sliding and stacking grids (5 and 6), unlike the
+audit's proposal: the original has them (decisions 0014, 0015;
+`tests/data/slide_solved_by_original` is its own save), so they are no
+mark. `new-grids/HexSlab` and `CairoSlab` and the site's hexagonal and
+cairo examples now read `olderShapeLogic` and are saved on open (their
+uids); `files.e2e.ts`' sweep, the one spec that opened `SWEEP` originals
+in place, opens copies in its folder. Tests: `test_puzzle_file.cpp` (each
+grid's mark, the two fixtures' origin).
 
 ### Stage B: the open report (core and engine)
 
@@ -439,6 +450,19 @@ place would rewrite it, so they must open copies. The other files of
 `tests/data` (150 BurrTools, 8 older ShapeLogic) are never saved on open, and none
 has a loss. **For G:** `origin` (`newer`, `burrTools`) and `fileVersion`
 are in every snapshot.
+**Audit fix (stage I, finding 1):** a repair that removes what the file
+holds is a loss (the mark, the list, never saved on open), so that a save
+on open never deletes the user's data. `PicturesDropped` is split: a shape
+naming a picture the file does not have stays a cleanup; a picture the file
+holds (`<images>` has its id) whose attributes, type or part are refused,
+or past the stack's maximum, is `PicturesLost`, a loss. `OtherTiltsDropped`
+and `GameDropped` are losses; `PendingDropped` is a loss, and a waiting
+entry with nothing in it (no attribute, no child) is `EmptyPendingDropped`,
+a cleanup. `ShapeRefsCleared` stays a cleanup. The losses' words end
+"(Save removes … from the file)". Tests: `tests/unit/io/test_open_report.cpp`
+(each kind's class), `tests/unit/app/test_open_report.cpp` (the audit's
+scenarios A and B in a `ScratchDir`, a game and a waiting entry: unsaved,
+listed, not saved on open, the file untouched).
 
 ### Stage C: the dot for a loss (core)
 
@@ -500,6 +524,10 @@ its report lost. **For H:** Restore (`as` and `dirty`) goes through
 `markUnsaved` (the list says the changes are not known in detail) and
 keeps what opening the backup itself dropped; a backup is this version's
 save, so that is normally nothing.
+
+**Audit fix (stage I, findings 5 and 6):** the base's text is version 6:
+it carries the first save's question too (`FirstSave`, stage G's audit
+fix); 5 and older read as none.
 
 ### Stage D: saved games (core, renderer if needed)
 
@@ -688,6 +716,17 @@ save); the first-save question and the BurrTools note belong before it, in
 files). `claimPath` answers read-only now; a read-only window's Save is Save
 As.
 
+**Audit fix (stage I, finding 3):** `Store.save`'s check missed one order:
+an open sent during the save's backup step and answered after it, whose
+document `document.save` then wrote over its own file, with no question
+and no backup. `document.save` takes the `revision` the store saw
+(optional, for other callers) and refuses, writing nothing, when the
+document it holds is not that one (`not_found`; the check of
+`saveRescue`); `Store.save` maps it to `superseded`. Tests: the contract
+suite (`document_files`), `store.test.ts`, and `open-repairs.e2e.ts` (the
+audit's spec: a Save and a BurrTools file the system opens in the same
+turn, of 20000, 2000 and 200 shapes, which fail without the revision).
+
 ### Stage G: newer files and BurrTools files (renderer)
 
 **Agent:** Opus 5.5, medium.
@@ -734,6 +773,26 @@ leaves the newer file; the BurrTools note, Cancel, Save writes with its
 `before` backup, the second Save asks nothing; a close's Save asks before
 it writes, Cancel keeps the window; a rescue copy of a BurrTools file
 reopened asks).
+
+**Audit fix (stage I, findings 5 and 6):** the question is the engine's:
+`Document::firstSave()` (`app::FirstSave`: none, BurrTools, newer), the
+snapshot's `firstSave` (`burrTools`, `newer` or null). Set as a file opens,
+from its origin (none for a document that stands for no file), kept by
+`convertGrid` (whose Save writes over the file it was read from: a
+converted BurrTools or newer file was saved over with no question),
+carried by a rescue copy in its base and, when the copy has none (none
+known, or past 1 MiB), in its record (`document.saveRescue`'s reply,
+`RescueInfo.firstSave`, given back to `document.open` and `openBytes` with
+`dirty`); cleared by a save. `askFirstSave` reads only it:
+`openedFromBurrTools`, the "From BurrTools" prefix and the
+`document.changes` lookup are gone, and `firstSaveDone` is set only by the
+answer (the save that writes clears the engine's). So a rescue copy of a
+newer file asks too, and one written by a build without a release. Tests:
+`test_open_report.cpp` ("the first save's question"), the contract suite
+(`document_first_save`), `app.test.ts` (the record), `open-text.test.ts`,
+`open-repairs.e2e.ts` (a converted BurrTools file's Save asks; a rescued
+one asks, its base carrying the question, and one whose base is past
+1 MiB, its record carrying it).
 
 ### Stage H: Manage Save Files (renderer)
 

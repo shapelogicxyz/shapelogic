@@ -16,7 +16,9 @@
 #include "shapelogic/app/open_report.h"
 #include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/version.h"
+#include "shapelogic/io/gzip_file.h"
 #include "shapelogic/io/puzzle_file.h"
+#include "shapelogic/model/problem.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_tostring.hpp>
@@ -27,6 +29,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -480,6 +483,210 @@ TEST_CASE("open report: a loss leaves the document unsaved, and listed, until a 
   }
 }
 
+namespace {
+
+/// `xml` written as a file in `dir`, then opened by its path (Document::open).
+Document openedFile(const test::ScratchDir& dir, const std::string& name, const std::string& xml) {
+  const std::filesystem::path path = dir.path() / name;
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << xml;
+  }
+  Result<Document> d = Document::open(path);
+  if (!d) {
+    FAIL("open failed: " << d.error().message);
+  }
+  return std::move(*d);
+}
+
+/// A 2 by 2 PNG, as a file holds it (base64).
+const std::string kPng =
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5E"
+    "rkJggg==";
+
+/// A file of 2.3.0 whose second shape shows picture 1 with `attrs`; with
+/// <images> holding it as `type` (none: no <images>).
+std::string pictureFile(const std::string& attrs, const std::string& type = "image/png") {
+  const std::string images =
+      type.empty() ? ""
+                   : "<images><image id=\"1\" type=\"" + type +
+                         "\" width=\"2\" height=\"2\">" + kPng + "</image></images>";
+  return "<?xml version=\"1.0\"?>\n<puzzle version=\"2.3.0\"><gridType type=\"0\"/><colors/>" +
+         images + "<shapes>" + voxel(0, "", 1, 1, "#") + voxel(1, attrs, 1, 1, "#") +
+         "</shapes><problems/><comment/></puzzle>";
+}
+
+}  // namespace
+
+TEST_CASE("open report: what the file holds dropped as it opens is a loss, never saved",
+          "[app][document][repairs][changes]") {
+  // The audit's findings: repairs that delete what the file holds were
+  // cleanups, so such a file was saved as it opened and lost them. Each is
+  // a loss now: unsaved and listed, never saved on open; a reference to
+  // what the file does not have, and an entry that holds nothing, stay
+  // cleanups. The files are written in a scratch folder and opened by
+  // their paths, as the app opens them.
+  const test::ScratchDir dir("sl-open-losses");
+  const std::string good = "image=\"1\" imageFit=\"crop\" imageSrc=\"0 0 2 2\" imageBox=\"0 0 1 1\"";
+  const std::string lost1 = "1 picture taken off its shape: broken (Save removes it from the file)";
+  SECTION("scenario A: a picture the file holds, its turn not one") {
+    const std::string xml = pictureFile(good + " imageTurn=\"9\"");
+    const Document d = openedFile(dir, "pic.xmpuzzle", xml);
+    // (a release's file: saved on open before, its picture lost)
+    CHECK(d.openReport().release.has_value());
+    CHECK(d.openReport().repairs == std::vector<io::Repair>{{RepairKind::PicturesLost, 1}});
+    CHECK_FALSE(d.saveOnOpen());
+    CHECK(openedLines(d) == Lines{lost1});
+    unsavedUntilSaved(openedFile(dir, "pic.xmpuzzle", xml), {lost1});
+  }
+  SECTION("a picture the file holds: refused by its type, its part shown off it") {
+    for (const std::string& xml :
+         {pictureFile(good + " imageTurn=\"0\"", "image/jpeg"),
+          pictureFile("image=\"1\" imageFit=\"crop\" imageSrc=\"50 50 2 2\" imageBox=\"0 0 1 1\"")}) {
+      const Document d = openedFile(dir, "pic.xmpuzzle", xml);
+      CHECK(d.openReport().repairs == std::vector<io::Repair>{{RepairKind::PicturesLost, 1}});
+      CHECK_FALSE(d.saveOnOpen());
+      CHECK(d.dirty());
+      CHECK(openedLines(d) == Lines{lost1});
+    }
+  }
+  SECTION("a picture the file does not have: a cleanup, saved on open") {
+    const Document d = openedFile(dir, "pic.xmpuzzle", pictureFile(good, ""));
+    CHECK(d.openReport().repairs == std::vector<io::Repair>{{RepairKind::PicturesDropped, 1}});
+    CHECK(d.saveOnOpen());
+    CHECK_FALSE(d.dirty());
+    CHECK(d.unsavedChanges() == app::UnsavedChanges{});
+  }
+  SECTION("scenario B: results at a tilt this build does not try") {
+    // a tilted fixture of an older ShapeLogic (its shapes want uids: a
+    // cleanup), with a result at a slope a newer version may try
+    std::string xml = io::readMaybeGzipFile("tests/data/puzzles/tilted/TriplePlay.xmpuzzle").value();
+    const std::size_t end = xml.find("</problem>");
+    REQUIRE(end != std::string::npos);
+    xml.insert(end, "<otherTilts><tilt down=\"1\" over=\"7\" boards=\"1\" tried=\"1\" "
+                    "assemblies=\"0\" finished=\"1\"/></otherTilts>");
+    const Document d = openedFile(dir, "tilts.xmpuzzle", xml);
+    REQUIRE(d.openReport().origin == FileOrigin::OlderShapeLogic);
+    CHECK(d.openReport().count(RepairKind::OtherTiltsDropped) == 1);
+    CHECK(d.openReport().has(RepairClass::Cleanup));
+    CHECK_FALSE(d.saveOnOpen());
+    const std::string told = "1 result at other tilts dropped: unreadable or given twice (Save "
+                             "removes it from the file)";
+    CHECK(openedLines(d) == Lines{told});
+    unsavedUntilSaved(openedFile(dir, "tilts.xmpuzzle", xml), {told});
+  }
+  SECTION("a game longer than any game") {
+    const std::string longer(Problem::kMaxPlayStateBytes + 1, 'x');
+    const std::string xml = file("1.0.0", voxel(0, "", 2, 1, "##") + voxel(1, "", 1, 1, "#"),
+                                 problem(50, "<play>" + longer + "</play>"));
+    const std::string told = "1 game played by hand dropped: longer than any game (Save removes it "
+                             "from the file)";
+    unsavedUntilSaved(openedFile(dir, "game.xmpuzzle", xml), {told});
+  }
+  SECTION("a paused solve's waiting entries: lost when they hold something") {
+    const auto paused = [](const std::string& items) {
+      return file("1.0.0", voxel(0, "", 2, 1, "##") + voxel(1, "", 1, 1, "#"),
+                  "<problem uid=\"" + uid(50) +
+                      "\" state=\"1\"><shapes><shape id=\"1\" count=\"1\"/></shapes><result "
+                      "id=\"0\"/><pending>" +
+                      items + "</pending><bitmap/></problem>");
+    };
+    const std::string told = "1 waiting entry without an assembly dropped from paused solves "
+                             "(Save removes it from the file)";
+    unsavedUntilSaved(openedFile(dir, "pending.xmpuzzle", paused("<item counted=\"1\"/>")),
+                      {told});
+    const Document empty = openedFile(dir, "empty.xmpuzzle", paused("<item/>"));
+    CHECK(empty.openReport().repairs ==
+          std::vector<io::Repair>{{RepairKind::EmptyPendingDropped, 1}});
+    CHECK(empty.saveOnOpen());
+    CHECK_FALSE(empty.dirty());
+  }
+}
+
+TEST_CASE("open report: the first save's question", "[app][document][repairs]") {
+  using app::FirstSave;
+  // set as the file opens, from its origin
+  for (const FileOrigin origin : {FileOrigin::Current, FileOrigin::Newer,
+                                  FileOrigin::OlderShapeLogic, FileOrigin::BurrTools}) {
+    io::LoadReport r;
+    r.origin = origin;
+    CHECK(app::firstSaveOf(r) == (origin == FileOrigin::BurrTools ? FirstSave::BurrTools
+                                  : origin == FileOrigin::Newer   ? FirstSave::Newer
+                                                                  : FirstSave::None));
+  }
+  const std::string shapes = voxel(0, "", 2, 1, "##") + voxel(1, "", 1, 1, "#");
+  CHECK(opened(burrToolsFile()).firstSave() == FirstSave::BurrTools);
+  CHECK(opened(file("1.0.0", shapes, problem(50))).firstSave() == FirstSave::None);
+  CHECK(opened(file("2", shapes, problem(50))).firstSave() == FirstSave::None);
+  CHECK(opened(file("9.0.0", shapes, problem(50))).firstSave() ==
+        (buildHasRelease() ? FirstSave::Newer : FirstSave::None));
+  // no file read: nothing to ask
+  CHECK(Document(GridKind::Bricks).firstSave() == FirstSave::None);
+
+  // kept by a grid conversion (Save writes over the file it was read from),
+  // by a copy unsaved or standing for another file (a rescue copy, Restore)
+  {
+    const Document burr = opened(burrToolsFile());
+    const Document converted = burr.convertGrid(GridKind::Rhombic).value();
+    CHECK(converted.firstSave() == FirstSave::BurrTools);
+    CHECK(test::rescueOf(converted).firstSave() == FirstSave::BurrTools);
+    Document d = opened(burrToolsFile());
+    d.markUnsaved();
+    CHECK(d.firstSave() == FirstSave::BurrTools);
+    d.openedAsCopy();
+    CHECK(d.firstSave() == FirstSave::BurrTools);
+  }
+  if (buildHasRelease()) {
+    const Document newer = opened(file("9.0.0", shapes, problem(50)));
+    CHECK(newer.convertGrid(GridKind::Rhombic).value().firstSave() == FirstSave::Newer);
+    // a rescue copy of a newer file asks too
+    CHECK(test::rescueOf(newer).firstSave() == FirstSave::Newer);
+  }
+  // cleared for a document that stands for no file
+  {
+    Document d = opened(burrToolsFile());
+    d.openedUntitled();
+    CHECK(d.firstSave() == FirstSave::None);
+  }
+
+  // carried by a rescue copy's base, edited or not; the copy's own file
+  // is this version's, so without the base it asks nothing (the engine
+  // gives it back from the copy's record: document.open's `firstSave`)
+  {
+    Document d = opened(burrToolsFile());
+    const Document copy = test::rescueOf(d);
+    CHECK(copy.firstSave() == FirstSave::BurrTools);
+    CHECK(test::rescueOf(copy).firstSave() == FirstSave::BurrTools);
+    REQUIRE(d.setNotes("edited").has_value());
+    CHECK(test::rescueOf(d).firstSave() == FirstSave::BurrTools);
+    Document plain = Document::openBytes(d.saveBytes().value()).value();
+    plain.markUnsaved();
+    CHECK(plain.firstSave() == FirstSave::None);
+    plain.setFirstSave(d.firstSave());
+    CHECK(plain.firstSave() == FirstSave::BurrTools);
+  }
+  // a base past its longest is none (a shape's name of 1 MiB): the record
+  // carries the question then
+  {
+    const std::string name = "name=\"" + std::string(app::kMaxChangeBaseBytes, 'x') + "\"";
+    const Document big = opened(file("2", voxel(-1, name, 1, 1, "#"), ""));
+    REQUIRE(big.firstSave() == FirstSave::BurrTools);
+    CHECK(big.changeBaseText().empty());
+  }
+
+  // cleared by a save that wrote, not by one that failed
+  {
+    Document d = opened(burrToolsFile());
+    const test::ScratchDir dir("sl-first-save");
+    CHECK_FALSE(d.save(dir.path() / "no such folder" / "saved.xmpuzzle").has_value());
+    CHECK(d.firstSave() == FirstSave::BurrTools);
+    REQUIRE(d.save(dir.path() / "saved.xmpuzzle").has_value());
+    CHECK(d.firstSave() == FirstSave::None);
+    // and its file asks nothing when it opens again
+    CHECK(Document::open(dir.path() / "saved.xmpuzzle").value().firstSave() == FirstSave::None);
+  }
+}
+
 TEST_CASE("open report: a BurrTools file is unsaved, and listed, until a save",
           "[app][document][repairs][changes]") {
   SECTION("as BurrTools writes it") {
@@ -673,9 +880,11 @@ TEST_CASE("open report: the base a rescue copy carries, with what opening droppe
   const std::string head =
       "shapelogic-change-base " + std::to_string(app::kChangeBaseVersion) + " ";
   REQUIRE(text.starts_with(head));
-  // the entries, each its severity and its words, before the end
-  const std::string tail = " 1 " + std::to_string(static_cast<int>(ChangeSeverity::Removed)) +
-                           " " + std::to_string(kTrayLine.size()) + ":" + kTrayLine + " end ";
+  // the entries, each its severity and its words, then the first save's
+  // question (none: the file is this version's), before the end
+  const std::string entries = " 1 " + std::to_string(static_cast<int>(ChangeSeverity::Removed)) +
+                              " " + std::to_string(kTrayLine.size()) + ":" + kTrayLine;
+  const std::string tail = entries + " 0 end ";
   CHECK(text.ends_with(tail));
   const std::string bytes = d.saveBytes().value();
   const auto adopted = [&bytes](const std::string& base) {
@@ -686,22 +895,27 @@ TEST_CASE("open report: the base a rescue copy carries, with what opening droppe
   };
   CHECK(adopted(text) == std::pair<bool, std::vector<OpenedChange>>(
                              true, {OpenedChange{ChangeSeverity::Removed, kTrayLine}}));
-  // version 4 is this one without them: read as one with none
-  const std::string v4 = "shapelogic-change-base 4 " +
-                         text.substr(head.size(), text.size() - head.size() - tail.size()) +
-                         " end ";
+  const std::string middle = text.substr(head.size(), text.size() - head.size() - tail.size());
+  // version 5 is this one without the question: read as none
+  const std::string v5 = "shapelogic-change-base 5 " + middle + entries + " end ";
+  CHECK(adopted(v5) == std::pair<bool, std::vector<OpenedChange>>(
+                           true, {OpenedChange{ChangeSeverity::Removed, kTrayLine}}));
+  // version 4 is version 5 without the entries: read as one with none
+  const std::string v4 = "shapelogic-change-base 4 " + middle + " end ";
   CHECK(adopted(v4) == std::pair<bool, std::vector<OpenedChange>>(true, {}));
   // refused: a severity that is none, a text past the longest, more entries
-  // than a base carries, a count that is not the entries'
+  // than a base carries, a count that is not the entries', a question that
+  // is none
   const std::string body = text.substr(0, text.size() - tail.size());
-  CHECK_FALSE(adopted(body + " 1 9 1:x end ").first);
+  CHECK_FALSE(adopted(body + " 1 9 1:x 0 end ").first);
   const std::string longText(app::kMaxChangeText + 1, 'x');
   CHECK_FALSE(
-      adopted(body + " 1 1 " + std::to_string(longText.size()) + ":" + longText + " end ").first);
+      adopted(body + " 1 1 " + std::to_string(longText.size()) + ":" + longText + " 0 end ").first);
   CHECK_FALSE(
-      adopted(body + " " + std::to_string(app::kMaxOpenedChanges + 1) + " 1 1:x end ").first);
-  CHECK_FALSE(adopted(body + " 2 1 1:x end ").first);
-  CHECK(adopted(body + " 2 1 1:x 2 1:y end ") ==
+      adopted(body + " " + std::to_string(app::kMaxOpenedChanges + 1) + " 1 1:x 0 end ").first);
+  CHECK_FALSE(adopted(body + " 2 1 1:x 0 end ").first);
+  CHECK_FALSE(adopted(body + entries + " 3 end ").first);
+  CHECK(adopted(body + " 2 1 1:x 2 1:y 0 end ") ==
         std::pair<bool, std::vector<OpenedChange>>(
             true, {OpenedChange{ChangeSeverity::Removed, "x"}, OpenedChange{ChangeSeverity::Edit, "y"}}));
 }

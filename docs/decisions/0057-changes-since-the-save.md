@@ -260,8 +260,19 @@ format over it.
   stands for another file (a backup restored over its file) is unsaved by
   them as the file's own document is.
 
+- **What opening removed from the file is a loss** (the plan's audit,
+  stage I): a picture the file holds whose attributes, type or part are
+  refused (`PicturesLost`), a tilt's results dropped (`OtherTiltsDropped`),
+  a game dropped (`GameDropped`), a waiting entry that held something
+  (`PendingDropped`). Each marks the document and is listed, and the file
+  is never saved as it opens. What the file only pointed at (a picture it
+  does not have, a shape that is not there, an empty waiting entry) stays a
+  cleanup. The base's text is version 6 since the audit: it carries the
+  first save's question (`FirstSave`: a BurrTools or a newer file), which
+  `adoptChangeBase` takes back.
+
 Consequences: a BurrTools file opened by its path has the mark at once and
 asks at close, as the user decided (2026-12-08); a rescue copy is written
 for it as for any unsaved document. A base of version 5 is refused by a
 build before this one, whose reopened copy then says "not known in
-detail".
+detail"; so is one of version 6 by a build before the audit's.

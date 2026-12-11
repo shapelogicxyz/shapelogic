@@ -106,6 +106,34 @@ void readImages(const XmlElement& e, std::vector<PuzzleImage>& images, LoadRepor
   }
 }
 
+}  // namespace
+
+namespace detail {
+
+HeldImages heldImages(const XmlElement& root) {
+  HeldImages held;
+  for (const XmlElement& c : root.children) {
+    if (c.name != "images") {
+      continue;
+    }
+    for (const XmlElement& im : c.children) {
+      const std::string idText = im.attribute("id");
+      if (im.name == "image" && !idText.empty() && atoiOf(idText) >= 0) {
+        held.push_back(atoiOf(idText));
+      }
+    }
+  }
+  return held;
+}
+
+bool holdsImage(const HeldImages& held, int id) {
+  return std::find(held.begin(), held.end(), id) != held.end();
+}
+
+}  // namespace detail
+
+namespace {
+
 /// The most bytes of a file's `version` a LoadReport keeps.
 constexpr std::size_t kMaxVersionText = 32;
 
@@ -134,11 +162,18 @@ void readVersion(const XmlElement& root, LoadReport& report) {
 }
 
 /// The ShapeLogicMark bits of the file: the puzzle's attributes and
-/// children, its shapes' attributes, its problems' attributes and children.
+/// children (its grid among them), its shapes' attributes, its problems'
+/// attributes and children.
 std::uint32_t fileMarks(const XmlElement& root) {
   std::uint32_t marks = root.findAttribute("slideMarks") != nullptr ? kMarkSlideMarks : 0U;
   for (const XmlElement& c : root.children) {
-    if (c.name == "tray") {
+    if (c.name == "gridType") {
+      const int type = atoiOf(c.attribute("type"));
+      if (type == static_cast<int>(GridKind::Hexagonal) ||
+          type == static_cast<int>(GridKind::Cairo)) {
+        marks |= kMarkNewGrid;
+      }
+    } else if (c.name == "tray") {
       marks |= kMarkTray;
     } else if (c.name == "images") {
       marks |= kMarkImages;
@@ -189,6 +224,8 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
   bool startMarks = false;
   // the uids the file gives its shapes (0 for none), for giveShapeUids
   std::vector<std::uint64_t> shapeUids;
+  // the pictures the file holds, read or not: a shape's dropped is a loss
+  const HeldImages held = heldImages(root);
   Keeper keep(puzzle.preserved());
   keep.attributes(root, {"version", "slideMarks"});
 
@@ -236,7 +273,7 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
       for (const XmlElement& v : c.children) {
         if (v.name == "voxel") {
           startMarks = startMarks || v.findAttribute("start") != nullptr;
-          std::unique_ptr<Voxel> shape = readVoxel(v, puzzle.getGridType(), report);
+          std::unique_ptr<Voxel> shape = readVoxel(v, puzzle.getGridType(), held, report);
           shapeUids.push_back(shape->getUid());
           puzzle.addShape(std::move(shape));
         }
@@ -264,14 +301,19 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
     }
   }
 
-  // a shape loses a picture the file does not have, or one whose part
-  // shown misses it
-  auto present = [&puzzle, &report](ShapeImages stack) {
-    report.add(RepairKind::PicturesDropped,
-               std::erase_if(stack, [&puzzle](const ShapeImage& im) {
-                 const PuzzleImage* file = puzzle.findImage(im.id);
-                 return file == nullptr || !overlapsPicture(im.src, file->width, file->height);
-               }));
+  // a shape loses a picture the file does not have (a reference to
+  // nothing), and one the file holds that was refused or whose part shown
+  // misses it (a loss: a save writes neither)
+  auto present = [&puzzle, &report, &held](ShapeImages stack) {
+    std::erase_if(stack, [&puzzle, &report, &held](const ShapeImage& im) {
+      const PuzzleImage* file = puzzle.findImage(im.id);
+      if (file != nullptr && overlapsPicture(im.src, file->width, file->height)) {
+        return false;
+      }
+      report.add(file != nullptr || holdsImage(held, im.id) ? RepairKind::PicturesLost
+                                                            : RepairKind::PicturesDropped);
+      return true;
+    });
     return stack;
   };
   for (unsigned int s = 0; s < puzzle.getNumberOfShapes(); s++) {
@@ -458,13 +500,20 @@ RepairClass repairClass(RepairKind kind) {
   switch (kind) {
     case RepairKind::SlideColorStarts:
       return RepairClass::Conversion;
+    // (what the file holds and a save drops)
     case RepairKind::ShapeMarksDropped:
+    case RepairKind::PicturesLost:
     case RepairKind::TrayOffGrid:
+    case RepairKind::PendingDropped:
+    case RepairKind::GameDropped:
+    case RepairKind::OtherTiltsDropped:
     case RepairKind::UnknownDropped:
     case RepairKind::TrayDropped:
     case RepairKind::SlideMarksLost:
     case RepairKind::OtherTiltsCleared:
       return RepairClass::Loss;
+    // (what was missing or broken; of what is dropped, only references to
+    // what the file does not have and items that hold nothing)
     case RepairKind::ProblemUids:
     case RepairKind::ShapeUids:
     case RepairKind::ShapeStarts:
@@ -472,9 +521,7 @@ RepairClass repairClass(RepairKind kind) {
     case RepairKind::StackingBoard:
     case RepairKind::SecondsOnly:
     case RepairKind::SlideTimesPadded:
-    case RepairKind::PendingDropped:
-    case RepairKind::GameDropped:
-    case RepairKind::OtherTiltsDropped:
+    case RepairKind::EmptyPendingDropped:
     case RepairKind::ShapeRefsCleared:
     case RepairKind::TrayRefit:
     case RepairKind::BoardsMoved:

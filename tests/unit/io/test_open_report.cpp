@@ -204,27 +204,55 @@ TEST_CASE("open report: sliding starts and goals as older files hold them",
 TEST_CASE("open report: pictures taken off their shapes", "[io][file][repairs]") {
   const std::string png = base64Encode(pngHeader(8, 8));
   const std::string table = "<images><image id=\"3\" type=\"image/png\">" + png + "</image></images>";
+  // (a picture whose type is not its bytes: the reader refuses it)
+  const std::string jpeg = "<images><image id=\"3\" type=\"image/jpeg\">" + png + "</image></images>";
   const std::string good = "imageFit=\"crop\" imageSrc=\"0 0 8 8\" imageBox=\"0 0 1 1\" imageTurn=\"0\"";
   const auto with = [&](const std::string& head, const std::string& attrs) {
     return file(voxel(0, "", 2, 1, "##") + voxel(1, attrs), twoShapeProblem(), 0, head);
   };
+  using Pairs = std::vector<std::pair<std::string, std::string>>;
   CHECK(reportOf(with(table, "image=\"3\" " + good)).repairs.empty());
-  // the file has no such picture; a picture whose part shown misses it; a
-  // box that cannot be read; a border's picture the file does not have
-  for (const auto& [head, attrs] : std::vector<std::pair<std::string, std::string>>{
+  // a reference to a picture the file does not have: no <images>, another
+  // id, an id that is none; with an attribute that cannot be read too; a
+  // border's: a cleanup (nothing of the file's goes)
+  for (const auto& [head, attrs] : Pairs{
            {"", "image=\"3\" " + good},
-           {table, "image=\"3\" imageFit=\"crop\" imageSrc=\"20 20 8 8\" imageBox=\"0 0 1 1\""},
-           {table, "image=\"3\" imageSrc=\"0 0 8 8\" imageBox=\"0 0 0 1\""},
+           {table, "image=\"4\" " + good},
+           {table, "image=\"-1\" " + good},
+           {"", "image=\"3\" imageSrc=\"0 0 8 8\" imageBox=\"0 0 0 1\""},
            {"", "border=\"1\" borderImage=\"4\" borderImageSrc=\"0 0 8 8\" borderImageBox=\"0 0 1 1\""}}) {
-    INFO(attrs);
+    INFO(head << " " << attrs);
     CHECK(reportOf(with(head, attrs)).repairs ==
           std::vector<io::Repair>{{RepairKind::PicturesDropped, 1}});
+  }
+  // a picture the file holds: refused (its type is not its bytes), a part
+  // shown that misses it, an attribute that cannot be read (the box, the
+  // turn), a border's: a loss (the audit's scenario A: a save writes the
+  // file without the picture)
+  for (const auto& [head, attrs] : Pairs{
+           {jpeg, "image=\"3\" " + good},
+           {table, "image=\"3\" imageFit=\"crop\" imageSrc=\"20 20 8 8\" imageBox=\"0 0 1 1\""},
+           {table, "image=\"3\" imageSrc=\"0 0 8 8\" imageBox=\"0 0 0 1\""},
+           {table, "image=\"3\" imageSrc=\"0 0 8 8\" imageBox=\"0 0 1 1\" imageTurn=\"9\""},
+           {table, "border=\"1\" borderImage=\"3\" borderImageSrc=\"0 0 8 8\" borderImageBox=\"0 0 0 1\""}}) {
+    INFO(head << " " << attrs);
+    CHECK(reportOf(with(head, attrs)).repairs ==
+          std::vector<io::Repair>{{RepairKind::PicturesLost, 1}});
   }
   // a stack of two, both missing
   CHECK(reportOf(with("", "image=\"3\" " + good + " image2=\"3\" image2Src=\"0 0 8 8\" "
                                                   "image2Box=\"0 0 1 1\""))
             .repairs == std::vector<io::Repair>{{RepairKind::PicturesDropped, 2}});
+  // one past the most a stack holds, of a picture the file has
+  std::string stack;
+  for (std::size_t k = 0; k <= kMaxShapeImages; k++) {
+    const std::string at = k == 0 ? "image" : "image" + std::to_string(k + 1);
+    stack += " " + at + "=\"3\" " + at + "Src=\"0 0 8 8\" " + at + "Box=\"0 0 1 1\"";
+  }
+  CHECK(reportOf(with(table, stack.substr(1))).repairs ==
+        std::vector<io::Repair>{{RepairKind::PicturesLost, 1}});
   CHECK(io::repairClass(RepairKind::PicturesDropped) == RepairClass::Cleanup);
+  CHECK(io::repairClass(RepairKind::PicturesLost) == RepairClass::Loss);
 }
 
 TEST_CASE("open report: the tray, the stacking board", "[io][file][repairs]") {
@@ -266,15 +294,21 @@ TEST_CASE("open report: what the problem reader repairs", "[io][file][repairs]")
                   " slideMarks=\"problem\"")) == List{{RepairKind::SlideTimesPadded, 1}});
   CHECK(io::repairClass(RepairKind::SlideTimesPadded) == RepairClass::Cleanup);
 
-  // a paused solve's pending item without an assembly
+  // a paused solve's pending item without an assembly: what it holds else
+  // is lost; one that holds nothing is a cleanup
   CHECK(only(cleanFile("state=\"1\"", "<pending><item counted=\"0\"/><item counted=\"1\"/></pending>")) ==
         List{{RepairKind::PendingDropped, 2}});
-  CHECK(io::repairClass(RepairKind::PendingDropped) == RepairClass::Cleanup);
+  CHECK(io::repairClass(RepairKind::PendingDropped) == RepairClass::Loss);
+  CHECK(only(cleanFile("state=\"1\"", "<pending><item/><item></item></pending>")) ==
+        List{{RepairKind::EmptyPendingDropped, 2}});
+  CHECK(only(cleanFile("state=\"1\"", "<pending><item/><item solution=\"4\"/></pending>")) ==
+        List{{RepairKind::PendingDropped, 1}, {RepairKind::EmptyPendingDropped, 1}});
+  CHECK(io::repairClass(RepairKind::EmptyPendingDropped) == RepairClass::Cleanup);
 
-  // a game longer than any game
+  // a game longer than any game: the file holds it, a save drops it
   const std::string longer(Problem::kMaxPlayStateBytes + 1, 'x');
   CHECK(only(cleanFile("", "<play>" + longer + "</play>")) == List{{RepairKind::GameDropped, 1}});
-  CHECK(io::repairClass(RepairKind::GameDropped) == RepairClass::Cleanup);
+  CHECK(io::repairClass(RepairKind::GameDropped) == RepairClass::Loss);
   // a game of v2.3, its counts not known: read as the file has it, no repair
   // (a save writes it as it was)
   CHECK(only(cleanFile("", "<play>{\"moves\":[]}</play>")).empty());
@@ -289,7 +323,12 @@ TEST_CASE("open report: what the problem reader repairs", "[io][file][repairs]")
   // (a second element's tilt that a first one has: one of the two dropped)
   CHECK(only(cleanFile("", "<otherTilts>" + tilt + "</otherTilts><otherTilts>" + tilt +
                                "</otherTilts>")) == List{{RepairKind::OtherTiltsDropped, 1}});
-  CHECK(io::repairClass(RepairKind::OtherTiltsDropped) == RepairClass::Cleanup);
+  // (a slope this build does not try, as a newer one may: the audit's
+  // scenario B, a loss of the results it kept)
+  CHECK(only(cleanFile("", "<otherTilts><tilt down=\"1\" over=\"7\" boards=\"1\" tried=\"1\" "
+                           "assemblies=\"0\" atLeast=\"0\" finished=\"1\"/></otherTilts>")) ==
+        List{{RepairKind::OtherTiltsDropped, 1}});
+  CHECK(io::repairClass(RepairKind::OtherTiltsDropped) == RepairClass::Loss);
 
   // a result and a goal that name no shape
   CHECK(only(file(voxel(0, "", 2, 1, "##") + voxel(1),

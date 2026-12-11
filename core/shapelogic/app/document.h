@@ -301,6 +301,17 @@ class Document {
   /// (ChangeKind::Opened); no undo takes one away. Empty once saved, and
   /// for a document that stands for no file (openedUntitled).
   [[nodiscard]] const std::vector<OpenedChange>& openedChanges() const { return opened_; }
+  /// The question the first save over the document's file still asks
+  /// (FirstSave): set as a BurrTools or a newer version's file opens
+  /// (open_report.h: firstSaveOf), kept by convertGrid, markUnsaved and
+  /// openedAsCopy (Restore), carried by a rescue copy's base
+  /// (adoptChangeBase) or given back by its record (setFirstSave); None
+  /// once a save wrote, and for a document that stands for no file
+  /// (openedUntitled).
+  [[nodiscard]] FirstSave firstSave() const { return firstSave_; }
+  /// Gives back the first save's question of a rescue copy whose record
+  /// carried it without a base (the engine's document.open `firstSave`).
+  void setFirstSave(FirstSave question) { firstSave_ = question; }
   /// The `version` this document's files get (DocumentSettings::fileVersion).
   [[nodiscard]] std::string_view fileVersion() const;
 
@@ -1455,6 +1466,9 @@ class Document {
   bool openDirty_ = false;
   /// Sets opened_ and openDirty_.
   void setOpened(std::vector<OpenedChange> opened);
+  /// firstSave(): set by the constructor from the report, cleared by save
+  /// and openedUntitled.
+  FirstSave firstSave_ = FirstSave::None;
   /// The edits of each shape, problem and color that can be undone back to
   /// the saved state, by id: a command's step adds one for each id it
   /// named, its undo takes it off, its redo adds it again; a new base

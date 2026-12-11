@@ -135,6 +135,22 @@ struct OpenedChange {
   bool operator==(const OpenedChange&) const = default;
 };
 
+/// The question a document's first save over its file still asks (the file
+/// repairs plan's stage G): a BurrTools file is written in ShapeLogic's
+/// format, a newer version's may lose what this one does not know. Set as
+/// the file opens (open_report.h: firstSaveOf), kept by a grid conversion,
+/// by Restore and by a rescue copy (its base, or the engine's record),
+/// cleared by a save and by a document that stands for no file
+/// (Document::firstSave).
+enum class FirstSave : std::uint8_t {
+  /// Nothing to ask.
+  None,
+  /// A BurrTools file (or an early ShapeLogic's): the save rewrites it.
+  BurrTools,
+  /// A newer version's file: the save may drop what this one does not know.
+  Newer,
+};
+
 /// One line of the list: the front end shows "subject: text" and works
 /// nothing out.
 struct UnsavedChange {
@@ -717,11 +733,13 @@ struct ChangeContext {
 /// The version of the text changeBaseText writes. A digest made another
 /// way is another version: a text of a version not this one is refused,
 /// but for those from kOldestChangeBaseVersion on.
-inline constexpr unsigned int kChangeBaseVersion = 5;
-/// The oldest version still read: version 4 is version 5 without what
-/// opening the file dropped or converted (ChangeCarried::opened), read as
-/// one with nothing; version 3 is version 4 with the problems' definitions
-/// hashed with their uids (ChangeBase::uidInDefinitions), and version 2 is
+inline constexpr unsigned int kChangeBaseVersion = 6;
+/// The oldest version still read: version 5 is version 6 without the first
+/// save's question (ChangeCarried::firstSave), read as none; version 4 is
+/// version 5 without what opening the file dropped or converted
+/// (ChangeCarried::opened), read as one with nothing; version 3 is version
+/// 4 with the problems' definitions hashed with their uids
+/// (ChangeBase::uidInDefinitions), and version 2 is
 /// version 3 without the solutions merges brought (ChangeCarried::merged),
 /// read as one with no merge, so a rescue copy written before merges keeps
 /// its list.
@@ -751,6 +769,9 @@ struct ChangeCarried {
   /// 5): the document reopened from the copy is unsaved by them and lists
   /// them, as the one that wrote the copy did.
   std::vector<OpenedChange> opened;
+  /// The question its first save still asks (version 6): the document
+  /// reopened from the copy asks it as the one that wrote the copy would.
+  FirstSave firstSave = FirstSave::None;
 };
 
 /// The base and what goes with it as text, for a rescue copy of the puzzle
@@ -759,7 +780,8 @@ struct ChangeCarried {
 /// copy or none (a part the copy no longer has), each problem's solutions
 /// the saved file does not have as runs of the copy's places (at most
 /// kMaxChangeRanges, else their count), the file's games, the edits of the
-/// copy's parts, what opening the file dropped or converted, and a check of
+/// copy's parts, what opening the file dropped or converted, the first
+/// save's question, and a check of
 /// the copy (the count of its parts, the cells of its shapes and the count
 /// of its problems' solutions). Versioned (kChangeBaseVersion); empty past
 /// kMaxChangeBaseBytes.

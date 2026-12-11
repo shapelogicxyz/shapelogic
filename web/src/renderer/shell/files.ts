@@ -25,8 +25,10 @@
 // ShapeLogic wrote is told as it opens (a message box: what this version
 // does not know may be dropped); its first save asks (Save Anyway, Save
 // As…, Cancel), and a BurrTools file's first save says that it is written in
-// ShapeLogic's format (Save, Save As…, Cancel): asked once per document,
-// before any write or wait (`askFirstSave`), never by Save As.
+// ShapeLogic's format (Save, Save As…, Cancel): as the engine says (the
+// snapshot's `firstSave`, kept by Convert grid and by a rescue copy), asked
+// once per document, before any write or wait (`askFirstSave`), never by
+// Save As.
 // Closing the window, quitting, and New, Open, Open Recent, a dropped file
 // or Import (`confirmDiscard`) with solves running ask first, before the
 // unsaved-changes question (SLIDE-RESUME-PAUSE-PLAN stage 5,
@@ -104,7 +106,6 @@ import {
   newerSaveText,
   newerText,
   notFixedText,
-  openedFromBurrTools,
 } from './open-text.ts';
 import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
 import {
@@ -239,9 +240,10 @@ export class Files {
    */
   private backupFailTold = false;
   /**
-   * The document (its generation) whose first save was answered, or that
-   * a save wrote: a newer or BurrTools file is asked about once
-   * (`askFirstSave`); null: none yet.
+   * The document (its generation) whose first save was answered (Save
+   * Anyway, Save): asked once, even when that save then fails; a save that
+   * writes clears the engine's question itself (`askFirstSave`); null:
+   * none yet.
    */
   private firstSaveDone: number | null = null;
   /**
@@ -568,19 +570,20 @@ export class Files {
   }
 
   /**
-   * Before the first save of a document over its own file: a file a newer
-   * ShapeLogic wrote asks (Save Anyway, Save As…, Cancel), and a BurrTools
-   * file says that it is written in ShapeLogic's format (Save, Save As…,
-   * Cancel; a rescue copy of one, whose origin reads `current`, by the
-   * engine's line of it in the list of unsaved changes). Asked once per
-   * document: Save Anyway or Save, or any save that wrote, ends it
-   * (`firstSaveDone`). 'save' to write the file, 'saveAs' for Save As, null
-   * on Cancel.
+   * Before the first save of a document over its own file, what the engine
+   * says it asks (the snapshot's `firstSave`: set as the file opened, kept
+   * by Convert grid and by a rescue copy, cleared by a save that wrote): a
+   * file a newer ShapeLogic wrote asks (Save Anyway, Save As…, Cancel), and
+   * a BurrTools file says that it is written in ShapeLogic's format (Save,
+   * Save As…, Cancel). Asked once per document: Save Anyway or Save ends it
+   * (`firstSaveDone`), as the save that writes does in the engine. 'save'
+   * to write the file, 'saveAs' for Save As, null on Cancel.
    */
   private async askFirstSave(): Promise<'save' | 'saveAs' | null> {
     const snap = this.store.snapshot;
     const generation = this.store.generation;
-    if (snap === null || this.firstSaveDone === generation) {
+    const question = snap?.firstSave ?? null;
+    if (snap === null || question === null || this.firstSaveDone === generation) {
       return 'save';
     }
     const saveAs: DialogButton = {
@@ -589,19 +592,26 @@ export class Files {
       tip: 'Save the puzzle as another file; this one is left as it is',
     };
     let k: string | null;
-    if (snap.origin === 'newer') {
+    if (question === 'newer') {
       const thisVersion = this.store.info?.version ?? this.app.version;
+      // (a rescue copy or a conversion of the file: its own report is not the file's)
+      const own = snap.origin === 'newer';
       k = await askChoice(
         'newerSave',
         'Saving a file from a newer version',
-        newerSaveText(this.name, snap.fileVersion, thisVersion, snap.repairs),
+        newerSaveText(
+          this.name,
+          own ? snap.fileVersion : null,
+          thisVersion,
+          own ? snap.repairs : [],
+        ),
         [
           { key: 'cancel', label: 'Cancel' },
           { key: 'save', label: 'Save Anyway', kind: 'danger', tip: 'Save over the file' },
           { ...saveAs, kind: 'pri', default: true },
         ],
       );
-    } else if (snap.origin === 'burrTools' || (await this.rescuedFromBurrTools())) {
+    } else {
       k = await askChoice('burrSave', 'Saving a BurrTools file', BURRTOOLS_SAVE_TEXT, [
         { key: 'cancel', label: 'Cancel' },
         saveAs,
@@ -613,8 +623,6 @@ export class Files {
           tip: 'Save over the file in ShapeLogic’s format',
         },
       ]);
-    } else {
-      return 'save';
     }
     if (generation !== this.store.generation) {
       // another document took its place while it was asked
@@ -625,23 +633,6 @@ export class Files {
       return 'save';
     }
     return k === 'saveAs' ? 'saveAs' : null;
-  }
-
-  /**
-   * A rescue copy of a BurrTools file reopened (origin `current`, unsaved):
-   * the engine's list of unsaved changes names it so. Asked of the engine
-   * only before a document's first save; an engine that cannot answer: no.
-   */
-  private async rescuedFromBurrTools(): Promise<boolean> {
-    const snap = this.store.snapshot;
-    if (snap?.origin !== 'current' || !snap.dirty || snap.path === null) {
-      return false;
-    }
-    try {
-      return openedFromBurrTools(await this.store.engine.call('document.changes'));
-    } catch {
-      return false;
-    }
   }
 
   /**
@@ -1100,8 +1091,6 @@ export class Files {
       return { saved: false, failure: null };
     }
     this.app.addRecent(saved.path);
-    // written: a newer or BurrTools file's first save is over
-    this.firstSaveDone = this.store.generation;
     const context: SaveTextContext = {
       family: familyOf(this.store.snapshot?.grid),
       subjectOf: (id) => {

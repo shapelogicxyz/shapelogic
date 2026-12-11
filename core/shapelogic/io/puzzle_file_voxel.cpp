@@ -83,21 +83,32 @@ std::string imagePrefix(const std::string& base, std::size_t k) {
   return k == 0 ? base : base + std::to_string(k + 1);
 }
 
+/// A picture left out of a stack (the k-th): a loss when the file holds
+/// the image it names, else a reference to nothing.
+void dropShapeImage(const XmlElement& e, const std::string& prefix, const HeldImages& held,
+                    LoadReport& report) {
+  const std::string id = e.attribute(prefix);
+  const bool named = !id.empty() && atoiOf(id) >= 0;
+  report.add(named && holdsImage(held, atoiOf(id)) ? RepairKind::PicturesLost
+                                                    : RepairKind::PicturesDropped);
+}
+
 /// A stack of pictures: the one at `base`, then base2, base3... while
 /// there is one; a picture with a bad attribute is left out, and so is one
-/// past kMaxShapeImages, each counted into `report`.
-ShapeImages readShapeImages(const XmlElement& e, const std::string& base, LoadReport& report) {
+/// past kMaxShapeImages, each counted into `report` (dropShapeImage).
+ShapeImages readShapeImages(const XmlElement& e, const std::string& base, const HeldImages& held,
+                            LoadReport& report) {
   ShapeImages out;
   std::size_t k = 0;
   for (; k < kMaxShapeImages && e.findAttribute(imagePrefix(base, k)) != nullptr; k++) {
     if (ShapeImage im = readShapeImage(e, imagePrefix(base, k), report); im.present()) {
       out.push_back(im);
     } else {
-      report.add(RepairKind::PicturesDropped);
+      dropShapeImage(e, imagePrefix(base, k), held, report);
     }
   }
   for (; e.findAttribute(imagePrefix(base, k)) != nullptr; k++) {
-    report.add(RepairKind::PicturesDropped);
+    dropShapeImage(e, imagePrefix(base, k), held, report);
   }
   return out;
 }
@@ -122,10 +133,10 @@ bool isImageAttribute(std::string_view name) {
 
 /// The border of a board's tray (decision 0046): border ("1" when shown),
 /// borderCorners, borderMaterial, borderColor, borderThickness,
-/// borderTitlePlace, borderTitle and the borderImage attributes. A value
-/// this version does not know reads as the default, and is counted into
-/// `report` as unknown.
-TrayBorder readTrayBorder(const XmlElement& e, LoadReport& report) {
+/// borderTitlePlace, borderTitle and the borderImage attributes (their
+/// pictures dropped told by `held`). A value this version does not know
+/// reads as the default, and is counted into `report` as unknown.
+TrayBorder readTrayBorder(const XmlElement& e, const HeldImages& held, LoadReport& report) {
   TrayBorder b;
   b.enabled = e.attribute("border") == "1";
   const std::string corners = e.attribute("borderCorners");
@@ -158,13 +169,14 @@ TrayBorder readTrayBorder(const XmlElement& e, LoadReport& report) {
     }
     b.title.resize(n);
   }
-  b.images = readShapeImages(e, "borderImage", report);
+  b.images = readShapeImages(e, "borderImage", held, report);
   return b;
 }
 
 }  // namespace
 
-std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt, LoadReport& report) {
+std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt, const HeldImages& held,
+                                 LoadReport& report) {
   auto required = [&e](const char* name) {
     const std::string* v = e.findAttribute(name);
     if (v == nullptr || v->empty()) {
@@ -294,8 +306,8 @@ std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt, LoadReport& r
     v->setDiskSize(size);
   }
 
-  v->setImages(readShapeImages(e, "image", report));
-  v->setBorder(readTrayBorder(e, report));
+  v->setImages(readShapeImages(e, "image", held, report));
+  v->setBorder(readTrayBorder(e, held, report));
 
   // what names it, and its earlier saved states (decision 0044, amended);
   // a shape without a uid gets one once all are read (giveShapeUids)

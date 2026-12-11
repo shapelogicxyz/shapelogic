@@ -26,14 +26,29 @@ std::optional<std::string> readChangeBase(Params& p, bool dirty) {
   return base;
 }
 
+// A rescue copy's first save question, as its record kept it (given only
+// with `dirty`).
+std::optional<app::FirstSave> readFirstSave(Params& p, bool dirty) {
+  std::optional<app::FirstSave> question = p.optChoice("firstSave", firstSaveNames());
+  if (question && !dirty) {
+    p.fail("'firstSave' goes only with 'dirty' (a rescue copy reopened)");
+  }
+  return question;
+}
+
 // A document opened as a rescue copy (`dirty`): unsaved until saved, and
 // compared with the base the copy carried when it is given (one that does
-// not fit leaves the changes not known: no error), before any solve.
-void reopened(app::Document& d, bool dirty, const std::optional<std::string>& base) {
+// not fit leaves the changes not known: no error), before any solve; the
+// first save asks what the record says it asked (a base carries it too).
+void reopened(app::Document& d, bool dirty, const std::optional<std::string>& base,
+              std::optional<app::FirstSave> firstSave) {
   if (base) {
     (void)d.adoptChangeBase(*base);
   } else if (dirty) {
     d.markUnsaved();
+  }
+  if (firstSave) {
+    d.setFirstSave(*firstSave);
   }
 }
 
@@ -78,10 +93,11 @@ Reply documentOpen(State& s, Params& p) {
   }
   const bool dirty = p.optBoolean("dirty", false);
   const std::optional<std::string> base = readChangeBase(p, dirty);
+  const std::optional<app::FirstSave> firstSave = readFirstSave(p, dirty);
   SLE_CHECK(p.finish());
   SLE_TRY(app::Document d,
           app::Document::open(path, app::DocumentSettings{s.settings.undoDepth}));
-  reopened(d, dirty, base);
+  reopened(d, dirty, base, firstSave);
   // (a document that stands for another file than the one read, or for
   // none, is never written as it opens: a rescue copy, a backup; one that
   // stands for none is not unsaved by what opening dropped or converted)
@@ -99,6 +115,7 @@ Reply documentOpenBytes(State& s, Params& p) {
   const std::optional<std::string> path = p.optString("path");
   const bool dirty = p.optBoolean("dirty", false);
   const std::optional<std::string> base = readChangeBase(p, dirty);
+  const std::optional<app::FirstSave> firstSave = readFirstSave(p, dirty);
   SLE_CHECK(p.finish());
   const std::optional<std::string> bytes = base64Decode(data);
   if (!bytes) {
@@ -109,7 +126,7 @@ Reply documentOpenBytes(State& s, Params& p) {
   }
   SLE_TRY(app::Document d,
           app::Document::openBytes(*bytes, app::DocumentSettings{s.settings.undoDepth}));
-  reopened(d, dirty, base);
+  reopened(d, dirty, base, firstSave);
   // bytes that stand for no file are saved by no save on open, and are not
   // unsaved by what opening them dropped or converted (an example, a file
   // dropped in)
@@ -186,7 +203,16 @@ Reply documentConvertGrid(State& s, Params& p) {
 
 Reply documentSave(State& s, Params& p) {
   const std::optional<std::string> given = p.optString("path");
+  const std::optional<std::int64_t> revision =
+      p.maybeInteger("revision", 0, std::numeric_limits<std::int64_t>::max());
   SLE_CHECK(p.finish());
+  // the save is of the document the caller saw: one opened since (a call
+  // ahead of this one) is not its puzzle, and is never written over its
+  // file by this save (not_found: that document is gone)
+  if (revision && (static_cast<std::uint64_t>(*revision) < s.documentSince() ||
+                   static_cast<std::uint64_t>(*revision) > s.revision())) {
+    return coreError(Errc::NotFound, "the document is not the one of that revision");
+  }
   if (!given && !s.path) {
     return coreError(Errc::InvalidArgument, "the document has no file yet: give a path");
   }
@@ -228,7 +254,11 @@ Reply documentSaveRescue(State& s, Params& p) {
   // thread that answers the edits, and level 9 took about as long again as
   // writing the XML
   SLE_CHECK(io::writeFileWhole(path, io::gzipCompress(written.bytes, io::kGzipFast)));
-  return Json{{"revision", s.revision()}, {"base", std::move(written.base)}};
+  // the first save's question goes into the copy's record too, for a copy
+  // whose base is empty (not known, or past its longest)
+  return Json{{"revision", s.revision()},
+              {"base", std::move(written.base)},
+              {"firstSave", firstSaveJson(s.document().firstSave())}};
 }
 
 Reply documentGet(State& s, Params& p) {

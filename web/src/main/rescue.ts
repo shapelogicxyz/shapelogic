@@ -32,6 +32,7 @@ import { mkdirSync, readdirSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import type { FirstSave } from '../engine/api.generated.ts';
 import { rescueInfoOf } from '../engine/app-bridge.ts';
 import type { RescueCopy, RescueInfo } from '../engine/app-bridge.ts';
 import { replaceFile } from './replace-file.ts';
@@ -51,6 +52,8 @@ export interface RescueSaved {
   revision: number;
   /** The comparison with the saved file; empty or absent when not known. */
   base?: string;
+  /** The question the document's first save still asks; null or absent for none. */
+  firstSave?: FirstSave | null;
 }
 
 /** A slot's file names without their extension: `__rescue`, `__rescue-1`, …. */
@@ -90,7 +93,9 @@ export class RescueStore {
    * Writes the copy and its record: `save` has the engine write the copy to
    * the file it is given (document.saveRescue) and answers the revision it
    * holds and its `base`, which the record keeps (none when empty or past
-   * MAX_RESCUE_BASE; `info`'s own is never kept). `save` is called at once, before this returns (the caller's
+   * MAX_RESCUE_BASE; `info`'s own is never kept), and the first save's
+   * question, which the record keeps when it keeps no base (a base carries
+   * it). `save` is called at once, before this returns (the caller's
    * engine call then goes ahead of any later call of the window); the
    * record follows once the copy is whole.
    */
@@ -101,7 +106,7 @@ export class RescueStore {
     // a failure is this call's, never the chain's (nor unhandled)
     saved.catch(() => undefined);
     return this.then(async () => {
-      const { revision, base } = await saved;
+      const { revision, base, firstSave } = await saved;
       const bytes = await readFile(this.file);
       const record: RescueInfo & { sha256: string } = {
         path: info.path,
@@ -113,6 +118,9 @@ export class RescueStore {
       // (an answer without one: none)
       if (base !== undefined && base !== '' && Buffer.byteLength(base, 'utf8') <= MAX_RESCUE_BASE) {
         record.base = base;
+      } else if (firstSave !== undefined && firstSave !== null) {
+        // (no base to carry it: the copy's first save asks all the same)
+        record.firstSave = firstSave;
       }
       await replaceFile(this.record, JSON.stringify(record));
     });

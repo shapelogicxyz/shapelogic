@@ -520,12 +520,15 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
             assembly = readAssembly(a, pieces, puzzle.getGridType());
           }
         }
-        // an item without an assembly is dropped
+        // an item without an assembly is dropped: a loss of what else it
+        // holds, nothing lost when it holds nothing
         if (assembly) {
           prob.addPending(PendingAssembly{std::move(*assembly),
                                           atoiOf(item.attribute("counted")) != 0,
                                           strtoullOf(item.attribute("assembly")),
                                           strtoullOf(item.attribute("solution"))});
+        } else if (item.attributes.empty() && item.children.empty()) {
+          report.add(RepairKind::EmptyPendingDropped);
         } else {
           report.add(RepairKind::PendingDropped);
         }

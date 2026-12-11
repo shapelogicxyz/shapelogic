@@ -320,8 +320,9 @@ describe('the store', () => {
     expect(f.calls).toEqual([]);
     flushed();
     await tick();
+    // (with the revision of the document it means: an open the engine took first is not written)
     expect(f.calls.map((c) => [c.method, c.params])).toEqual([
-      ['document.save', { path: '/p/x.xmpuzzle' }],
+      ['document.save', { path: '/p/x.xmpuzzle', revision: 1 }],
     ]);
     f.answer('document.save', { revision: 2, path: '/p/x.xmpuzzle', solving: [] });
     await tick();
@@ -538,7 +539,7 @@ describe('a save’s backups', () => {
     b.calls[0]?.answer({ ok: true, kept: 'abc/20261210T153012Z-1' });
     await tick();
     // step 3
-    expect(f.calls.map((c) => [c.method, c.params])).toEqual([['document.save', {}]]);
+    expect(f.calls.map((c) => [c.method, c.params])).toEqual([['document.save', { revision: 5 }]]);
     expect(b.calls).toHaveLength(1);
     f.answer('document.save', { revision: 6, path: '/p/z.xmpuzzle', solving: [] });
     await tick();
@@ -816,6 +817,50 @@ describe('a save’s backups', () => {
     await expect(saving).rejects.toMatchObject({ errc: 'superseded' });
     // document.save would have written the new document over its own file
     expect(f.calls.map((c) => c.method)).toEqual([]);
+    expect(b.calls.map((c) => c.kind)).toEqual(['before']);
+  });
+
+  it('write nothing when the engine took an open before the save (its answer not had yet)', async () => {
+    // the audit's finding 3: an open sent while the backups were made, its
+    // answer still to come when document.save is sent behind it
+    const f = new FakeEngine();
+    const b = new FakeBackups();
+    const store = await storeWithFile(f, b, '/p/old.xmpuzzle');
+    const generation = store.generation;
+    const saving = store.save();
+    await tick();
+    const other = store.openPath('/p/burr.xmpuzzle');
+    f.answer('document.changes', {
+      revision: 5,
+      dirty: false,
+      sameAsSaved: true,
+      origin: 'opened',
+      entries: [],
+      more: 0,
+      moreLost: 0,
+    });
+    b.calls[0]?.answer({ ok: true, kept: 'abc/1' });
+    await tick();
+    // the store still shows the old document: the save goes, naming its revision
+    expect(store.generation).toBe(generation);
+    expect(f.calls.map((c) => [c.method, c.params])).toEqual([
+      ['document.open', { path: '/p/burr.xmpuzzle' }],
+      ['document.save', { revision: 5 }],
+    ]);
+    // the engine opened the other file first, so refuses the save of the old one
+    f.answer('document.open', { ...snapshot(9, ['s1']), path: '/p/burr.xmpuzzle', dirty: true });
+    await other;
+    f.fail(
+      'document.save',
+      new EngineError(
+        -32002,
+        'not_found',
+        'the document is not the one of that revision',
+        'document.save',
+      ),
+    );
+    await expect(saving).rejects.toMatchObject({ errc: 'superseded' });
+    // nothing written: no backup of a file written
     expect(b.calls.map((c) => c.kind)).toEqual(['before']);
   });
 

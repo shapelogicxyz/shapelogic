@@ -80,6 +80,9 @@ using Names = std::vector<std::pair<std::string_view, E>>;
 [[nodiscard]] const Names<io::FileOrigin>& fileOriginNames();
 [[nodiscard]] const Names<io::RepairKind>& repairKindNames();
 [[nodiscard]] const Names<io::RepairClass>& repairClassNames();
+/// The first save's question (FirstSave): BurrTools and Newer; None is
+/// null in a reply and no value in a request.
+[[nodiscard]] const Names<app::FirstSave>& firstSaveNames();
 /// The list of a merge (merge.json MergeSection, MergeStatus, MergeChoice):
 /// the core's own names (app::toString, which the command line's --merge
 /// --json writes), held to them by tests/unit/engine/test_api_tables.cpp.
@@ -201,11 +204,15 @@ inline constexpr std::size_t kMaxFileName = 255;
 [[nodiscard]] Json problemDetail(const State& s, unsigned int index);
 /// The snapshot (types.json Snapshot), with the open report: where the file
 /// came from, its version, what opening it repaired (repairsJson) and
-/// whether the front end saves it at once.
+/// whether the front end saves it at once; and the question its first save
+/// still asks (firstSaveJson).
 [[nodiscard]] Json snapshot(const State& s);
 /// The open report's repairs (types.json Repair): kind, class, count and
 /// the words (app::repairText).
 [[nodiscard]] Json repairsJson(const io::LoadReport& report);
+/// The first save's question as a reply carries it (firstSaveNames), null
+/// for none.
+[[nodiscard]] Json firstSaveJson(app::FirstSave question);
 /// The snapshot of a document just opened, with what opening it changed
 /// (Document::openNotice) when there is something to tell.
 [[nodiscard]] Json openedSnapshot(const State& s);

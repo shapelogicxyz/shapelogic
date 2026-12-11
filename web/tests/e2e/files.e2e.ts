@@ -53,7 +53,7 @@ import type { Page } from '@playwright/test';
 
 import type { Snapshot, UnsavedChanges } from '../../src/engine/api.generated.ts';
 import { CLOSE_TAKEN_MS } from '../../src/main/renderer-watch.ts';
-import { fileName, opensUnsaved, SWEEP } from '../helpers/fixtures.ts';
+import { fileName, opensUnsaved, savedOnOpen, SWEEP } from '../helpers/fixtures.ts';
 import {
   answerDialogs,
   APP_MAIN,
@@ -250,12 +250,14 @@ test('a fixture of each grid opened and saved as a copy: no change on open, the 
   const a = await launch({ callLog: log });
   try {
     const { page } = a;
-    // one fixture of each grid (the C++ tests save every file as the original does): the files
-    // themselves, not the run's saved copies, so a BurrTools file is opened as one
+    // one fixture of each grid (the C++ tests save every file as the original does): copies of
+    // the files themselves, not of the run's saved copies, so a BurrTools file is opened as one;
+    // copies, since an older file with cleanups alone is written as it opens (stage F)
     const files = SWEEP.map((x) => fileName(x.file));
     for (const { file } of SWEEP) {
       const f = fileName(file);
-      const fixture = join(ORIGINALS, file);
+      const fixture = join(dir, f);
+      copyFileSync(join(ORIGINALS, file), fixture);
       await watchChanges(page);
       await answerDialogs(page, { open: fixture });
       const gen = await page.getAttribute('#stage', 'data-generation');
@@ -266,10 +268,20 @@ test('a fixture of each grid opened and saved as a copy: no change on open, the 
         new RegExp(`^${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}●?$`),
       );
       await settled(page);
-      // the workspace shown has read what it shows; nothing was changed by opening
+      // an older file with cleanups alone (the new grids' files, from before their mark) is
+      // written as it opens: the flash says so once it is
+      const first = await docOf(page);
+      if (savedOnOpen(first)) {
+        await expect(page.locator('#stText'), f).toContainText(`Fixed and saved ${f}: `);
+      }
+      // the workspace shown has read what it shows; nothing was changed by opening (the
+      // cleanup save's own change says nothing of the puzzle changed)
       await page.waitForTimeout(300);
-      expect(await changes(page), f).toEqual([]);
+      expect(await changes(page), f).toEqual(
+        savedOnOpen(first) ? [expect.objectContaining({ what: [], shapes: [], problems: [] })] : [],
+      );
       const opened = await docOf(page);
+      expect(opened.repairs, f).toEqual(first.repairs);
       // (a BurrTools file is unsaved from the open on, with no edit and no undo step)
       expect(opened.dirty, f).toBe(opensUnsaved(opened));
       expect(opened.canUndo, f).toBe(false);
@@ -298,7 +310,7 @@ test('a fixture of each grid opened and saved as a copy: no change on open, the 
       await expect(page.locator('#stage')).toHaveAttribute('data-path', copy);
       await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
       const own = join(dir, `own-${f}`);
-      engineSave(fixture, own);
+      engineSave(join(ORIGINALS, file), own);
       expect(readFileSync(copy).equals(readFileSync(own)), f).toBe(true);
       expect(existsSync(`${copy}.tmp`)).toBe(false);
     }

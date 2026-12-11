@@ -81,6 +81,7 @@ release that wrote it:
 | Mark | What | Since |
 |---|---|---|
 | `kMarkShapeStarts` | a shape's `start` attribute (its sliding starts; written up to 1.7.1, converted on load since) | 1.6 |
+| `kMarkNewGrid` | a hexagonal or cairo grid, `<gridType type="7">` or `"8"` (decision 0023) | 1.7 |
 | `kMarkSlideMarks` | the puzzle's `slideMarks` attribute, a problem's `<slideMarks>` (decision 0027) | 1.7.2 |
 | `kMarkSlideCounts` | a problem's `slideGrid` or `slideLevelMs` | 1.8.1 |
 | `kMarkImages` | `<images>`, a shape's `image…` attributes (decision 0038) | 2.0 |
@@ -89,6 +90,11 @@ release that wrote it:
 | `kMarkPlay` | a problem's `<play>` (decision 0039) | 2.3 |
 | `kMarkHistory` | a shape's or a problem's `was` (0044 amended) | after 2.3 |
 | `kMarkOtherTilts` | a problem's `<otherTilts>` (decision 0056) | after 2.3 |
+
+The sliding and stacking grids (types 5 and 6) are no mark: the original
+has them (decisions 0014, 0015) and wrote them as ShapeLogic still does.
+The hexagonal and cairo grids' mark was added by the plan's audit (stage
+I): without it, such a file from before 2.1 read as BurrTools'.
 
 From 2.1 every file with a problem holds a uid, so a file that names no
 release and holds no mark is BurrTools', or a ShapeLogic's before 2.1 that

@@ -240,6 +240,32 @@ describe('the rescue copy', () => {
     expect(JSON.parse(readFileSync(join(d, '__rescue.json'), 'utf8'))).not.toHaveProperty('base');
   });
 
+  it('keeps the first save’s question only when it keeps no base (a base carries it)', async () => {
+    const d = dir();
+    const r = new RescueStore(d);
+    const answer =
+      (revision: number, base: string, firstSave: 'burrTools' | 'newer' | null) =>
+      (file: string) => {
+        writeFileSync(file, data);
+        return Promise.resolve({ revision, base, firstSave });
+      };
+    // the engine knew no changes: the record keeps the question
+    await r.write(answer(8, '', 'burrTools'), info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 8, firstSave: 'burrTools' });
+    // a base past 1 MiB is dropped: the question stays
+    await r.write(answer(9, 'x'.repeat(MAX_RESCUE_BASE + 1), 'newer'), info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 9, firstSave: 'newer' });
+    // a base kept: it carries the question, the record does not
+    await r.write(answer(10, 'the base', 'burrTools'), info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 10, base: 'the base' });
+    expect(JSON.parse(readFileSync(join(d, '__rescue.json'), 'utf8'))).not.toHaveProperty(
+      'firstSave',
+    );
+    // no question: none kept
+    await r.write(answer(11, '', null), info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 11 });
+  });
+
   it('reads a record of an earlier version, without a base; a base not matching the copy is not given', async () => {
     const d = dir();
     const r = new RescueStore(d);
@@ -1095,6 +1121,19 @@ describe('the bridge’s checks', () => {
       revision: 1,
       time: 2,
     });
+    // and a first save's question only when it is one
+    expect(
+      rescueInfoOf({ path: null, name: 'x', revision: 1, time: 2, firstSave: 'burrTools' }),
+    ).toEqual({ path: null, name: 'x', revision: 1, time: 2, firstSave: 'burrTools' });
+    expect(rescueInfoOf({ path: null, name: 'x', revision: 1, time: 2, firstSave: 'x' })).toEqual({
+      path: null,
+      name: 'x',
+      revision: 1,
+      time: 2,
+    });
+    expect(isRescueInfo({ path: null, name: 'x', revision: 1, time: 2, firstSave: 'x' })).toBe(
+      false,
+    );
     expect(rescueInfoOf({ path: '', name: 'x', revision: 1, time: 2 })).toBeNull();
     expect(rescueInfoOf('x')).toBeNull();
     expect(isCacheLink({ folders: ['/c/slide-1'], path: null, name: 'x', problem: 'P1' })).toBe(

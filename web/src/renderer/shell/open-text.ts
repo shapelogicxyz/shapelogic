@@ -111,15 +111,3 @@ export function newerSaveText(
 /** The note at the first save of a BurrTools file (Save, Save As…, Cancel). */
 export const BURRTOOLS_SAVE_TEXT =
   'This file is from BurrTools (or an early ShapeLogic). Saving writes it in ShapeLogic’s format; BurrTools may not open it again. The original is kept in View ▸ Manage Save Files.';
-
-/**
- * How the engine's line of a BurrTools file begins in the list of unsaved
- * changes (open_report.cpp's burrToolsText, kind opened): a rescue copy
- * reopened reads origin `current`, and carries that line.
- */
-const BURRTOOLS_OPENED = 'From BurrTools';
-
-/** Whether the list of unsaved changes says the document was opened from a BurrTools file (a rescue copy of one). */
-export function openedFromBurrTools(c: UnsavedChanges): boolean {
-  return c.entries.some((e) => e.kind === 'opened' && e.text.startsWith(BURRTOOLS_OPENED));
-}

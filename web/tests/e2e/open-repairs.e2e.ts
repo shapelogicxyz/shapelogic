@@ -13,10 +13,13 @@
 // it. A newer file is told as it opens (with the count of what it dropped),
 // and its first save asks (Save Anyway, Save As…, Cancel), once; a
 // BurrTools file's first save says it is rewritten (a rescue copy of one
-// too); Save As to another path asks nothing; a close's Save asks before it
-// writes. Every file is a copy in the test's own folder, from tests/data's
-// originals (helpers/saved-fixtures.ts's ORIGINALS: the run's saved copies
-// have nothing to repair) or written here.
+// too, its record carrying the question when it has no comparison, and one
+// converted to another grid); Save As to another path asks nothing; a
+// close's Save asks before it writes. A Save with a file the system opens
+// right behind it never writes that file (the audit's finding 3). Every
+// file is a copy in the test's own folder, from tests/data's originals
+// (helpers/saved-fixtures.ts's ORIGINALS: the run's saved copies have
+// nothing to repair) or written here.
 
 import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -82,6 +85,23 @@ const NEWER = `<?xml version="1.0"?>
 const NEWER_UNKNOWN = `<?xml version="1.0"?>
 <puzzle version="9.0.0"><gridType type="0" a="1" b="2"/><colors><x/></colors><shapes><voxel x="2" y="1" z="1" type="0">##</voxel><voxel x="1" y="1" z="1" type="0">#</voxel></shapes><problems/><comment/></puzzle>
 `;
+
+/**
+ * A BurrTools file whose shape's name is past 1 MiB: its comparison with the
+ * file (the rescue record's `base`) is past its longest, so the record keeps
+ * the first save's question itself.
+ */
+const LONG_NAME = `<?xml version="1.0"?>
+<puzzle version="2"><gridType type="0"/><colors/><shapes><voxel x="1" y="1" z="1" type="0" name="${'x'.repeat(1 << 20)}">#</voxel></shapes><problems/><comment/></puzzle>
+`;
+
+/** A BurrTools file of `shapes` shapes of 4 by 4 by 4 cells: the more, the longer it takes to open. */
+function burrToolsOf(shapes: number): string {
+  const shape = `<voxel x="4" y="4" z="4" type="0">${'#'.repeat(64)}</voxel>`;
+  return `<?xml version="1.0"?>
+<puzzle version="2"><gridType type="0"/><colors/><shapes>${shape.repeat(shapes)}</shapes><problems/><comment/></puzzle>
+`;
+}
 
 /** The newer file's notice, before this version's number. */
 const NEWER_HEAD = 'Made with ShapeLogic 9.0.0, newer than this version (';
@@ -476,11 +496,18 @@ test('a rescue copy of a BurrTools file reopened: its first save says it is rewr
     await openFile(page, burr);
     await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
     await rescued(page);
+    // the copy's comparison with the file carries the question; the record does not
+    const record = rescueRecord(a.userData);
+    expect(record.base).toBeDefined();
+    expect(record.firstSave).toBeUndefined();
     await killForOffer(page);
     await page.locator('#rescueAsk [data-x="open"]').click();
     await expect(page.locator('#fname')).toHaveText('CubeInCage.xmpuzzle●');
-    // the reopened copy's origin is its own; the list's line says BurrTools
-    expect((await docOf(page)).origin).toBe('current');
+    // the reopened copy's origin is its own; the list's line says BurrTools,
+    // and the engine still holds the first save's question
+    const reopened = await docOf(page);
+    expect(reopened.origin).toBe('current');
+    expect(reopened.firstSave).toBe('burrTools');
     await menu(page, 'save');
     const note = page.locator('#burrSave');
     await expect(note).toBeVisible();
@@ -492,3 +519,130 @@ test('a rescue copy of a BurrTools file reopened: its first save says it is rewr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** The rescue record of an app's first window (main/rescue.ts). */
+function rescueRecord(userData: string): { base?: string; firstSave?: string } {
+  return JSON.parse(readFileSync(join(userData, '__rescue.json'), 'utf8')) as {
+    base?: string;
+    firstSave?: string;
+  };
+}
+
+test('a rescue copy of a BurrTools file too long to compare: its record carries the question', async () => {
+  test.setTimeout(90_000);
+  const dir = tmp();
+  const long = join(dir, 'long-name.xmpuzzle');
+  writeFileSync(long, LONG_NAME);
+  const original = readFileSync(long);
+  const a = await launch();
+  try {
+    const { page } = a;
+    await openFile(page, long);
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await rescued(page);
+    const record = rescueRecord(a.userData);
+    expect(record.base).toBeUndefined();
+    expect(record.firstSave).toBe('burrTools');
+    await killForOffer(page);
+    await page.locator('#rescueAsk [data-x="open"]').click();
+    await expect(page.locator('#fname')).toHaveText('long-name.xmpuzzle●');
+    expect((await docOf(page)).firstSave).toBe('burrTools');
+    await menu(page, 'save');
+    const note = page.locator('#burrSave');
+    await expect(note).toBeVisible();
+    await note.locator('[data-x="cancel"]').click();
+    await expect(note).toHaveCount(0);
+    expect(readFileSync(long).equals(original)).toBe(true);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a BurrTools file converted to another grid: its Save still says the file is rewritten', async () => {
+  const dir = tmp();
+  const burr = copyOf(dir, 'CubeInCage.xmpuzzle');
+  const original = readFileSync(burr);
+  const a = await launch();
+  try {
+    const { page } = a;
+    const stage = page.locator('#stage');
+    const note = page.locator('#burrSave');
+    await openFile(page, burr);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    const before = await stage.getAttribute('data-generation');
+    await menu(page, 'convertGrid');
+    await page.click('#convertGrid [data-x="go"]');
+    await expect(stage).not.toHaveAttribute('data-generation', before ?? '');
+    // the converted puzzle is this version's, its Save writes over the BurrTools file
+    expect(await docOf(page)).toMatchObject({
+      grid: 'rhombic',
+      origin: 'current',
+      path: burr,
+      firstSave: 'burrTools',
+    });
+    await menu(page, 'save');
+    await expect(note).toBeVisible();
+    await note.locator('[data-x="cancel"]').click();
+    await expect(note).toHaveCount(0);
+    expect(readFileSync(burr).equals(original)).toBe(true);
+    // Save writes it, the original kept first; a second Save does not ask
+    await clearStatus(page);
+    await menu(page, 'save');
+    await note.locator('[data-x="save"]').click();
+    await expect(page.locator('#stText')).toHaveText('Saved CubeInCage.xmpuzzle');
+    expect(readFileSync(burr).equals(original)).toBe(false);
+    expect(saveBackups(a.userData)[0]?.backups[0]?.bytes.equals(original)).toBe(true);
+    expect((await docOf(page)).firstSave).toBeNull();
+    await clearStatus(page);
+    await menu(page, 'save');
+    await expect(page.locator('#stText')).toHaveText('Saved CubeInCage.xmpuzzle');
+    await expect(note).toHaveCount(0);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// the audit's finding 3: File ▸ Save of a saved document, and a file the
+// system opens right behind it (here a BurrTools file, whose save would ask
+// and keep its original first). The save named the revision it saw: the
+// engine refuses it once the open came first, and the file opened is never
+// written over (no question, no backup, no unsaved mark lost). The larger
+// the file opened, the longer its open, the wider the window.
+for (const shapes of [20000, 2000, 200]) {
+  test(`a Save, then a BurrTools file of ${String(shapes)} shapes opened at once: that file is not written`, async () => {
+    const dir = tmp();
+    const one = copyOf(dir, OLDER);
+    const two = join(dir, 'big.xmpuzzle');
+    writeFileSync(two, burrToolsOf(shapes));
+    const original = readFileSync(two);
+    const a = await launch();
+    try {
+      const { page } = a;
+      const stage = page.locator('#stage');
+      await openFile(page, one);
+      await expect(page.locator('#stText')).toHaveText(OLDER_FIXED);
+      await expect(stage).toHaveAttribute('data-dirty', '0');
+      await clearStatus(page);
+      // both in one turn of the main process, as a click and the system's open would come
+      await a.app.evaluate(({ app, Menu }, path) => {
+        (Menu.getApplicationMenu()?.getMenuItemById('save')?.click as () => void)();
+        app.emit('open-file', { preventDefault: () => undefined }, path);
+      }, two);
+      await expect(stage).toHaveAttribute('data-path', two);
+      // the save's answer and its words come after the open's: give them time
+      await page.waitForTimeout(2500);
+      expect(readFileSync(two).equals(original)).toBe(true);
+      expect(saveBackups(a.userData).map((f) => f.path)).not.toContain(two);
+      await expect(page.locator('#stText')).not.toHaveText('Saved big.xmpuzzle');
+      await expect(page.locator('#burrSave')).toHaveCount(0);
+      // the file opened is as it opens: a BurrTools file, unsaved, its question still to ask
+      await expect(stage).toHaveAttribute('data-dirty', '1');
+      expect((await docOf(page)).firstSave).toBe('burrTools');
+    } finally {
+      await a.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
