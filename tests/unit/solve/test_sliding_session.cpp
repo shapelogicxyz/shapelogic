@@ -2758,7 +2758,8 @@ TEST_CASE("sliding session: a cut move's time is kept and added once the move is
 
 // A cut time belongs to the move it was cut from: a run whose search goes
 // on from another depth drops it (here the search from the start, its
-// saved search gone), and so does a solve that is through.
+// saved search gone) as that depth is told, before any move of it is timed
+// (which would clear it anyway), and so does a solve that is through.
 TEST_CASE("sliding session: a cut time is dropped where the search goes on elsewhere",
           "[sliding][session][pause][keepwork]") {
   const ScratchDir scratch("slide_session_cut_elsewhere");
@@ -2792,21 +2793,24 @@ TEST_CASE("sliding session: a cut time is dropped where the search goes on elsew
   // the saved search gone: Continue searches the start again from its
   // first move, and the solve goes through
   std::filesystem::remove_all(dir);
-  std::atomic<bool> dropped{false};
-  std::atomic<bool> firstDepth{true};
+  // (what the problem keeps as the first depth is told, read on the run's
+  // thread, which writes it; seen here once the run is joined)
+  std::optional<std::uint64_t> firstDepth;
+  SlideCutTime atFirst = cut;
   SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
     search.threads = 1;
     search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
       told(depth);
-      if (firstDepth.exchange(false)) {
-        CHECK(depth == 0);
-        dropped.store(true);
+      if (!firstDepth) {
+        firstDepth = depth;
+        atFirst = pr.getSlideCut();
       }
     };
   });
   REQUIRE(s.resume().has_value());
   s.wait();
-  CHECK(dropped.load());
+  CHECK(firstDepth == std::optional<std::uint64_t>{0});
+  CHECK(atFirst == SlideCutTime{});
   REQUIRE(s.state() == SolveState::Finished);
   CHECK(pr.getSlideLevelMs().empty());
   CHECK(pr.getSlideCut() == SlideCutTime{});

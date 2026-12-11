@@ -386,7 +386,7 @@ void SolveSession::abortKeptFull() {
     slideFreed_.reset();
   }
   FileLock lock;
-  if (lockSearches(lock) != FileLock::Outcome::Busy) {
+  if (lockSearches(lock) != SearchesLock::Busy) {
     const std::vector<std::string> saved =
         sliding::savedFolders(puzzle_, problem_, runOptions_.sliding.workDir);
     for (const sliding::SlideCarrySource& s : slide_.keptFull) {

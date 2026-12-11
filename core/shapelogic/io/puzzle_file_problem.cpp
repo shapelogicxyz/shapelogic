@@ -286,7 +286,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
   Keeper keep(prob.preserved());
   keep.attributes(e, {"name", "uid", "was", "state", "assemblies", "solutions", "time", "timeMs",
                       "searched", "searchDepth", "triedApart", "slideGrid", "slideLevelMs",
-                      "slideCutMs", "slideCutMove", "maxHoles"});
+                      "slideCutMs", "slideCutMove", "slideCutSolveMs", "maxHoles"});
 
   // 16 hex digits; anything else is no uid, which giveUids settles
   A::uid(prob) = readUid(e.attribute("uid"));
@@ -371,10 +371,15 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
     // the time a pause cut short of the move after the last one timed; of
     // any other move it is no longer the move to come (an older version,
     // which keeps the attributes it does not know, carried the search on
-    // past it), and it is dropped. None in a file of an older version: 0.
+    // past it), and it is dropped. So is one written beside another solve
+    // time (slideCutSolveMs): an older version solved over and paused at
+    // the same move, its time rewritten, the cut's kept. None in a file of
+    // an older version: 0.
     const std::uint64_t cutMove = strtoullOf(e.attribute("slideCutMove"));
     const std::uint64_t cutMs = strtoullOf(e.attribute("slideCutMs"));
-    if (cutMs != 0 && cutMove != 0 && cutMove == ms.size() + 1) {
+    const std::string cutSolveMs = e.attribute("slideCutSolveMs");
+    if (cutMs != 0 && cutMove != 0 && cutMove == ms.size() + 1 && !cutSolveMs.empty() &&
+        strtoullOf(cutSolveMs) == prob.getUsedMs()) {
       prob.setSlideCut(SlideCutTime{cutMove, cutMs});
     }
     prob.setSlideLevelMs(std::move(ms));
@@ -788,10 +793,12 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
         }
         xml.newAttrib("slideLevelMs", ms);
       }
-      // (an older version ignores it: the move it cut is timed without it)
+      // (an older version ignores it: the move it cut is timed without it;
+      // the solve time written again beside it ties it to this solve)
       if (const SlideCutTime cut = prob.getSlideCut(); cut.ms != 0 && cut.move != 0) {
         xml.newAttrib("slideCutMs", cut.ms);
         xml.newAttrib("slideCutMove", cut.move);
+        xml.newAttrib("slideCutSolveMs", prob.getUsedMs());
       }
     }
   }

@@ -672,15 +672,23 @@ class SolveSession {
   /// not, folderFailure() says why. On the run's thread.
   bool folderWritable(const std::string& folder);
 
+  /// How lockSearches ended.
+  enum class SearchesLock : std::uint8_t {
+    NoFolders,  ///< The solve has no search folders named by the problem.
+    Ours,       ///< No other solve holds them: a run may work in them.
+    Busy,       ///< Another solve holds them.
+  };
+
   /// Takes the lock of the problem's search folders into `lock` (decision
   /// 0035): a sliding solve that searches and a stacking solve the Panex
   /// search takes work in folders named by the problem, where a second
   /// solve of it would carry on, overwrite and delete the first one's
   /// files. Busy when another solve holds it, in this program or another;
-  /// Held otherwise, `lock` left empty when the solve has no such folder
-  /// or the lock's file cannot be made (folderWritable then says why the
-  /// run cannot begin).
-  [[nodiscard]] FileLock::Outcome lockSearches(FileLock& lock) const;
+  /// NoFolders when the solve has no such folder; Ours otherwise, `lock`
+  /// left empty when the lock cannot be taken (its file cannot be made, and
+  /// folderWritable then says why the run cannot begin, or the folder's
+  /// file system has no locks): the run works in the folders all the same.
+  [[nodiscard]] SearchesLock lockSearches(FileLock& lock) const;
 
   /// The end of a run, on its thread: the lock of the search folders goes
   /// before the state says the run is over, so that whoever sees it over
@@ -1245,10 +1253,12 @@ class SolveSession {
   /// carried on as the board's own window (SlideSearch::boardWindowWhy);
   /// empty for a run that did neither. Under failureMutex_.
   std::string slideCutNote_;
-  /// The run under way took the lock of the problem's search folders
-  /// (lockSearches found a lock to take): written by launch() before the
-  /// run's thread starts; foldersInUse() reads it with the state.
-  std::atomic<bool> searchesLocked_{false};
+  /// The run under way works in the problem's search folders (lockSearches
+  /// said Ours: its lock taken, or none to be had where the folder's file
+  /// system has no locks, so that such a run still names what it writes):
+  /// written by launch() before the run's thread starts; foldersInUse()
+  /// reads it with the state.
+  std::atomic<bool> searchesOurs_{false};
   /// The lock of the problem's search folders while a run is under way
   /// (lockSearches): taken by launch() under controlMutex_ with no run
   /// active, let go by the run's thread as it ends (leave()).

@@ -488,7 +488,15 @@ move or half written, an unsolved problem, dropped with the results) and
 `test_sliding_session.cpp` (cut, cut again in the same move with a save
 copy and the progress between, the move made with the times bounded by
 the runs' clocks, a pause at the move's end keeping nothing, an abort
-clearing; a search going on from its first move dropping it).
+clearing; a search going on from its first move dropping it). Audit A:
+that last case now reads the cut as the first depth is told (a finished
+solve clears it anyway, so the end alone did not test the drop; it fails
+with the drop removed), and a cut is written with the solve's `timeMs`
+(`slideCutSolveMs`) and read only beside the same: an older version that
+solves over and pauses at the same move rewrites `timeMs` but keeps the
+cut's attributes as they were, so its stale cut is dropped (one that only
+continues and pauses before a move ends drops it too: only the forecast's
+first figure of that move is then short, as before A.3).
 
 **Tests.** `[keepwork]` cases, `"[sliding]~[slow]~[.]"`, ASan and TSan
 on the new cases, `just regress --tier sliding`.
@@ -553,7 +561,13 @@ start's search begins, moments on a sliding board): F.2 asks again while
 a run goes on and shows a "Starting" line from the window's own run
 state until then. A copy of the problem in another window has its own
 engine: the main process combines the windows' answers. No recordings
-changed (none holds solve.searchFolders).
+changed (none holds solve.searchFolders). Audit A: a run whose lock
+cannot be taken (a file system without flock, or on Windows a holder's
+lock file closing) goes on and writes its folders, so in use now means
+"the run works in the problem's search folders", its lock held or not to
+be had (`SolveSession::SearchesLock::Ours`, `searchesOurs_`); tested with
+a folder in the lock file's place ("names a running search whose lock
+failed").
 
 **F.2 The window (Opus 5.5, xhigh).**
 - **At Solve.** The window links the problem's folders at once when its

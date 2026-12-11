@@ -369,16 +369,26 @@ TEST_CASE("puzzle file: a paused solve keeps its position and pending assemblies
 // moves' times and read back; a file without it (every older version's)
 // has none, and one of another move, which an older version that keeps
 // the attributes it does not know left behind as it carried the search
-// on, is dropped.
+// on, is dropped; so is one written beside another solve time
+// (slideCutSolveMs, the solve's timeMs as the cut was written), left by an
+// older version that solved over and paused at the same move.
 TEST_CASE("puzzle file: a paused sliding solve keeps the time of the move a pause cut",
           "[io][file][keepwork]") {
-  const std::string times = " state=\"1\" searchDepth=\"3\" slideLevelMs=\"0 12 340\"";
-  const Puzzle p = parse(withProblem(times + " slideCutMs=\"5400\" slideCutMove=\"4\"", ""));
+  const std::string times =
+      " state=\"1\" timeMs=\"9100\" searchDepth=\"3\" slideLevelMs=\"0 12 340\"";
+  const std::string cutOf4 = " slideCutMs=\"5400\" slideCutMove=\"4\" slideCutSolveMs=\"9100\"";
+  const Puzzle p = parse(withProblem(times + cutOf4, ""));
   CHECK(p.getProblem(0).getSlideCut() == SlideCutTime{4, 5400});
   const std::string out = io::writePuzzle(p);
-  CHECK_THAT(out, ContainsSubstring(" slideLevelMs=\"0 12 340\" slideCutMs=\"5400\""
-                                    " slideCutMove=\"4\""));
+  CHECK_THAT(out, ContainsSubstring(" slideLevelMs=\"0 12 340\"" + cutOf4));
   CHECK(io::writePuzzle(parse(out)) == out);
+
+  // an older version solved over, kept the attributes and paused after as
+  // many moves: its solve time is not the one the cut was written with
+  const Puzzle over = parse(withProblem(
+      " state=\"1\" timeMs=\"700\" searchDepth=\"3\" slideLevelMs=\"0 11 290\"" + cutOf4, ""));
+  CHECK(over.getProblem(0).getSlideCut() == SlideCutTime{});
+  CHECK_THAT(io::writePuzzle(over), !ContainsSubstring("slideCut"));
 
   // an older version's file: none, and none written
   const Puzzle older = parse(withProblem(times, ""));
@@ -388,15 +398,19 @@ TEST_CASE("puzzle file: a paused sliding solve keeps the time of the move a paus
   // of a move that is not the one to come, or half of it: dropped, and not
   // kept as an attribute this version does not know
   for (const std::string cut :
-       {" slideCutMs=\"5400\" slideCutMove=\"3\"", " slideCutMs=\"5400\" slideCutMove=\"6\"",
-        " slideCutMs=\"5400\"", " slideCutMove=\"4\"", " slideCutMs=\"0\" slideCutMove=\"4\""}) {
+       {" slideCutMs=\"5400\" slideCutMove=\"3\" slideCutSolveMs=\"9100\"",
+        " slideCutMs=\"5400\" slideCutMove=\"6\" slideCutSolveMs=\"9100\"",
+        " slideCutMs=\"5400\" slideCutSolveMs=\"9100\"",
+        " slideCutMove=\"4\" slideCutSolveMs=\"9100\"",
+        " slideCutMs=\"0\" slideCutMove=\"4\" slideCutSolveMs=\"9100\"",
+        " slideCutMs=\"5400\" slideCutMove=\"4\""}) {
     INFO(cut);
     const Puzzle other = parse(withProblem(times + cut, ""));
     CHECK(other.getProblem(0).getSlideCut() == SlideCutTime{});
     CHECK_THAT(io::writePuzzle(other), !ContainsSubstring("slideCut"));
   }
   // of an unsolved problem: no results, none read
-  CHECK(parse(withProblem(" slideCutMs=\"5400\" slideCutMove=\"1\"", ""))
+  CHECK(parse(withProblem(" slideCutMs=\"5400\" slideCutMove=\"1\" slideCutSolveMs=\"0\"", ""))
             .getProblem(0)
             .getSlideCut() == SlideCutTime{});
 

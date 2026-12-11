@@ -376,7 +376,7 @@ void SolveSession::abort() {
   // so do the saved slide searches of a sliding problem's starts
   // (not while another solve of the problem works in them: decision 0035)
   FileLock lock;
-  if (lockSearches(lock) != FileLock::Outcome::Busy) {
+  if (lockSearches(lock) != SearchesLock::Busy) {
     if (stacking_) {
       panex::discardSaved(puzzle_, problem_, options_.stacking.workDir);
     }
@@ -431,11 +431,13 @@ Result<void> SolveSession::launch(Mode mode) {
   // 0035), found out before anything of an earlier solve is dropped. The
   // lock is the session's until the run it starts ends; a launch that is
   // refused further down lets it go.
-  if (lockSearches(searchLock_) == FileLock::Outcome::Busy) {
+  const SearchesLock searches = lockSearches(searchLock_);
+  if (searches == SearchesLock::Busy) {
     return fail(Errc::IoError, std::string(kSolvedElsewhere));
   }
-  // (read with the state: the run's own lock, before its thread starts)
-  searchesLocked_.store(searchLock_.held(), std::memory_order_release);
+  // (read with the state, before the run's thread starts; Ours also where
+  // the lock could not be taken, since the run writes the folders anyway)
+  searchesOurs_.store(searches == SearchesLock::Ours, std::memory_order_release);
   struct LetGo {
     FileLock& lock;
     bool armed = true;
@@ -1659,13 +1661,13 @@ std::optional<sliding::SlideDiskStop> SolveSession::slideDiskStop() const {
 }
 
 std::optional<sliding::SlideFolderUse::Folders> SolveSession::foldersInUse() const {
-  if (!isActive(state_.load()) || !searchesLocked_.load(std::memory_order_acquire)) {
+  if (!isActive(state_.load()) || !searchesOurs_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
   return slide_.folders.folders();
 }
 
-FileLock::Outcome SolveSession::lockSearches(FileLock& lock) const {
+SolveSession::SearchesLock SolveSession::lockSearches(FileLock& lock) const {
   std::string path;
   std::string folder;
   if (sliding_ && options_.disassemble) {
@@ -1678,16 +1680,16 @@ FileLock::Outcome SolveSession::lockSearches(FileLock& lock) const {
     path = panex::solveLockPath(puzzle_, problem_, folder);
   }
   if (path.empty()) {
-    return FileLock::Outcome::Held;
+    return SearchesLock::NoFolders;
   }
   std::error_code ec;
   std::filesystem::create_directories(folder, ec);
   if (lock.tryAcquire(path) == FileLock::Outcome::Busy) {
-    return FileLock::Outcome::Busy;
+    return SearchesLock::Busy;
   }
   // what solves that crashed left (the cache manager does not list them)
   (void)removeStaleLocks(folder);
-  return FileLock::Outcome::Held;
+  return SearchesLock::Ours;
 }
 
 void SolveSession::leave(SolveState state) {

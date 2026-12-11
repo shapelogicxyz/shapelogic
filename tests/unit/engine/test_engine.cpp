@@ -12,6 +12,7 @@
 
 #include "shapelogic/app/tray_edits.h"
 #include "shapelogic/base/assert.h"
+#include "shapelogic/base/file_lock.h"
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/solve/panex_search.h"
@@ -2244,6 +2245,61 @@ TEST_CASE("engine: solve.searchFolders names a running sliding search before it 
   // aborted: nothing left
   h.result("solve.abort", {{"problem", p}});
   CHECK(searchFoldersOf(h, p)["searches"].empty());
+  CHECK_FALSE(h.engine.busy());
+}
+
+// A run whose lock cannot be taken (a folder on a file system without
+// locks, or on Windows a holder's lock file closing) goes on all the same
+// and writes its folders, so they are named in use while it runs: here a
+// folder in the lock file's place makes the lock fail.
+TEST_CASE("engine: solve.searchFolders names a running search whose lock failed",
+          "[engine][keepwork][parallel]") {
+  const ScratchDir scratch("engine_folders_no_lock");
+  const std::filesystem::path work = scratch.path() / "slide";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+  const std::filesystem::path lockFile =
+      sliding::solveLockPath(d.puzzle(), d.puzzle().getProblem(0), work.string());
+  REQUIRE_FALSE(lockFile.empty());
+  std::filesystem::create_directories(lockFile);
+  {
+    FileLock probe;
+    REQUIRE(probe.tryAcquire(lockFile) == FileLock::Outcome::Failed);
+  }
+
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  Hold hold;
+  std::atomic<bool> armed{true};
+  const DepthWatch watch(s, [&](std::uint64_t depth) {
+    if (depth >= 2 && armed.exchange(false)) {
+      hold.arrive();
+    }
+  });
+  const LetGo letGo({&hold}, d, id);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
+  REQUIRE(hold.awaitArrival(d, id));
+  const Json running = searchFoldersOf(h, p);
+  INFO(running.dump());
+  checkFoldersMatch(running);
+  REQUIRE(running["searches"].size() == 1);
+  const std::string folder = running["searches"][0]["folder"];
+  CHECK(running["searches"][0] == searchEntry(folder, true, {}));
+
+  h.result("solve.pause", {{"problem", p}});
+  hold.release();
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const Json paused = searchFoldersOf(h, p);
+  INFO(paused.dump());
+  CHECK(paused["searches"] == Json::array({searchEntry(folder, false, {})}));
+  // (the folder in the lock's place left as it was)
+  CHECK(std::filesystem::is_directory(lockFile));
+  h.result("solve.abort", {{"problem", p}});
   CHECK_FALSE(h.engine.busy());
 }
 

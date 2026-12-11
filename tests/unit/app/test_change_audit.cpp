@@ -118,8 +118,9 @@ std::string textOf(const XmlElement& e) {
 // state and counts, its position, its solutions. The rest defines it.
 bool isResultAttribute(std::string_view name) {
   static const std::set<std::string_view> names = {
-      "state",       "assemblies", "solutions", "time",         "timeMs",     "searched",
-      "searchDepth", "triedApart", "slideGrid", "slideLevelMs", "slideCutMs", "slideCutMove"};
+      "state",      "assemblies",   "solutions",      "time",      "timeMs",
+      "searched",   "searchDepth",  "triedApart",     "slideGrid", "slideLevelMs",
+      "slideCutMs", "slideCutMove", "slideCutSolveMs"};
   return names.contains(name);
 }
 bool isResultChild(std::string_view name) {
