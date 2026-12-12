@@ -122,11 +122,11 @@ xhigh, and the Status says so.
 
 ## Status
 
-Stages 0 and 1 built.
+Stages 0, 1 and 2 built.
 
 - [x] Stage 0: worktree, branch, builds — Opus 5.5, low (the dev and release builds took 3.4 min)
 - [x] Stage 1: timing tool and baseline — Opus 5.5, medium
-- [ ] Stage 2: faster vertex merging — Opus 5.5, high
+- [x] Stage 2: faster vertex merging — Opus 5.5, high
 - [ ] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
 - [ ] Stage 4: engine mesh cache — Opus 5.5, high
 - [ ] Stage 5: renderer reuse, superseded choices dropped — Opus 5.5, high
@@ -554,3 +554,70 @@ renderer). Suites: `just app-check` passed; `just app-test` passed (114
 files, 1,519 tests); ctest `architecture-map` passed; the `[slow]` case
 "open report: a file this version wrote has nothing to repair", which
 opens every file under `tests/data/puzzles` recursively, passed.
+
+**Stage 2 (2026-12-12): faster vertex merging, the same output.**
+`VertexList` and `toDrawMesh` find the points they have seen in
+`PointHash<N>` (new header `core/shapelogic/mesh/point_hash.h`, a map
+line in ARCHITECTURE.md), an open-addressing table with linear probing,
+at most half full, keyed by the floats' bits with -0.0 taken as 0.0
+(the old maps' float order held -0.0 and 0.0 equal; a NaN, which no
+corner is, is one key). A vertex keeps the first point's sign and
+vertices are numbered in the order met, as before. `cellMesh` reserves
+the table from its cell count (24 corners a cell with bevels or a gap),
+`toDrawMesh` its arrays and table from the half-edge and face counts.
+After the hash maps the profile showed the per-face allocations as
+about 28% of the time (`addCornerFace`'s corner vector, grown one by one,
+and `Polyhedron::addFace`'s vector of its half-edges), so those went too:
+the corner numbers go in a vector `cellMesh` keeps, and `addFace` links
+its half-edges by their ids, which follow one another. Nothing else
+changed. The output is the same: the new
+`tests/unit/mesh/test_vertex_merge.cpp` keeps the `std::map` versions of
+both as the reference and compares every `DrawMesh` array bit for bit
+(with both edge-line choices) and the vertex numbering (each corner fed
+again with its zeros as -0.0) for every shape of one fixture of each
+grid (SWEEP's nine), the drawing and flat styles in the quick case (1.0
+s at -O0), the wire frame, STL and uniform styles in a `[slow]` one (15
+s at -O0, the STL meshes' Manifold work); a mutation check (no -0.0
+rule) makes it fail. `test_app_dump.cpp` passes unchanged. `npm run
+record` changes the recordings on every run (the time fields, and the
+counts of a solve paused while it runs, which differ between two runs of
+the same engine too), so it was checked as: every mesh frame of the
+recordings has the same checksum, layout, triangles and vertices as the
+committed ones, and nothing but those time and paused-solve fields
+differs; the recordings were then put back as committed.
+
+The profile (`sample` on the release engine during the 24 x 25 plate's
+turn loop): of the engine's main loop, `toDrawMesh` 52% (its `PointHash`
+31%), `cellMesh` 32% (`VertexList` 17%, the corners from
+`connectionFace` 6%, `addFace` 4%), the reply 16% (nearly all of it the
+pipe's write). No `malloc` is left in the mesh's own loops. Before this
+stage the same profile had the two `std::map` lookups and their tree
+inserts at about three quarters of the loop (the Context's split).
+
+The timing tool, beside stage 1's baseline (ms; median / worst over the
+11 choices; 1-minute load 4.1 before the release run, 3.9 before the
+Debug one):
+
+| Engine | `solution.get` | `shape.mesh` x 9 | `playback.open` | `playback.mesh` x 9 | A choice | 24 x 25 alone, 50 turns |
+|---|---|---|---|---|---|---|
+| `build/release`, baseline | 0.1 / 0.2 | 108 / 114 | 41 / 43 | 109 / 111 | 258 / 263 | 15.4 / 17.1 |
+| `build/release`, stage 2 | 0.1 / 0.1 | 18.4 / 20.2 | 7.0 / 7.1 | 18.0 / 19.6 | 43.7 / 46.8 | 2.7 / 3.6 |
+| `build/dev` (Debug), baseline | 0.2 / 0.2 | 874 / 1080 | 248 / 287 | 872 / 987 | 1995 / 2259 | 131 / 192 |
+| `build/dev` (Debug), stage 2 | 0.1 / 0.2 | 252 / 261 | 112 / 115 | 252 / 258 | 618 / 624 | 35.7 / 39.1 |
+
+So a choice is 5.9 times faster on the release engine and 3.2 times on
+the Debug one, which now meets its 1.5 s target (0.62 s); the tray's
+drawing mesh takes 35 ms (was 122) on the release engine and 272 ms (was
+1170) on the Debug one. The meshes are the same sizes as in stage 1's
+table. Suites, on a machine other sessions loaded heavily (1-minute load
+14 to 70 during them): `just test-all` passed, 157 of 157, before the
+allocation change and again on the final code (607 and 615 s, the load's
+doing, not the new tests': the `[slow]` vertex-merge case took 33 s
+beside the rest, 106 s under ASan); `just test-asan` passed but for one
+contract case, `assembly_explorer_prepared_beside_the_calls`, whose first
+`explore.preparing` came with 0 placements at a load of about 50 (the
+explorer's matrix build, no mesh in it): alone it passed three times out
+of three, and the whole ASan contract suite rerun passed; `just check` on
+the four changed sources and the test passed (no suppressions); `just
+app-test` passed (114 files, 1,519 tests). TEST-SUITES.md is unchanged:
+no suite time moved for a reason of this stage's.

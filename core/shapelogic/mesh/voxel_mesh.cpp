@@ -16,6 +16,7 @@
 #include "shapelogic/mesh/modifiers.h"
 #include "shapelogic/mesh/uniform_mesh.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -25,15 +26,17 @@ namespace sl::mesh {
 namespace {
 
 // A face through the corners in `c` (3 or 4 of them), or kNone when
-// there are none.
-int addCornerFace(Polyhedron& poly, VertexList& vl, const std::vector<float>& c) {
+// there are none. `corners` is room for the vertex numbers, kept by the
+// caller so that a face costs no allocation.
+int addCornerFace(Polyhedron& poly, VertexList& vl, const std::vector<float>& c,
+                  std::vector<int>& corners) {
   if (c.empty()) {
     return kNone;
   }
   // three or four corners on the original's grids; the new grids' faces
   // have up to six
   SL_ASSERT(c.size() >= 9 && c.size() % 3 == 0);
-  std::vector<int> corners;
+  corners.clear();
   for (std::size_t i = 0; i < c.size(); i += 3) {
     corners.push_back(vl.get(c[i], c[i + 1], c[i + 2]));
   }
@@ -44,18 +47,22 @@ int addCornerFace(Polyhedron& poly, VertexList& vl, const std::vector<float>& c)
 
 Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast) {
   Polyhedron res;
+  // too small a bevel or gap is none
+  if (bevel < 1e-5) {
+    bevel = 0;
+  }
+  if (offset < 1e-5) {
+    offset = 0;
+  }
   {
-    VertexList vl(res);
+    // A cube with bevels or a gap has 24 corners of its own; plain cells
+    // share theirs with their neighbors. Only room made ahead: the count
+    // need not be right.
+    const std::size_t cells = v.countState(Voxel::kFilled) + v.countState(Voxel::kVariable);
+    VertexList vl(res, (bevel > 0 || offset > 0) ? 24 * cells : 2 * cells);
     std::vector<float> faceCorners;
     std::vector<float> faceCorners2;
-
-    // too small a bevel or gap is none
-    if (bevel < 1e-5) {
-      bevel = 0;
-    }
-    if (offset < 1e-5) {
-      offset = 0;
-    }
+    std::vector<int> cornerIds;
 
     for (unsigned int z = 0; z < v.getZ(); z++) {
       for (unsigned int y = 0; y < v.getY(); y++) {
@@ -94,7 +101,7 @@ Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast) {
             do {
               faceCorners.clear();
               connectionFace(v, ix, iy, iz, -n, bevel, offset, faceCorners);
-              const int f = addCornerFace(res, vl, faceCorners);
+              const int f = addCornerFace(res, vl, faceCorners, cornerIds);
               n++;
               if (f != kNone) {
                 Face& ff = res.face(f);
@@ -112,7 +119,7 @@ Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast) {
               faceCorners.clear();
               connectionFace(v, ix, iy, iz, asInt(n), bevel, offset, faceCorners);
               SL_ASSERT(!faceCorners.empty());
-              const int f = addCornerFace(res, vl, faceCorners);
+              const int f = addCornerFace(res, vl, faceCorners, cornerIds);
               Face& ff = res.face(f);
               ff.flags = type;
               if (v.isVariable(x, y, z)) {
@@ -155,13 +162,16 @@ Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast) {
                 const std::size_t f2c1 = 3 * ((corners - i) % corners);
                 const std::size_t f2c2 = 3 * ((corners - i + corners - 1) % corners);
 
-                const std::vector<int> face4 = {
-                    vl.get(faceCorners[f1c1], faceCorners[f1c1 + 1], faceCorners[f1c1 + 2]),
-                    vl.get(faceCorners[f1c2], faceCorners[f1c2 + 1], faceCorners[f1c2 + 2]),
-                    vl.get(faceCorners2[f2c2], faceCorners2[f2c2 + 1], faceCorners2[f2c2 + 2]),
-                    vl.get(faceCorners2[f2c1], faceCorners2[f2c1 + 1], faceCorners2[f2c1 + 2]),
-                };
-                const int f = res.addFace(face4);
+                cornerIds.clear();
+                cornerIds.push_back(
+                    vl.get(faceCorners[f1c1], faceCorners[f1c1 + 1], faceCorners[f1c1 + 2]));
+                cornerIds.push_back(
+                    vl.get(faceCorners[f1c2], faceCorners[f1c2 + 1], faceCorners[f1c2 + 2]));
+                cornerIds.push_back(
+                    vl.get(faceCorners2[f2c2], faceCorners2[f2c2 + 1], faceCorners2[f2c2 + 2]));
+                cornerIds.push_back(
+                    vl.get(faceCorners2[f2c1], faceCorners2[f2c1 + 1], faceCorners2[f2c1 + 2]));
+                const int f = res.addFace(cornerIds);
                 Face& ff = res.face(f);
                 ff.flags = kFaceWireframe | type | kFaceOffset;
                 ff.voxel = idx;

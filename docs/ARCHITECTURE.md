@@ -372,6 +372,7 @@ Files in `core/shapelogic/mesh/`:
 - `grid_geometry_{7,8}.cpp`: the hexagonal and cairo cells' faces (decision 0023).
 - `mink_mesh.{h,cpp}`: the prism, rhombic and tetra-octa grids' STL mesh: Minkowski sums and differences on Manifold.
 - `modifiers.{h,cpp}`: `fillPolyhedronHoles`, `scalePolyhedron`, `mergeCoplanarFaces`, `volume`.
+- `point_hash.h`: `PointHash`, points of N floats to numbers in an open-addressing table (equal floats, -0.0 being 0.0): how `VertexList` and `toDrawMesh` merge vertices.
 - `polyhedron.{h,cpp}`: `Polyhedron`, the half-edge mesh by numbers; `VertexList`, `FaceFlag`, `finalize()`.
 - `sphere_mesh.cpp`: the sphere grid's meshes (`sphereMesh`).
 - `stl.{h,cpp}`: the STL export (decision 0016): `stlParameters`, `stlMesh`, `stlFile`.

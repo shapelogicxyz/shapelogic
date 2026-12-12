@@ -13,10 +13,11 @@
 /// they were added, and erasing one moves the last into its place, so a
 /// mesh comes out in the same order as the original's.
 
+#include "shapelogic/mesh/point_hash.h"
 #include "shapelogic/mesh/vec3.h"
 
+#include <cstddef>
 #include <cstdint>
-#include <map>
 #include <set>
 #include <vector>
 
@@ -136,16 +137,20 @@ class Polyhedron {
 };
 
 /// Finds or adds vertices by position: a point already in the mesh gets
-/// the same vertex (vertexList_c of the original).
+/// the same vertex (vertexList_c of the original). Points are the same
+/// exactly when their coordinates compare equal (-0.0 is 0.0; the vertex
+/// keeps the first one's), and new ones are numbered in the order met.
 class VertexList {
  public:
-  explicit VertexList(Polyhedron& poly);
+  /// `expected`: about how many vertices the mesh will have (only room
+  /// made ahead).
+  explicit VertexList(Polyhedron& poly, std::size_t expected = 0);
   /// The vertex at (x, y, z), added when new.
   int get(float x, float y, float z);
 
  private:
   Polyhedron& poly_;
-  std::map<Vec3, int> known_;
+  PointHash<3> known_;
 };
 
 /// Removes faces with all their half-edges (eraseFaces of the original,

@@ -4,31 +4,50 @@
 #include "shapelogic/mesh/draw_mesh.h"
 
 #include "shapelogic/grid/voxel.h"
+#include "shapelogic/mesh/point_hash.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <map>
+#include <cstddef>
+#include <cstdint>
 
 namespace sl::mesh {
 
 DrawMesh toDrawMesh(const Polyhedron& poly, bool edgeLines) {
   DrawMesh m;
-  std::map<std::array<float, 6>, std::uint32_t> seen;
+  // At most every face's corners once each (holes included: an
+  // overestimate), and the triangles of the faces' fans.
+  const auto corners = static_cast<std::size_t>(poly.numHalfEdges());
+  const auto faces = static_cast<std::size_t>(poly.numFaces());
+  const std::size_t triangles = corners > 2 * faces ? corners - 2 * faces : 0;
+  m.positions.reserve(3 * corners);
+  m.normals.reserve(3 * corners);
+  m.indices.reserve(3 * triangles);
+  m.voxel.reserve(triangles);
+  m.voxelFace.reserve(triangles);
+  m.flags.reserve(triangles);
+  m.color.reserve(triangles);
+  m.polygon.reserve(triangles);
+  // a vertex is a position and a normal, found as the std::map of six
+  // floats found them (equal floats, -0.0 being 0.0)
+  PointHash<6> seen;
+  seen.reserve(corners);
   bool first = true;
 
   const auto add = [&](const Vec3& p, const Vec3& n) {
-    const std::array<float, 6> key{p.x, p.y, p.z, n.x, n.y, n.z};
-    const auto it = seen.find(key);
-    if (it != seen.end()) {
-      m.indices.push_back(it->second);
+    const auto fresh = static_cast<std::uint32_t>(m.positions.size() / 3);
+    const auto [i, added] = seen.findOrAdd({p.x, p.y, p.z, n.x, n.y, n.z}, fresh);
+    m.indices.push_back(i);
+    if (!added) {
       return;
     }
-    const auto i = static_cast<std::uint32_t>(m.positions.size() / 3);
-    seen.emplace(key, i);
-    m.indices.push_back(i);
-    m.positions.insert(m.positions.end(), {p.x, p.y, p.z});
-    m.normals.insert(m.normals.end(), {n.x, n.y, n.z});
+    m.positions.push_back(p.x);
+    m.positions.push_back(p.y);
+    m.positions.push_back(p.z);
+    m.normals.push_back(n.x);
+    m.normals.push_back(n.y);
+    m.normals.push_back(n.z);
     const float q[3] = {p.x, p.y, p.z};
     for (int c = 0; c < 3; c++) {
       if (first) {
