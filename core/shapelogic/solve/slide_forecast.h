@@ -6,8 +6,8 @@
 /// deep took so far, the rate the times grow at, and from it the time of
 /// every move to come and how long until the search is that deep (the
 /// Solver's Performance Analysis); and of the move under way, what a pause
-/// now would lose and how long the move has left (the Solver's Pause
-/// question).
+/// now would lose and keep, and how long the move has left (the Solver's
+/// Pause question).
 
 #include "shapelogic/solve/slide_phase.h"
 
@@ -175,16 +175,54 @@ struct SlideMoveNow {
   SlideLevelSplit other;
   /// What the forecast gives the move (slideNextLevelMs); 0 when not known.
   std::uint64_t forecastMs = 0;
+  /// Whether a pause now would keep the move's work so far beside the
+  /// saved search (SLIDE-PAUSE-KEEP-WORK-PLAN, group D; SlideMoveTell::
+  /// State::keeps): in its expansion, the visited wait and an earlier
+  /// pass's merges, where the search has a work folder and the pass is one
+  /// it keeps; not in the pass for the goal.
+  bool keeps = false;
+  /// What that work takes, about: the bytes of the passes done and of the
+  /// runs taken up or written in the pass under way, as they stand
+  /// (SlideMoveTell::State::keptBytes); and the bytes of keys the pass's
+  /// threads hold, which a pause writes first (the flush: heldBytes).
+  std::uint64_t keptBytes = 0;
+  std::uint64_t heldBytes = 0;
+  /// The time runs before this one spent on the move, whose work this run
+  /// went on from (the problem's cut time: Problem::getSlideCut); 0 where it
+  /// went on from none.
+  std::uint64_t earlierMs = 0;
 };
 
-/// What a pause now would lose of the move under way, and how long the move
-/// has left.
+/// How fast a pause's flush writes the keys the threads hold, in bytes of
+/// keys a millisecond: about a gigabyte a second (D.2 measured 1.2 on ten
+/// threads), as the app's Saving dialog reckons before it has timed one.
+inline constexpr std::uint64_t kFlushBytesPerMs = 1000000;
+
+/// What a pause now would keep of the move under way (SlideMoveEstimate::
+/// kept): the work of the move so far, as time (this run's and the runs'
+/// before it whose work it went on from) and as disk, about (what the
+/// threads hold still counted as keys, before a file compresses them).
+struct SlideMoveKept {
+  std::uint64_t workMs = 0;
+  std::uint64_t bytes = 0;
+};
+
+/// What a pause now would lose and keep of the move under way, and how long
+/// the move has left.
 struct SlideMoveEstimate {
-  /// Whether a pause now cuts the move short, to be searched again.
+  /// Whether a pause now cuts the move short: Continue goes on with it from
+  /// what the pause kept (kept), or makes it again from its start.
   bool cut = false;
-  /// The work a pause now throws away: the move's time so far when it cuts,
-  /// else 0.
+  /// The work a pause now throws away. Where it keeps the move's work
+  /// (kept): the flush of what the threads hold, at kFlushBytesPerMs, in
+  /// the expansion; the merge into the visited sets so far, in the visited
+  /// wait (made again at Continue, the expansion kept); nothing in an
+  /// earlier pass's merges. Where it cuts and keeps nothing: the move's time
+  /// so far. Else 0. Never more than the move's time so far.
   std::uint64_t lostMs = 0;
+  /// What the pause keeps of the move, where it cuts it and keeps its work;
+  /// none otherwise.
+  std::optional<SlideMoveKept> kept;
   /// The time to the move's end (the save after it not counted), when it
   /// can be told, and what from. Never 0: a move under way whose parts give
   /// nothing more is not known.
@@ -220,6 +258,9 @@ struct SlideMoveEstimate {
 /// Otherwise it is not known: the first moves of a session, a move past
 /// what the moves before give it before its counts say enough, merges that
 /// have outrun the time they were given while their counts say nothing.
+///
+/// What a pause loses and keeps is told apart from the time left: lostMs
+/// and kept, as SlideMoveEstimate says.
 [[nodiscard]] SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now);
 
 }  // namespace sl::sliding

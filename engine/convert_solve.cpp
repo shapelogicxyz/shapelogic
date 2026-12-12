@@ -109,6 +109,7 @@ void searchSettingsInto(const State& s, SolveOptions& o) {
   // dialog, D.7): an environment switch of the engine's, never of the
   // core's, which takes it as an option
   o.sliding.flushPaceMs = s.testFlushPaceMs;
+  o.sliding.keepNothing = s.testKeepNothing;
   o.stacking.workDir = s.settings.panexFolder;
   o.stacking.diskBudget = gbToBytes(s.settings.panexDiskGB).value_or(0);
   // the memory of both: a share of what the searches running at once
@@ -303,7 +304,8 @@ Json slidePhaseJson(const SolveProgress& g) {
 }
 
 // The move a sliding run's slide search has under way: what a pause now
-// would lose of it and how long it has left (SolveProgress::slideMove).
+// would lose and keep of it and how long it has left
+// (SolveProgress::slideMove).
 // Whether a pause could wait for its end, and is asked to, are the
 // progress's own slideCanWait and slidePauseAtEnd, told without a move too.
 Json slideMoveJson(const std::optional<SlideMove>& m) {
@@ -322,6 +324,8 @@ Json slideMoveJson(const std::optional<SlideMove>& m) {
               {"runningMs", m->runningMs},
               {"cut", m->cut},
               {"lostMs", m->lostMs},
+              {"kept", m->kept ? Json{{"workMs", m->kept->workMs}, {"bytes", m->kept->bytes}}
+                               : Json(nullptr)},
               {"leftMs", m->leftMs && !from.is_null() ? Json(*m->leftMs) : Json(nullptr)},
               {"leftFrom", m->leftMs ? std::move(from) : Json(nullptr)},
               {"done", m->done},

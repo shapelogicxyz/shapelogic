@@ -65,6 +65,14 @@ std::uint32_t testFlushPace() {
   return ec == std::errc() && end == v.data() + v.size() && ms <= 60'000 ? ms : 0;
 }
 
+// SHAPELOGIC_TEST_SLIDE_KEEP_NOTHING: 1 turns it on; anything else, or
+// nothing, leaves it off.
+bool keepNothingAsked() {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): the environment is read before a thread is started
+  const char* text = std::getenv("SHAPELOGIC_TEST_SLIDE_KEEP_NOTHING");
+  return text != nullptr && std::string_view(text) == "1";
+}
+
 }  // namespace
 
 State::State(Output& output, std::ostream& logs, const MethodTable& table)
@@ -73,7 +81,8 @@ State::State(Output& output, std::ostream& logs, const MethodTable& table)
       methods(table),
       memory(std::make_shared<MemoryShare>(settings.searchMemoryBytes())),
       doc(std::in_place, GridKind::Bricks),
-      testFlushPaceMs(testFlushPace()) {}
+      testFlushPaceMs(testFlushPace()),
+      testKeepNothing(keepNothingAsked()) {}
 
 bool State::stopExplorerBuild(std::uint64_t handle) {
   const auto it = explorerBuilds.find(handle);

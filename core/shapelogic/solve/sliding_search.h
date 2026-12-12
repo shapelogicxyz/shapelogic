@@ -326,6 +326,23 @@ class SlideMoveTell {
     /// The split of each end's last whole level of this search (the start
     /// end's first; passes 0: none yet).
     std::array<SlideLevelSplit, 2> split;
+    /// A pause now would keep the move's work so far beside the saved
+    /// search (SLIDE-PAUSE-KEEP-WORK-PLAN, group D): the move is cut (cut)
+    /// in its expansion, the visited wait or an earlier pass's merges, the
+    /// search has a work folder, and the pass is one it keeps (of an end's
+    /// first level after a carry, the first alone); never once a move
+    /// reached the goal. Not told: a full disk or a drop at the stop.
+    bool keeps = false;
+    /// What the move's work so far takes, about: the passes done (their
+    /// parts), the runs taken up from a pause's save and those the pass
+    /// under way has written (where they are: a file's bytes, or memory);
+    /// and the bytes of keys its threads hold, not written yet, which a
+    /// pause's flush writes first.
+    std::uint64_t keptBytes = 0;
+    std::uint64_t heldBytes = 0;
+    /// The move went on from what a pause kept of it (its passes done or
+    /// blocks), so the time runs before this one spent on it is its work.
+    bool carried = false;
   };
 
   /// The search `search` (its name among the saved searches) begins to
@@ -338,8 +355,16 @@ class SlideMoveTell {
   /// A move begun: the level of `level` arrangements of end `ofSide`
   /// expanded, with a merge into the visited sets beside it or none.
   void begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside);
-  /// Pass `which` (from 1) of `of` begun.
-  void pass(unsigned int which, unsigned int of);
+  /// What a pause keeps of the move begun (State::keeps): `can`, it keeps
+  /// the work of a pass it halts (a work folder, a stop it may hear);
+  /// `laterPasses`, of every pass, not only the first (an end's first level
+  /// after a carry keeps the first alone).
+  void keeping(bool can, bool laterPasses);
+  /// The move went on from what a pause kept of it (State::carried).
+  void carriedOn();
+  /// Pass `which` (from 1) of `of` begun, the passes done before it taking
+  /// `doneBytes` (their parts).
+  void pass(unsigned int which, unsigned int of, std::uint64_t doneBytes = 0);
   /// A thread begins to expand in the pass (on that thread).
   void joined();
   /// `n` arrangements more expanded in the pass (on the threads that
@@ -349,7 +374,12 @@ class SlideMoveTell {
   /// `n` arrangements were expanded by a run before this one. They count as
   /// done from the start (State::takenUp), and the move keeps no split for
   /// its end when it is whole: its time is not a whole level's.
-  void tookUp(std::uint64_t n);
+  void tookUp(std::uint64_t n, std::uint64_t bytes = 0);
+  /// A thread of the pass wrote a run of `bytes` (on that thread).
+  void ran(std::uint64_t bytes) { runBytes_.fetch_add(bytes, std::memory_order_relaxed); }
+  /// The count of the bytes of keys the pass's threads hold (State::
+  /// heldBytes), which each thread's builder keeps (RunBuilder::tellHeld).
+  [[nodiscard]] std::atomic<std::uint64_t>* heldCount() { return &held_; }
   /// A thread of the pass begins to write a run of what it reached, or has
   /// written it (on that thread).
   void writing(bool on);
@@ -413,7 +443,17 @@ class SlideMoveTell {
   std::uint64_t waitMs_ = 0;
   /// a pass of the move went on from what a pause kept (tookUp)
   bool tookUp_ = false;
+  /// what a pause keeps of the move (keeping), and whether a move to the
+  /// goal was found
+  bool keepable_ = false;
+  bool laterPasses_ = true;
+  /// the bytes of the passes done and of the runs taken up (State::
+  /// keptBytes, with runBytes_ and held_)
+  std::uint64_t doneBytes_ = 0;
+  std::uint64_t takenBytes_ = 0;
   std::atomic<std::uint64_t> done_{0};
+  std::atomic<std::uint64_t> runBytes_{0};
+  std::atomic<std::uint64_t> held_{0};
 };
 
 /// The edge count of a search with a window of kSlideEdgeWindow levels or
@@ -952,6 +992,13 @@ struct SlideSettings {
   /// abort and a drop of the move (SlideSearch::dropKept) every 10 ms, as
   /// its writes do every 64 K keys; 0 waits for nothing.
   std::uint32_t flushPaceMs = 0;
+  /// For the tests, never set by an option of the app or the CLI (the
+  /// engine sets it from SHAPELOGIC_TEST_SLIDE_KEEP_NOTHING, for the app's
+  /// e2e tests of the Pause question, which need a move whose work a pause
+  /// throws away): a pause keeps nothing of the move it cuts short, as no
+  /// work folder would (no blocks of the pass it halts, no passes done), and
+  /// the move is told as lost whole (SlideMoveNow::keeps false).
+  bool keepNothing = false;
 };
 
 /// The most passes a level is made in when asked for by number

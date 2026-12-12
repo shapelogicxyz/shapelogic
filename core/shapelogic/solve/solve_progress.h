@@ -41,8 +41,9 @@ enum class SolveStage : std::uint8_t {
 };
 
 /// The move a sliding run's slide search has under way, has just made or
-/// is about to make: what a pause now would lose of it, and how long it has
-/// left (SolveProgress::slideMove; the Solver's Pause question). Worked out
+/// is about to make: what a pause now would lose and keep of it, and how
+/// long it has left (SolveProgress::slideMove; the Solver's Pause
+/// question). Worked out
 /// by sliding::slideMoveEstimate from what the level search tells
 /// (sliding::SlideMoveTell).
 struct SlideMove {
@@ -64,13 +65,24 @@ struct SlideMove {
   /// (SolveProgress::slideLevelRunningMs counts from the end of the move
   /// before, as the moves' times kept with the problem do).
   std::uint64_t runningMs = 0;
-  /// Whether a pause now cuts the move short, to be searched again: not
-  /// between two moves, and not once every block of the move's last pass is
-  /// taken and the merge into the visited sets beside it is whole (only
-  /// its last merge is left).
+  /// Whether a pause now cuts the move short: not between two moves, and
+  /// not once every block of the move's last pass is taken and the merge
+  /// into the visited sets beside it is whole (only its last merge is
+  /// left). Continue goes on with a move cut from what the pause kept of it
+  /// (kept), or makes it again from its start.
   bool cut = false;
-  /// The work a pause now throws away: runningMs when it cuts, else 0.
+  /// The work a pause now throws away (sliding::SlideMoveEstimate::lostMs):
+  /// where it keeps the move's work, the few seconds of its flush (or, in
+  /// the visited wait, that merge so far); where it cuts and keeps nothing
+  /// (no work folder, the pass for the goal, a later pass of an end's first
+  /// level after a carry), runningMs; else 0.
   std::uint64_t lostMs = 0;
+  /// What a pause now keeps of the move, where it cuts it and keeps its
+  /// work so far: that work's time (runningMs and what runs before this one
+  /// did of it) and about what it takes on the disk. None otherwise. The
+  /// stop may still let it go: a disk too full for the save beside it, or
+  /// a drop asked (solve.pause's dropMove).
+  std::optional<sliding::SlideMoveKept> kept;
   /// The time to the move's end, when the engine can tell, and what it was
   /// worked out from (None with none). The save after the move is not
   /// counted. Never 0, and never told between two moves.

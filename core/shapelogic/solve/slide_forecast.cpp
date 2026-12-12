@@ -128,7 +128,22 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
     return est;
   }
   est.cut = now.cut;
-  est.lostMs = est.cut ? now.runningMs : 0;
+  if (est.cut && now.keeps) {
+    // the move's work so far is kept: lost is what a pause costs besides
+    // (the flush), or the merge into the visited sets it cuts, made again
+    // beside a move with nothing left to expand
+    est.kept = SlideMoveKept{.workMs = now.earlierMs + now.runningMs,
+                             .bytes = now.keptBytes + now.heldBytes};
+    std::uint64_t lost = 0;
+    if (now.stage == SlideMoveStage::Expanding) {
+      lost = (now.heldBytes + kFlushBytesPerMs - 1) / kFlushBytesPerMs;
+    } else if (now.stage == SlideMoveStage::Visited) {
+      lost = now.visitedMs;
+    }
+    est.lostMs = std::min(lost, now.runningMs);
+  } else {
+    est.lostMs = est.cut ? now.runningMs : 0;
+  }
 
   const unsigned int passes = std::max(now.passes, 1U);
   const double later = passes - std::clamp(now.pass, 1U, passes);

@@ -3008,11 +3008,11 @@ export interface SolveProgress {
   slidePauseAtEnd: boolean;
   /**
    * A sliding run whose slide search is making levels and timing them: the move under way (the
-   * API's level), what solve.pause now would lose of it, and how long it has left (the Solver's
-   * Pause question); between two moves (part 0: the search saves itself, writes sets to the disk,
-   * waits for its offload folder) the move just made, then the one to come, with nothing to lose
-   * and no time left told. Null with no run active, on other grids, while the run prepares or
-   * finds its next start, while it takes a saved search up (slidePickingUp), in the halves of a
+   * API's level), what solve.pause now would lose and keep of it, and how long it has left (the
+   * Solver's Pause question); between two moves (part 0: the search saves itself, writes sets to
+   * the disk, waits for its offload folder) the move just made, then the one to come, with nothing
+   * to lose and no time left told. Null with no run active, on other grids, while the run prepares
+   * or finds its next start, while it takes a saved search up (slidePickingUp), in the halves of a
    * path (slideHalf), whose moves are not timed, and once the search has stopped making levels
    * (stage stopping while it saves itself: searchDepth is the move it stopped at the end of).
    * Whether a pause could wait for the move's end, and is asked to, are slideCanWait and
@@ -3048,20 +3048,46 @@ export interface SolveProgress {
      */
     runningMs: number;
     /**
-     * Whether solve.pause now cuts the move short, to be searched again from its start at
-     * solve.continue: true while a part of it expands, while it waits for the merge into the
-     * visited sets, in an earlier part's merges, and in the goal's pass of a search from the start
-     * alone; false once every block of its last part is taken and the merge into the visited sets
-     * beside it is whole (only its last merge is left, which a pause lets finish), and between two
-     * moves. It may say true for a moment after a pause would no longer cut, never the reverse.
+     * Whether solve.pause now cuts the move short: solve.continue goes on with it from what the
+     * pause kept (kept), or searches it again from its start (kept null): true while a part of it
+     * expands, while it waits for the merge into the visited sets, in an earlier part's merges,
+     * and in the goal's pass of a search from the start alone; false once every block of its last
+     * part is taken and the merge into the visited sets beside it is whole (only its last merge is
+     * left, which a pause lets finish), and between two moves. It may say true for a moment after
+     * a pause would no longer cut, never the reverse.
      */
     cut: boolean;
     /**
-     * The work solve.pause now throws away: runningMs when it cuts, else 0. The move's own work:
-     * no save, write or offload wait before the move is counted as lost.
+     * The work solve.pause now throws away, at most runningMs. Where it cuts and keeps the move's
+     * work (kept): about how long the flush of what the threads hold takes (a second or so per
+     * gigabyte of keys held; the time the pause takes besides its save), while a part expands; the
+     * merge into the visited sets so far, in the visited wait (made again at solve.continue, the
+     * expansion kept); 0 in an earlier part's merges. Where it cuts and keeps nothing (no
+     * slideFolder, the goal's pass of a search from the start alone, a later part of an end's
+     * first level after a carry): runningMs. 0 where it does not cut. The move's own work: no
+     * save, write or offload wait before the move is counted as lost.
      * @minimum 0
      */
     lostMs: number;
+    /**
+     * Null where solve.pause now keeps nothing of the move: it does not cut it (cut false), or it
+     * cuts it and the move is searched again (lostMs is then runningMs).
+     */
+    kept: {
+      /**
+       * The move's work so far: runningMs, and the time runs before this one spent on it where
+       * this run went on from what their pauses kept.
+       * @minimum 0
+       */
+      workMs: number;
+      /**
+       * About what that work takes on the disk once saved: the move's finished parts and the runs
+       * written or taken up as they stand (files, or memory), and the keys the threads hold,
+       * counted before a file compresses them (so rather more than the files come to).
+       * @minimum 0
+       */
+      bytes: number;
+    } | null;
     /**
      * The engine's estimate of the time to the move's end, the save after it not counted: an
      * estimate, not a bound. Never 0. Null when it cannot tell: between two moves, the first moves
@@ -6408,21 +6434,25 @@ export interface Methods {
   };
   /**
    * Asks the run to pause where it can be continued. The assembly search and the take-aparts under
-   * way stop and lose nothing. A sliding search loses the level it is making: the level is cut
-   * short, the search saved at its last whole level in its folder (with no slideFolder it saves
-   * nothing, and its start is searched again from the first move), and the level searched again
-   * from its start at solve.continue, unless only that level's last merge is left (every block of
-   * its last part taken and the merge into the visited sets beside it whole), which the pause lets
-   * finish: progress.slideMove tells which (cut) and the work a pause now throws away (lostMs).
-   * solve.pauseAtLevelEnd waits for the level's end instead and loses nothing. Wins over a pause
-   * at the level end or a save point asked before it. With dropMove the pause keeps nothing of a
-   * sliding search's level under way; asked again so while the run is stopping (stage stopping, a
-   * pause under way), it tells that pause the same: the flush of what the level's blocks reached
-   * ends, and the search is saved at its last whole level with no work of that level beside it
-   * (once that work is written, nothing changes); progress.slideStop tells the stop's flush and
-   * save, the level whose work it writes, and the drop heard (the app's Saving dialog at a close,
-   * Drop This Move and Quit Now). Does not wait: solve.state 'paused' follows. Refused when no run
-   * is under way.
+   * way stop and lose nothing. A sliding search cuts the level it is making short and keeps its
+   * work so far: the search is saved at its last whole level in its folder, and beside it what the
+   * level's expansion has reached (its passes done and the blocks of the part under way, written
+   * out first), which solve.continue goes on from (sliding.halfBuilt, sliding.dropHalfBuilt);
+   * where it cannot keep that work (no slideFolder, where it saves nothing and its start is
+   * searched again from the first move; the goal's pass of a search from the start alone; a later
+   * part of an end's first level after a carry; a disk too full for the save beside it; dropMove)
+   * the level is searched again from its start at solve.continue. Only that level's last merge
+   * left (every block of its last part taken and the merge into the visited sets beside it whole),
+   * the pause lets it finish and cuts nothing. progress.slideMove tells which (cut), what a pause
+   * now keeps (kept) and the work it throws away (lostMs). solve.pauseAtLevelEnd waits for the
+   * level's end instead and loses nothing. Wins over a pause at the level end or a save point
+   * asked before it. With dropMove the pause keeps nothing of a sliding search's level under way;
+   * asked again so while the run is stopping (stage stopping, a pause under way), it tells that
+   * pause the same: the flush of what the level's blocks reached ends, and the search is saved at
+   * its last whole level with no work of that level beside it (once that work is written, nothing
+   * changes); progress.slideStop tells the stop's flush and save, the level whose work it writes,
+   * and the drop heard (the app's Saving dialog at a close, Drop This Move and Quit Now). Does not
+   * wait: solve.state 'paused' follows. Refused when no run is under way.
    * (solve.json)
    */
   'solve.pause': {

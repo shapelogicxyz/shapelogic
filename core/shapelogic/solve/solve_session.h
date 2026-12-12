@@ -837,8 +837,10 @@ class SolveSession {
   [[nodiscard]] SlideCutTime slideCutAt(std::chrono::steady_clock::time_point at) const;
   /// Of progress(): what the slide search tells of itself. `timing`: a
   /// move of it is being timed (SlideRun::levelTiming), so that
-  /// p.slideLevelRunningMs is the move under way's.
-  void slidingProgress(SolveProgress& p, SolveState st, bool stopping, bool timing) const;
+  /// p.slideLevelRunningMs is the move under way's; `earlierMs`, the time
+  /// runs before this one spent on that move (the problem's cut time).
+  void slidingProgress(SolveProgress& p, SolveState st, bool stopping, bool timing,
+                       std::uint64_t earlierMs) const;
 
   // The save copy (saveCopy), all under resultsMutex_.
   /// launch(): drops what the problem holds of earlier solving

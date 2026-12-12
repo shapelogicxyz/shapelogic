@@ -1406,22 +1406,27 @@ def test_sliding_ctrl_c_once() -> None:
 
 def test_sliding_ctrl_c_twice() -> None:
     """Two Ctrl-Cs: the second stops the search at once, the move under way cut
-    short and saved at the move before it, the last whole one; the same command
-    searches the cut move again."""
+    short and saved at the move before it, the last whole one, with that move's
+    work so far beside it (SLIDE-PAUSE-KEEP-WORK-PLAN, D.8; made again where
+    the stop came before it had expanded anything); the same command goes on
+    with the cut move."""
     if sys.platform == "win32":
         print("skipped test_sliding_ctrl_c_twice: the test sends SIGINT, which Windows cannot send to "
               "one process", flush=True)
         return
     r = sigint_run(("-q", "-d", *FIFTEEN_ARGS, "--slide-max-depth", "46", FIFTEEN), 2)
     move = told_move(r.stderr)
+    again = ": run the same command again to carry it on, or add --restart to start over\n"
     check("Ctrl-C twice", r.returncode == 0 and 39 <= move <= 41 and
-          f"\nStopping now: move {move} is cut short, to be searched again when the search is carried on. "
-          "A third Ctrl-C quits at once, leaving the search as it was last saved.\n" in r.stderr and
+          f"\nStopping now: move {move} is cut short, and its work so far is saved for when the search is "
+          "carried on. A third Ctrl-C quits at once, leaving the search as it was last saved.\n" in r.stderr and
           "1 assemblies and 0 solutions found with " in r.stdout and
           f"\n1 start layout(s) not searched completely: Ctrl-C stopped the search in move {move}, so "
-          f"solutions may be missing\nthe search is saved at move {move - 1}, its last whole move, and move "
-          f"{move} is searched again: run the same command again to carry it on, or add --restart to start "
-          "over\n" in r.stdout and "INFO: The search stopped and is saved in " in r.stderr,
+          "solutions may be missing\n" in r.stdout and
+          (f"\nthe search is saved at move {move - 1}, with move {move}'s work so far, which it goes on "
+           f"with{again}" in r.stdout or
+           f"\nthe search is saved at move {move - 1}, its last whole move, and move {move} is searched "
+           f"again{again}" in r.stdout) and "INFO: The search stopped and is saved in " in r.stderr,
           f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
     if move < 0:
         return  # (no cut move to search again)

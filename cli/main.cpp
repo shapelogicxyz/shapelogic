@@ -236,7 +236,8 @@ class InterruptStops {
 // Ctrl-C during a sliding solve's searches: the first stops the search at
 // the end of the move under way, saved with nothing to search again (its
 // save point, decision 0034); the second stops it at once, saved at its
-// last whole move; the next ends the program as Ctrl-C does by default.
+// last whole move with that move's work so far beside it where it can keep
+// it; the next ends the program as Ctrl-C does by default.
 // The handler only counts (lock-free atomics); a thread that watches the
 // count (SlideInterruptWatch) does the rest. Usually the third quits; after
 // a first that stopped at once, the second (gSlideQuitAt).
@@ -318,9 +319,11 @@ std::string spanText(std::uint64_t ms) {
 struct MoveTold {
   bool told = false;
   std::uint64_t level = 0;
-  // a stop now cuts it short, losing lostMs of work
+  // a stop now cuts it short, losing lostMs of work, and keeps its work so
+  // far (kept: its time) or none
   bool cut = false;
   std::uint64_t lostMs = 0;
+  std::optional<std::uint64_t> keptMs;
   std::optional<std::uint64_t> leftMs;
 };
 
@@ -336,6 +339,7 @@ std::string levelEndLine(const MoveTold& m) {
                                               : "about " + spanText(*m.leftMs) + " left";
   const std::string lost =
       !m.cut              ? "nothing of " + move + " would be lost"
+      : m.keptMs          ? "its work so far would be kept for when the search is carried on"
       : m.lostMs < 1000   ? move + " would be searched again"
                           : "the " + spanText(m.lostMs) + " of work on " + move +
                               " would be searched again";
@@ -346,10 +350,13 @@ std::string levelEndLine(const MoveTold& m) {
 // The second Ctrl-C's line, the search stopping at once.
 std::string stopNowLine(const MoveTold& m) {
   const std::string what =
-      !m.told  ? std::string("Stopping now.")
-      : m.cut  ? "Stopping now: move " + std::to_string(m.level) +
-                    " is cut short, to be searched again when the search is carried on."
-               : "Stopping now: nothing of move " + std::to_string(m.level) + " is lost.";
+      !m.told    ? std::string("Stopping now.")
+      : m.keptMs ? "Stopping now: move " + std::to_string(m.level) +
+                      " is cut short, and its work so far is saved for when the search is "
+                      "carried on."
+      : m.cut    ? "Stopping now: move " + std::to_string(m.level) +
+                      " is cut short, to be searched again when the search is carried on."
+                 : "Stopping now: nothing of move " + std::to_string(m.level) + " is lost.";
   return what + " A third Ctrl-C quits at once, leaving the search as it was last saved.";
 }
 
@@ -412,6 +419,9 @@ class SlideStartStops {
                                                                             : move.depth + 1;
     t.cut = est.cut;
     t.lostMs = est.lostMs;
+    if (est.kept) {
+      t.keptMs = est.kept->workMs;
+    }
     t.leftMs = est.leftMs;
     return t;
   }
@@ -460,6 +470,9 @@ class SlideStartStops {
     now.done = move.done;
     now.total = move.total;
     now.takenUp = move.takenUp;
+    now.keeps = move.keeps;
+    now.keptBytes = move.keptBytes;
+    now.heldBytes = move.heldBytes;
     // the pass's expansion, the threads' writing of their runs apart
     const std::uint64_t expanding =
         span(move.passSince, move.expandedAt != 0 ? move.expandedAt : clock);
@@ -672,6 +685,12 @@ InterruptEnd interruptEnd(const sl::sliding::SlideSearch& search) {
             "the search stands as it was last saved, not as it stopped (it was still being taken "
             "up, or the save as it stopped could not be written)" +
                 again};
+  }
+  if (search.levelCut && ((search.blocksKept && search.blocksKept->saved) || search.partsKept > 0)) {
+    // (what the save kept of the move, beside the state: the run that
+    // carries it on goes on with that move from there)
+    return {reason, "the search is saved at move " + at + ", with move " + next +
+                        "'s work so far, which it goes on with" + again};
   }
   if (search.levelCut) {
     return {reason, "the search is saved at move " + at + ", its last whole move, and move " +

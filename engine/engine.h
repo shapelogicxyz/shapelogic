@@ -208,6 +208,11 @@ struct State {
   /// sliding pause's flush takes (sliding::SlideSettings::flushPaceMs),
   /// from SHAPELOGIC_TEST_SLIDE_FLUSH_MS as the engine starts; 0 without.
   std::uint32_t testFlushPaceMs = 0;
+  /// For the app's e2e tests of the Pause question (D.8): a sliding pause
+  /// keeps nothing of the move it cuts short
+  /// (sliding::SlideSettings::keepNothing), from
+  /// SHAPELOGIC_TEST_SLIDE_KEEP_NOTHING (1) as the engine starts.
+  bool testKeepNothing = false;
   /// The request being run is a notification: it gets no reply, so it
   /// may not produce a frame either (nothing would refer to it).
   bool inNotification = false;

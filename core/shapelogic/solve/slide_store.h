@@ -505,6 +505,16 @@ std::uint64_t keysOf(const std::vector<SetPtr<Key>>& sets) {
   return n;
 }
 
+// The bytes sets take where they are (KeySet::bytes: a file, or memory).
+template <class Key>
+std::uint64_t setBytes(const std::vector<SetPtr<Key>>& sets) {
+  std::uint64_t n = 0;
+  for (const SetPtr<Key>& s : sets) {
+    n += s ? s->bytes() : 0;
+  }
+  return n;
+}
+
 template <class Key>
 bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned int threads,
               unsigned int maxParts = 0) {
@@ -905,7 +915,7 @@ class RunBuilder {
   RunBuilder(SetStore<Key>& store, std::uint64_t cap) : store_(store), cap_(cap) {
     raw_.reserve(kPiece);
   }
-  ~RunBuilder() { store_.pieces.fetch_sub(bytes_, std::memory_order_relaxed); }
+  ~RunBuilder() { unhold(); }
   RunBuilder(const RunBuilder&) = delete;
   RunBuilder& operator=(const RunBuilder&) = delete;
 
@@ -971,6 +981,13 @@ class RunBuilder {
   // (false), on the thread that emits: the time a thread spends there is no
   // time it expands in (SlideMoveTell::writing).
   std::function<void(bool)> onWrite;
+  // Told of each run written, with the bytes it takes where it is (a file,
+  // or memory), on the thread that emits (SlideMoveTell::ran).
+  std::function<void(std::uint64_t)> onRun;
+  // Where the bytes of the sorted pieces the builder holds are counted as
+  // well as in the store's (SlideMoveTell::heldCount): set before the first
+  // key is emitted, and outliving the builder.
+  std::atomic<std::uint64_t>* tellHeld = nullptr;
 
  private:
   // How a pause's flush writes its run (keep): told as it goes, ended by an
@@ -1005,6 +1022,18 @@ class RunBuilder {
     raw_.clear();
     bytes_ += bytes;
     store_.pieces.fetch_add(bytes, std::memory_order_relaxed);
+    if (tellHeld != nullptr) {
+      tellHeld->fetch_add(bytes, std::memory_order_relaxed);
+    }
+  }
+
+  // The pieces' bytes no longer held (written, or gone).
+  void unhold() {
+    store_.pieces.fetch_sub(bytes_, std::memory_order_relaxed);
+    if (tellHeld != nullptr) {
+      tellHeld->fetch_sub(bytes_, std::memory_order_relaxed);
+    }
+    bytes_ = 0;
   }
 
   bool flush() {
@@ -1075,8 +1104,7 @@ class RunBuilder {
       store_.refresh(set);
     }
     pieces_.clear();
-    store_.pieces.fetch_sub(bytes_, std::memory_order_relaxed);
-    bytes_ = 0;
+    unhold();
     if (cut) {
       // (the set goes here, with what was written of its file)
       return false;
@@ -1088,6 +1116,9 @@ class RunBuilder {
       return false;
     }
     if (set->size() != 0) {
+      if (onRun) {
+        onRun(set->bytes());
+      }
       runs.push_back(set);
     }
     return true;

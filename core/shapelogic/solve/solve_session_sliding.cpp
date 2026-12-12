@@ -502,6 +502,9 @@ sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
   now.done = move.done;
   now.total = move.total;
   now.takenUp = move.takenUp;
+  now.keeps = move.keeps;
+  now.keptBytes = move.keptBytes;
+  now.heldBytes = move.heldBytes;
   // the pass's expansion, the threads' writing of their runs apart: what
   // they wrote while it expanded, and since
   const std::uint64_t expanding =
@@ -543,8 +546,8 @@ sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
 // Of progress(): the slide search taking up its saved search, the part of
 // a move that visits no arrangement, the move under way, and what a
 // stopping search saves.
-void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stopping,
-                                   bool timing) const {
+void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stopping, bool timing,
+                                   std::uint64_t earlierMs) const {
   if (const std::int64_t since = slide_.pickingUpSince.load(std::memory_order_relaxed);
       isActive(st) && since != 0) {
     p.slidePickingUp = true;
@@ -571,8 +574,10 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
   // pause wished for the level's end is taken), then the one to come.
   if (const sliding::SlideMoveTell::State move = slide_.move.snapshot();
       isActive(st) && timing && move.searching) {
-    const sliding::SlideMoveNow now =
-        slideMoveNow(move, slide_.phase, p, sliding::slideClockMs());
+    sliding::SlideMoveNow now = slideMoveNow(move, slide_.phase, p, sliding::slideClockMs());
+    // (what runs before this one did of the move is its work where this run
+    // went on from it: else a pause dropped it, and the move is made anew)
+    now.earlierMs = move.carried ? earlierMs : 0;
     const sliding::SlideMoveEstimate est = sliding::slideMoveEstimate(now);
     SlideMove m;
     m.made = move.stage == sliding::SlideMoveStage::None && move.made;
@@ -580,6 +585,7 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
     m.runningMs = now.runningMs;
     m.cut = est.cut;
     m.lostMs = est.lostMs;
+    m.kept = est.kept;
     m.leftMs = est.leftMs;
     m.leftFrom = est.leftFrom;
     if (move.stage != sliding::SlideMoveStage::None) {
@@ -1129,8 +1135,14 @@ void SolveSession::logSlidePause(const sliding::SlideSearch& search) {
     after =
         " after " + spanWords(static_cast<std::uint64_t>(std::max<std::int64_t>(asked - began, 0)));
   }
+  // (what the save kept of the move beside the state, its sidecar written:
+  // Continue goes on with it; else it is made again from its start)
+  const bool kept = (search.blocksKept.has_value() && search.blocksKept->saved) ||
+                    search.partsKept > 0;
   addLog(LogLevel::Info, "Paused: move " + std::to_string(search.depth + 1) + " cut short" + why +
-                             after + ", to be searched again at Continue.");
+                             after +
+                             (kept ? ": its work so far is kept, and Continue goes on with it."
+                                   : ", to be searched again at Continue."));
 }
 
 // Under resultsMutex_. Whether a missing solution is proven or the search

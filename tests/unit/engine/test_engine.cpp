@@ -2520,6 +2520,8 @@ TEST_CASE("engine: a paused search's half-built move is told, and dropped",
   std::atomic<std::uint64_t> at{0};
   std::atomic<bool> claimed{false};
   std::atomic<bool> tight{false};
+  // (held there first, the progress read: what a pause would keep, D.8)
+  Hold hold;
   SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
     search.threads = 1;
     if (tight.load()) {
@@ -2535,13 +2537,31 @@ TEST_CASE("engine: a paused search's half-built move is told, and dropped",
       if (at.load() >= 8 && end + 16 < blocks &&
           !claimed.exchange(true)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        hold.arrive();
         (void)s.pause();
       }
     };
   });
   const Json plain = {{"disassemble", true}, {"threads", 1}};
-  h.result("solve.start", {{"problem", p}, {"options", plain}});
-  settled(h, id);
+  {
+    const LetGo letGo({&hold}, d, id);
+    h.result("solve.start", {{"problem", p}, {"options", plain}});
+    REQUIRE(hold.awaitArrival(d, id));
+    // a move under way in its expansion: a pause cuts it and keeps its
+    // work so far (its time, at least the 50 ms; what it takes), losing at
+    // most that time
+    const Json g = h.result("solve.status", {{"problem", p}})["progress"];
+    INFO(g["slideMove"].dump());
+    REQUIRE(g["slideMove"].is_object());
+    CHECK(g["slideMove"]["cut"] == true);
+    REQUIRE(g["slideMove"]["kept"].is_object());
+    CHECK(g["slideMove"]["kept"]["workMs"].get<std::uint64_t>() >= 50);
+    CHECK(g["slideMove"]["kept"]["workMs"] == g["slideMove"]["runningMs"]);
+    CHECK(g["slideMove"]["lostMs"].get<std::uint64_t>() <=
+          g["slideMove"]["runningMs"].get<std::uint64_t>());
+    hold.release();
+    settled(h, id);
+  }
   REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
   REQUIRE(claimed.load());
   const std::uint64_t move = at.load() + 1;

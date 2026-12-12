@@ -1775,6 +1775,7 @@ SolveProgress SolveSession::progress() const {
   bool slideHeld = false;
   std::uint64_t deepest = 0;
   bool slideTiming = false;
+  std::uint64_t slideEarlierMs = 0;
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     p.assemblies = problem_.numAssembliesKnown() ? problem_.getNumAssemblies() : 0;
@@ -1803,12 +1804,16 @@ SolveProgress SolveSession::progress() const {
       // (with what earlier runs spent on the move before a pause cut it, as
       // the move's time will count it once it ends)
       p.slideLevelRunningMs = slideCutAt(std::chrono::steady_clock::now()).ms;
+      if (const SlideCutTime cut = problem_.getSlideCut();
+          cut.move == p.slideLevelMs.size() + 1) {
+        slideEarlierMs = cut.ms;
+      }
     }
   }
   slideOpen += slideHeld ? 1 : slide_.searching.load(std::memory_order_relaxed);
   p.searched = slideProgress_.load(std::memory_order_relaxed);
   p.searchDepth = std::max(deepest, searchDepth_.load(std::memory_order_relaxed));
-  slidingProgress(p, st, stopping, slideTiming);
+  slidingProgress(p, st, stopping, slideTiming, slideEarlierMs);
   p.searchTraced = searchTraced_.load(std::memory_order_relaxed);
   p.disasmCompleted = completed_.load(std::memory_order_relaxed);
   p.disasmPending = pending_.load(std::memory_order_relaxed);

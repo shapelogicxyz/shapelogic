@@ -196,6 +196,64 @@ TEST_CASE("slide move estimate: what a pause loses is the move's time, or nothin
   CHECK(slideMoveEstimate(now).lostMs == 0);
 }
 
+// A pause that keeps the move's work so far (SLIDE-PAUSE-KEEP-WORK-PLAN,
+// D.8): lost is what the pause costs besides, and kept is that work.
+TEST_CASE("slide move estimate: a pause that keeps the move's work loses only its flush",
+          "[solve][sliding][pause][keepwork]") {
+  SlideMoveNow now = expandingAtOnce();
+  now.keeps = true;
+  now.keptBytes = 4'000'000'000;
+  now.heldBytes = 2'500'000'000;
+  now.earlierMs = 600000;
+  // in the expansion: the flush of the keys held, about a gigabyte a second
+  SlideMoveEstimate est = slideMoveEstimate(now);
+  CHECK(est.cut);
+  REQUIRE(est.kept.has_value());
+  CHECK(est.kept->workMs == 780000);
+  CHECK(est.kept->bytes == 6'500'000'000);
+  CHECK(est.lostMs == 2500);
+  // (never more than the move's time so far)
+  now.heldBytes = 900'000'000'000;
+  CHECK(slideMoveEstimate(now).lostMs == now.runningMs);
+  now.heldBytes = 1;
+  CHECK(slideMoveEstimate(now).lostMs == 1);
+  // in the visited wait: the expansion kept, the merge beside it lost
+  now.stage = SlideMoveStage::Visited;
+  now.visitedMs = 170000;
+  est = slideMoveEstimate(now);
+  CHECK(est.kept.has_value());
+  CHECK(est.lostMs == 170000);
+  // in an earlier pass's merges: nothing lost (the next pass halts before
+  // its first block, keeping the passes done)
+  now.stage = SlideMoveStage::Merging;
+  now.pass = 1;
+  now.passes = 3;
+  est = slideMoveEstimate(now);
+  CHECK(est.kept.has_value());
+  CHECK(est.lostMs == 0);
+  // the time left is told as ever
+  CHECK(est.leftMs == slideMoveEstimate([&] {
+          SlideMoveNow plain = now;
+          plain.keeps = false;
+          return plain;
+        }()).leftMs);
+  // not cut (its last merge): nothing kept, nothing lost
+  now.passes = 1;
+  now.cut = false;
+  est = slideMoveEstimate(now);
+  CHECK_FALSE(est.kept.has_value());
+  CHECK(est.lostMs == 0);
+  // between two moves: none
+  now.stage = SlideMoveStage::None;
+  CHECK_FALSE(slideMoveEstimate(now).kept.has_value());
+  // a pause that keeps nothing loses the move's time, as ever
+  now = expandingAtOnce();
+  now.keptBytes = 4'000'000'000;
+  est = slideMoveEstimate(now);
+  CHECK_FALSE(est.kept.has_value());
+  CHECK(est.lostMs == 180000);
+}
+
 TEST_CASE("slide move estimate: from how far the expansion has got", "[solve][sliding][pause]") {
   // 25% after 60 s: the expansion takes 240 s, 180 s of it left; the merges
   // half as long as the expansion, as the end's last level had them: 120 s

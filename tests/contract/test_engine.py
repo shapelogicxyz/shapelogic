@@ -2574,7 +2574,13 @@ def check_slide_move(progress):
               f"the move made last {m} {forecast}")
     else:
         check(m["level"] == depth + 1, f"the move after the moves timed {m} {forecast}")
-    check(m["lostMs"] == (m["runningMs"] if m["cut"] else 0), f"what a pause loses {m}")
+    if m["kept"] is not None:
+        # a pause keeps the move's work (D.8): it cuts the move, loses no more than its time,
+        # and keeps at least this run's work on it
+        check(m["cut"] and m["lostMs"] <= m["runningMs"] and m["kept"]["workMs"] >= m["runningMs"],
+              f"what a pause keeps {m}")
+    else:
+        check(m["lostMs"] == (m["runningMs"] if m["cut"] else 0), f"what a pause loses {m}")
     check((m["leftMs"] is None) == (m["leftFrom"] is None), f"the time left and its basis {m}")
     check(m["leftMs"] is None or m["leftMs"] > 0, f"never nothing left of a move under way {m}")
     check(m["done"] <= m["total"] and m["part"] <= m["parts"], f"the counts {m}")
@@ -2627,6 +2633,9 @@ def sliding_pause_at_level_end(e):
             check(told["stage"] == "search" and told["slidePauseAtEnd"] is False, f"searching {told}")
             check(told["slideMove"]["part"] >= 1, f"a part under way {told['slideMove']}")
             check_slide_move(told)
+            # with a slideFolder a pause keeps the work of the level it cuts (D.8)
+            check(told["slideMove"]["kept"] is not None or not told["slideMove"]["cut"],
+                  f"a pause keeps the level's work {told['slideMove']}")
 
             # asked, then taken back before the level ends: the run goes on as
             # if it had never been asked (a level that ends between the two

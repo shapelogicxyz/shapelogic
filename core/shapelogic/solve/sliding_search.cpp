@@ -1630,7 +1630,9 @@ void SlideMoveTell::passBegins(std::int64_t now) {
   writeThreadMs_ = 0;
   writeAt_ = now;
   state_.takenUp = 0;
+  takenBytes_ = 0;
   done_.store(0, std::memory_order_relaxed);
+  runBytes_.store(0, std::memory_order_relaxed);
 }
 
 void SlideMoveTell::begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside) {
@@ -1648,27 +1650,45 @@ void SlideMoveTell::begin(unsigned int ofSide, std::uint64_t level, bool visited
   state_.doneExpandMs = 0;
   state_.doneWriteMs = 0;
   state_.doneMergeMs = 0;
+  state_.carried = false;
   hit_ = false;
   waitMs_ = 0;
   tookUp_ = false;
+  keepable_ = false;
+  laterPasses_ = true;
+  doneBytes_ = 0;
   passBegins(state_.began);
 }
 
-void SlideMoveTell::tookUp(std::uint64_t n) {
+void SlideMoveTell::keeping(bool can, bool laterPasses) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  keepable_ = can;
+  laterPasses_ = laterPasses;
+}
+
+void SlideMoveTell::carriedOn() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.carried = true;
+}
+
+void SlideMoveTell::tookUp(std::uint64_t n, std::uint64_t bytes) {
   const std::lock_guard<std::mutex> lock(mutex_);
   state_.takenUp = n;
+  state_.carried = true;
+  takenBytes_ = bytes;
   tookUp_ = true;
   done_.fetch_add(n, std::memory_order_relaxed);
 }
 
-void SlideMoveTell::pass(unsigned int which, unsigned int of) {
+void SlideMoveTell::pass(unsigned int which, unsigned int of, std::uint64_t doneBytes) {
   const std::lock_guard<std::mutex> lock(mutex_);
   state_.stage = SlideMoveStage::Expanding;
-  // (an earlier pass's merges never keep the move: the next pass hears a
-  // pause before its first block)
+  // (an earlier pass's merges never keep the move whole: the next pass hears
+  // a pause before its first block)
   state_.cut = true;
   state_.pass = which;
   state_.passes = of;
+  doneBytes_ = doneBytes;
   passBegins(slideClockMs());
 }
 
@@ -1831,6 +1851,16 @@ SlideMoveTell::State SlideMoveTell::snapshot() const {
     }
   }
   now.writeMs = writeShare(threadMs);
+  // what a pause keeps of it (in a later pass's merges, the next pass halts
+  // before its first block, and keeps the passes done: never of an end's
+  // first level after a carry)
+  const bool phase = now.stage == SlideMoveStage::Expanding ||
+                     now.stage == SlideMoveStage::Visited ||
+                     now.stage == SlideMoveStage::Merging;
+  now.keeps = now.cut && keepable_ && !hit_ && phase &&
+              (laterPasses_ || (now.pass <= 1 && now.stage != SlideMoveStage::Merging));
+  now.heldBytes = held_.load(std::memory_order_relaxed);
+  now.keptBytes = doneBytes_ + takenBytes_ + runBytes_.load(std::memory_order_relaxed);
   return now;
 }
 
@@ -2115,7 +2145,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
                pretendDiskBytes, oneEnd, legacy, likePiecesApart, packing, minKeyBits,
                gridStopsApart, plainKeys, maxDepth, window, meetingOnly, windowFromSaved, ranked,
                relaxed, parts, wallExtra, thinWall, keepSaved, freeDisk, relaxedFromWindow,
-               rankedDefault, flushPaceMs] = settings;
+               rankedDefault, flushPaceMs, keepNothing] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -2170,7 +2200,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   //   name it had without this), and a saved search is found under either
   //   (triesRanked), so Continue with the same options never begins beside one. Only
   //   SlidingOptions::packedKeys turns it off, an A/B switch of the command line.
-  // - flushPaceMs: the tests' slower keeping of a move's work at a pause.
+  // - flushPaceMs, keepNothing: the tests' slower keeping of a move's work at a
+  //   pause, and a pause that keeps none of it.
   return n;
 }
 

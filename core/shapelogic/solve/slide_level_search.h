@@ -3093,6 +3093,11 @@ class LevelSearch {
         told->joined();
         b.onWrite = [told](bool on) { told->writing(on); };
         o.onWrite = b.onWrite;
+        // (and what its work takes, which a pause would keep)
+        b.onRun = [told](std::uint64_t bytes) { told->ran(bytes); };
+        o.onRun = b.onRun;
+        b.tellHeld = told->heldCount();
+        o.tellHeld = b.tellHeld;
       }
       typename Set::Reader reader(cur);
       std::vector<Key> keys;
@@ -3232,7 +3237,7 @@ class LevelSearch {
     if (e.halted) {
       // A pause's halt keeps the blocks done, where they can be saved. The
       // threads are joined: no grab is under way, and the counter stands.
-      if (!keepHalt || aborted() || !folder_.hasBase()) {
+      if (!keepHalt || search_.keepNothing || aborted() || !folder_.hasBase()) {
         return e;
       }
       if (blocksDone.load() != e.watermark) {
@@ -3801,6 +3806,16 @@ class LevelSearch {
     } else if (!partCuts(*side.cur, parts, cuts)) {
       return StepEnd::Failed;
     }
+    if (move_ != nullptr) {
+      // what a pause keeps of this move: the halt's blocks where it can save
+      // them, the passes done (of an end's first level after a carry, only
+      // its first pass's blocks: below); and whether it goes on from what
+      // a pause kept
+      move_->keeping(mayStop && folder_.hasBase() && !search_.keepNothing, wall == nullptr);
+      if (firstPass > 0 || taken.has_value()) {
+        move_->carriedOn();
+      }
+    }
     const auto passes = static_cast<unsigned int>(cuts.size()) + 1;
     if (madeIn != nullptr) {
       *madeIn = passes;
@@ -3825,7 +3840,7 @@ class LevelSearch {
         range.hi = cuts[pass];
       }
       if (move_ != nullptr) {
-        move_->pass(pass + 1, passes);
+        move_->pass(pass + 1, passes, setBytes(level));
       }
       if (passes > 1 && search_.onPart) {
         search_.onPart(pass, passes);
@@ -3852,7 +3867,7 @@ class LevelSearch {
         search_.blocksTakenUp = taken->watermark;
         search_.keysTakenUp = taken->keys;
         if (move_ != nullptr) {
-          move_->tookUp(taken->keys);
+          move_->tookUp(taken->keys, setBytes(taken->runs) + setBytes(taken->oneWay));
         }
         if (pass > 0 && tell != nullptr) {
           tell->done.fetch_add(taken->keys, std::memory_order_relaxed);
@@ -3912,7 +3927,8 @@ class LevelSearch {
         taken.reset();
       }
       // (a pause's halt keeps the passes done, and what this one expanded)
-      const bool keeps = e.halted && (e.kept || (pass > 0 && wall == nullptr && !aborted()));
+      const bool keeps = e.halted && !search_.keepNothing &&
+                         (e.kept || (pass > 0 && wall == nullptr && !aborted()));
       if (!goesOn && pass == firstPass && !keeps) {
         // (passes taken up with no blocks of the next: their sidecar goes
         // as that pass's expansion ends, as one with blocks does; a pause

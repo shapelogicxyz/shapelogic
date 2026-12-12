@@ -534,14 +534,18 @@ struct GrabPause {
 
 // With `carriedOn` the run takes up the search saved in `dir` (stopped
 // `depth` moves deep), and the move is its first.
+// With `keepNothing` the pause keeps nothing of the move (the tests'
+// SlideSettings::keepNothing).
 void pauseAtGrab(const std::filesystem::path& dir, std::uint64_t depth, unsigned int parts,
-                 unsigned int pass, Grab grab, GrabPause& run, bool carriedOn = false) {
+                 unsigned int pass, Grab grab, GrabPause& run, bool carriedOn = false,
+                 bool keepNothing = false) {
   if (!carriedOn) {
     std::filesystem::remove_all(dir);
   }
   const StopSource stop;
   SlidePhaseProgress phase;
   run.search = pauseSearch(dir, parts);
+  run.search.keepNothing = keepNothing;
   run.search.stop = stop.token();
   run.search.progress = &run.progress;
   run.search.phase = &phase;
@@ -2708,13 +2712,20 @@ TEST_CASE("sliding pause: a pause in a half of a path cuts the half's move, and 
 namespace {
 
 // What every told move holds: a time left has its basis and a basis its
-// time, what a pause loses is the move's time or nothing, and the pass
-// under way is one of the level's.
+// time, what a pause loses is the move's time or nothing where it keeps
+// nothing, and no more than that where it keeps the move's work (D.8), and
+// the pass under way is one of the level's.
 void checkMoveShape(const SlideMove& m) {
   CHECK(m.leftMs.has_value() == (m.leftFrom != SlideLeftFrom::None));
   // (never "nothing left" of a move under way)
   CHECK((!m.leftMs.has_value() || *m.leftMs > 0));
-  CHECK(m.lostMs == (m.cut ? m.runningMs : 0));
+  if (m.kept.has_value()) {
+    CHECK(m.cut);
+    CHECK(m.lostMs <= m.runningMs);
+    CHECK(m.kept->workMs >= m.runningMs);
+  } else {
+    CHECK(m.lostMs == (m.cut ? m.runningMs : 0));
+  }
   CHECK(m.done <= m.total);
   CHECK(m.part <= m.parts);
   // between two moves nothing runs, and no time to a move's end is told
@@ -2823,7 +2834,7 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
     CHECK(between.front().second.slideMove->canWait);
 
     // in the expansion, blocks left to take: a pause cuts the move, and
-    // loses the time it has run
+    // keeps its work so far (a work folder: D.8), its time this run's
     REQUIRE(first.slideMove.has_value());
     {
       const SlideMove& m = *first.slideMove;
@@ -2834,7 +2845,9 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
       // end of the move before as the times kept with the problem are)
       CHECK(m.runningMs <= first.slideLevelRunningMs);
       CHECK(m.cut);
-      CHECK(m.lostMs == m.runningMs);
+      REQUIRE(m.kept.has_value());
+      CHECK(m.kept->workMs == m.runningMs);
+      CHECK(m.lostMs <= m.runningMs);
       CHECK(m.total == ref.expands(depth));
       CHECK(m.done > 0);
       CHECK(m.done < m.total);
@@ -2889,8 +2902,10 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
     const SlideMove& m = *seen.slideMove;
     checkMoveShape(m);
     CHECK(m.level == depth + 1);
-    // the whole level expanded, and a pause throws it away
+    // the whole level expanded, which a pause keeps; it throws away the
+    // merge beside it, which began with the move
     CHECK(m.cut);
+    CHECK(m.kept.has_value());
     CHECK(m.lostMs == m.runningMs);
     CHECK(m.total == ref.expands(depth));
     CHECK(m.done == m.total);
@@ -2956,7 +2971,11 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
       CHECK(m.done == 0);
       CHECK(m.total == ref.expands(depth));
       CHECK(m.cut);
-      CHECK(m.lostMs == m.runningMs);
+      // (what a pause keeps: the parts done, nothing yet of this one, so
+      // nothing to flush)
+      REQUIRE(m.kept.has_value());
+      CHECK((m.kept->bytes > 0) == (part > 0));
+      CHECK(m.lostMs == 0);
     }
     // a later part's expansion: the phase the engine tells is Merging (its
     // work is told with the merge it ends in), and the move says what it is:
@@ -2972,7 +2991,9 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
       CHECK(m.done <= m.total);
       CHECK(m.total == ref.expands(depth));
       CHECK(m.cut);
-      CHECK(m.lostMs == m.runningMs);
+      REQUIRE(m.kept.has_value());
+      CHECK(m.kept->bytes > 0);
+      CHECK(m.lostMs <= m.runningMs);
     }
     // the last part's last block taken: a pause keeps the move
     REQUIRE(last.slideMove.has_value());
@@ -3071,7 +3092,7 @@ TEST_CASE("sliding pause: the progress tells the first move after a Continue wit
   CHECK(atStart.slideMove->lostMs == 0);
 
   // in the merge of the level that waited: the first move, not the picking
-  // up, and a pause cuts it
+  // up, and a pause cuts it, keeping what it expanded
   CHECK_FALSE(inMerge.slidePickingUp);
   REQUIRE(inMerge.slideMove.has_value());
   {
@@ -3080,14 +3101,16 @@ TEST_CASE("sliding pause: the progress tells the first move after a Continue wit
     CHECK(m.level == depth + 1);
     CHECK_FALSE(m.made);
     CHECK(m.cut);
-    CHECK(m.lostMs == m.runningMs);
+    CHECK(m.kept.has_value());
+    CHECK(m.lostMs <= m.runningMs);
     CHECK(m.total == ref.expands(depth));
     CHECK(m.part == 1);
     CHECK(m.parts == 1);
   }
 
   // in the visited wait: the whole level expanded, the merge told, and a
-  // pause loses the move's time, the merge's with it
+  // pause keeps the expansion and loses the merge, which began with the
+  // move: its time
   CHECK_FALSE(inWait.slidePickingUp);
   CHECK(inWait.slidePhase == SlidePhase::Visited);
   CHECK(inWait.slidePhaseTotal > 0);
@@ -3098,6 +3121,7 @@ TEST_CASE("sliding pause: the progress tells the first move after a Continue wit
     checkMoveShape(m);
     CHECK(m.level == depth + 1);
     CHECK(m.cut);
+    CHECK(m.kept.has_value());
     CHECK(m.lostMs == m.runningMs);
     // (the merge began with the move: held in it for so long, the move has
     // run no less; a millisecond for the two clocks' rounding)
@@ -3483,7 +3507,8 @@ TEST_CASE("sliding pause: the time between two moves is not the next move's work
   checkMoveShape(m);
   CHECK(m.level == 9);
   CHECK(m.cut);
-  CHECK(m.lostMs == m.runningMs);
+  CHECK(m.kept.has_value());
+  CHECK(m.lostMs <= m.runningMs);
   CHECK(inMove.slideLevelRunningMs >= kHeldMs);
   CHECK(m.runningMs + kHeldMs <= inMove.slideLevelRunningMs);
   // and the log's line of the move cut short tells the same time, not the
@@ -3671,4 +3696,109 @@ TEST_CASE("sliding pause: the move tell across the runs of a search", "[solve][s
   tell.forget();
   tell.searching(true, 6, 78);
   CHECK(tell.snapshot().split.at(0).passes == 0);
+}
+
+// What the tell says a pause keeps of the move (D.8): where the level search
+// can keep it, in the expansion, the visited wait and an earlier pass's
+// merges, never past a move to the goal; of an end's first level after a
+// carry, its first pass alone; and what that work takes.
+// The tests' pause that keeps nothing (SlideSettings::keepNothing, which the
+// engine sets for the app's e2e tests of the Pause question): in a later
+// part of a move made in parts, at its first grab, neither the passes done
+// nor the blocks of the one it halts are kept, the move is told as lost
+// whole, and the search is saved at the move before, no partial.bin beside
+// it, as a search with no work folder for them would be.
+TEST_CASE("sliding pause: a pause that keeps nothing cuts the move whole",
+          "[solve][sliding][pause][keepwork][parallel][slow]") {
+  const ScratchDir scratch("slidepausekeepnothing");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const std::uint64_t depth = 10;
+  REQUIRE(reference().expands(depth) > 4000);
+  GrabPause run;
+  pauseAtGrab(dir, depth, 3, 1, Grab::First, run, false, true);
+  REQUIRE(run.asked);
+  CHECK(run.waited);
+  REQUIRE(run.passes == 3);
+  CHECK(run.told.cut);
+  CHECK_FALSE(run.told.keeps);
+  checkTold(run.told, run.search, depth, 2, 3);
+  CHECK_FALSE(run.search.blocksKept.has_value());
+  CHECK(run.search.partsKept == 0);
+  CHECK_FALSE(savedView(dir).sidecar);
+  checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth, 3,
+              VisitedLeft::Whole);
+  checkCarriedOn(dir, run.levels.lines, run.progress.load());
+}
+
+TEST_CASE("sliding pause: the move tell says what a pause keeps", "[solve][sliding][pause][keepwork]") {
+  SlideMoveTell tell;
+  tell.searching(true, 5, 77);
+  // a level the search cannot keep (no work folder): nothing
+  tell.begin(0, 1000, true);
+  tell.keeping(false, true);
+  SlideMoveTell::State st = tell.snapshot();
+  CHECK(st.cut);
+  CHECK_FALSE(st.keeps);
+  // one it can: in the expansion, with the runs written and the keys held
+  tell.begin(0, 1000, true);
+  tell.keeping(true, true);
+  CHECK_FALSE(tell.snapshot().carried);
+  tell.joined();
+  tell.ran(300);
+  tell.heldCount()->fetch_add(700);
+  st = tell.snapshot();
+  CHECK(st.keeps);
+  CHECK(st.keptBytes == 300);
+  CHECK(st.heldBytes == 700);
+  tell.heldCount()->fetch_sub(700);
+  // the visited wait keeps the expansion
+  tell.tookLast();
+  tell.expanded();
+  CHECK(tell.snapshot().stage == SlideMoveStage::Visited);
+  CHECK(tell.snapshot().keeps);
+  // the move whole once the merge beside it is: nothing cut, nothing kept
+  tell.visitedMerged();
+  CHECK_FALSE(tell.snapshot().cut);
+  CHECK_FALSE(tell.snapshot().keeps);
+  // a move made in three passes: the passes done counted, in the merges of
+  // an earlier pass as in its expansion; a move to the goal keeps nothing
+  tell.begin(1, 1000, false);
+  tell.keeping(true, true);
+  tell.pass(2, 3, 5000);
+  tell.ran(100);
+  st = tell.snapshot();
+  CHECK(st.keeps);
+  CHECK(st.keptBytes == 5100);
+  tell.merging();
+  CHECK(tell.snapshot().cut);
+  CHECK(tell.snapshot().keeps);
+  tell.pass(3, 3, 9000);
+  CHECK(tell.snapshot().keptBytes == 9000);
+  tell.hitGoal();
+  CHECK(tell.snapshot().cut);
+  CHECK_FALSE(tell.snapshot().keeps);
+  // an end's first level after a carry: its first pass alone
+  tell.begin(0, 1000, false);
+  tell.keeping(true, false);
+  tell.pass(1, 2, 0);
+  CHECK(tell.snapshot().keeps);
+  tell.merging();
+  CHECK_FALSE(tell.snapshot().keeps);
+  tell.pass(2, 2, 400);
+  CHECK_FALSE(tell.snapshot().keeps);
+  // a move carried on from what a pause kept: told so, its runs taken up
+  tell.begin(0, 1000, false);
+  tell.keeping(true, true);
+  tell.pass(1, 1, 0);
+  tell.tookUp(600, 2000);
+  st = tell.snapshot();
+  CHECK(st.carried);
+  CHECK(st.keeps);
+  CHECK(st.keptBytes == 2000);
+  CHECK(st.done == 600);
+  // (passes taken up alone, no blocks)
+  tell.begin(0, 1000, false);
+  tell.carriedOn();
+  CHECK(tell.snapshot().carried);
+  tell.searching(false);
 }

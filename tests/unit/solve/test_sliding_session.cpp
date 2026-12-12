@@ -2689,13 +2689,18 @@ TEST_CASE("sliding session: a cut move's time is kept and added once the move is
   std::uint64_t again = 0;
   SaveCopy copy;
   std::uint64_t runningThen = 0;
+  // (and what the progress says a pause keeps of the move: its work so
+  // far, this run's and the first's, which this run went on from: D.8)
+  std::optional<SlideMove> moveThen;
   each(
       0,
       [&](std::uint64_t d) {
         again = d;
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         copy = s.saveCopy();
-        runningThen = s.progress().slideLevelRunningMs;
+        const SolveProgress g = s.progress();
+        runningThen = g.slideLevelRunningMs;
+        moveThen = g.slideMove;
         s.pause();
       },
       nullptr);
@@ -2712,6 +2717,11 @@ TEST_CASE("sliding session: a cut move's time is kept and added once the move is
   CHECK(second.ms <= first.ms + secondWall);
   CHECK(runningThen >= first.ms + 200);
   CHECK(runningThen <= second.ms);
+  REQUIRE(moveThen.has_value());
+  CHECK(moveThen->cut);
+  REQUIRE(moveThen->kept.has_value());
+  CHECK(moveThen->kept->workMs == first.ms + moveThen->runningMs);
+  CHECK(moveThen->runningMs >= 200);
   REQUIRE(copy.kind == SaveCopy::Kind::Move);
   REQUIRE(copy.problem != nullptr);
   CHECK(copy.problem->getSlideLevelMs() == before);
