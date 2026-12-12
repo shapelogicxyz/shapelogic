@@ -10,6 +10,9 @@
 
 #include "shapelogic/mesh/polyhedron.h"
 
+#include <array>
+#include <optional>
+
 namespace sl {
 class Voxel;
 }
@@ -63,5 +66,22 @@ inline constexpr double kUniformOffset = 0.005;
 [[nodiscard]] Polyhedron sphereMesh(const Voxel& v, float sphereRad, float connectionRad,
                                     float round, float offset, int recursion, float innerRad,
                                     float holeDiam, bool fast);
+
+/// A box in mesh units, from its lowest corner to its highest.
+struct MeshBox {
+  std::array<float, 3> lo{};
+  std::array<float, 3> hi{};
+};
+
+/// The box around the faces of shapeMesh(v, MeshStyle::Drawing) that a
+/// view draws: not holes, not inside, with a normal (a face whose first
+/// three corners lie in a line has none). On the grids the cell mesher
+/// draws it comes from the corners of the faces cellMesh would make,
+/// without making the mesh, and is the mesh's box float for float (but
+/// for the sign of a zero). The sphere mesher (corners rounded to 1/256)
+/// and the uniform mesher of the new grids (corners moved in by their
+/// angles) place their corners by arithmetic of their own, so there it
+/// is the mesh's box. None when nothing is drawn.
+[[nodiscard]] std::optional<MeshBox> drawingBox(const Voxel& v);
 
 }  // namespace sl::mesh

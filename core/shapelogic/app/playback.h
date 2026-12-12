@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,15 @@ namespace sl::app {
 /// cannot take the orientation.
 [[nodiscard]] Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformation,
                                                   mesh::MeshStyle style);
+
+/// The middle of the box around a shape's drawing mesh (mesh::drawingBox:
+/// the faces a view draws), in mesh units: the point by which the
+/// playback lines up a piece's mesh in another orientation with its mesh
+/// in the assembly orientation, as the original's glTF export matched the
+/// two meshes' boxes. Worked out from the cells where the grid's mesher
+/// allows (drawingBox says where), so no mesh is made for it there. None
+/// for a shape that draws nothing.
+[[nodiscard]] std::optional<std::array<double, 3>> drawingCenter(const Voxel& shape);
 
 /// Where a piece is: its mesh (in the assembly orientation, see
 /// PlaybackSampler::pieceMesh) is turned by `rotation` and moved by

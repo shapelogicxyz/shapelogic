@@ -380,7 +380,7 @@ Files in `core/shapelogic/mesh/`:
 - `triangulate.{h,cpp}`: ear clipping with holes bridged (Eberly's rule), for the cube mesher.
 - `uniform_mesh.{h,cpp}`: the uniform mesher for every polyhedral grid (decision 0022).
 - `vec3.{h,cpp}`: `Vec3`, with the original's float arithmetic.
-- `voxel_mesh.{h,cpp}`: `shapeMesh(voxel, MeshStyle)`, `cellMesh`.
+- `voxel_mesh.{h,cpp}`: `shapeMesh(voxel, MeshStyle)`, `cellMesh`; `drawingBox`, the drawing mesh's box (on the cell mesher's grids from its faces' corners, no mesh made).
 
 Rules (decisions 0016, 0022, 0023, 0025):
 - The drawing meshes are the original 3D view's (`tests/data/app_dump.txt`:
@@ -418,7 +418,7 @@ Files in `core/shapelogic/app/`:
 - `merge_keys.{h,cpp}`: what a merge compares by: `MergeKey` and `MergeHasher`, `MergeMaps` (B's places in A), `shapeContentKey`, `problemDefinitionText` under `DefinitionNames` (the rules of a color only one puzzle has left out, and a sliding problem's hole limit, which a solve sets); the solution key, `SolutionKeyer`: an assembly's cell form (each piece's cells and look, from a cache of the shapes turned; the placed pieces of a part sorted), the smallest over the solution turned by the result's own rotations and, where the solver drops mirror images, its mirrors, so that what `RotationFilter` drops as a copy is the same solution (`solutionSymmetry`, from the problem and its stored Solver settings; `Assembly::transform`, each placement turned alone once and kept); a sliding or stacking solution by its start and its path; `fits` (whether a solution still fits its pieces); `savedSolutionKeys` (a problem's keys under each symmetry, the symmetry its saved list bears out, its stale solutions) and `commonSymmetry` of two problems' lists read together, by which their solutions are compared (no two solutions that differ, in either list or one in each, share a key); `SolutionRebaser` (a solution's placements and its states' places moved to another puzzle's hotspots; none when a piece is not the same there).
 - `open_report.{h,cpp}`: the open report's words and rule: `repairText`, a repair as the front end shows it (`words::counted`; a loss says Save removes it from the file), `savesOnOpen`, whether a document is saved as it opens (a ShapeLogic file no newer than this build, with cleanups only), and `openedChanges`, what of a report leaves the document unsaved instead and is listed (`OpenedChange`: a BurrTools origin, `burrToolsText`, each loss and each conversion); `firstSaveOf`, what its first save asks (`FirstSave`).
 - `placement_fit.{h,cpp}`: `PlacementFit`, a problem's assemblies counted on each board of the tray's placements.
-- `playback.{h,cpp}`: `PlaybackSampler` and `orientedMesh`.
+- `playback.{h,cpp}`: `PlaybackSampler`, `orientedMesh` and `drawingCenter`, the middle of `mesh::drawingBox` by which a turned piece is lined up with its assembly orientation: bit for bit the middle of its drawing mesh's box (`tests/unit/app/test_playback_center.cpp`), worked out only once a piece turns, so a playback makes no mesh to place its pieces.
 - `queries.{h,cpp}`: `problemFit`, `shapeTable`, `shapeInfo` (one row of it), `shapeStatusLine`, `isNotchable`, `isMillable`, `problemKind`, `rodSetLayout`, `stlPieces`.
 - `shape_tools.{h,cpp}`: the tool tabs' tasks per grid (`isNudge` the one test of a nudge) and the grid editor's cell tools.
 - `solve_setup.{h,cpp}`: `solveRefusal` and `prepareShapesForSolving`, the Document's rules before a solve, which the Python module and the CLI's `--save` call too.

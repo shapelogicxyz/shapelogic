@@ -122,12 +122,12 @@ xhigh, and the Status says so.
 
 ## Status
 
-Stages 0, 1 and 2 built.
+Stages 0 to 3 built.
 
 - [x] Stage 0: worktree, branch, builds — Opus 5.5, low (the dev and release builds took 3.4 min)
 - [x] Stage 1: timing tool and baseline — Opus 5.5, medium
 - [x] Stage 2: faster vertex merging — Opus 5.5, high
-- [ ] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
+- [x] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
 - [ ] Stage 4: engine mesh cache — Opus 5.5, high
 - [ ] Stage 5: renderer reuse, superseded choices dropped — Opus 5.5, high
 - [ ] Checkpoint: targets met? — the coordinator
@@ -621,3 +621,96 @@ of three, and the whole ASan contract suite rerun passed; `just check` on
 the four changed sources and the test passed (no suppressions); `just
 app-test` passed (114 files, 1,519 tests). TEST-SUITES.md is unchanged:
 no suite time moved for a reason of this stage's.
+
+**Stage 3 (2026-12-12): the playback's piece centers without a mesh.**
+The plan's premise holds only in part. A center from the cells' own
+corners (the flat cells) is not the drawing mesh's: measured over every
+shape and transformation of SWEEP's nine fixtures and the plates, it is
+off by up to
+6e-8 on bricks, 1.4e-6 on the plates, 9e-8 on the hexagonal grid, but
+0.0175 on the prisms, 0.007 on the rhombic grid, 0.022 on the tetra-octa
+grid, 0.0018 on the spheres and 0.007 on the cairo grid. A bevel or gap
+is not inset the same on both sides of a cell that is not a box, and the
+sphere mesher rounds its corners to 1/256. So the new
+`mesh::drawingBox` (`voxel_mesh.{h,cpp}`) takes the corners of the faces
+`cellMesh(v, 0.03, 0.005, true)` would make, from `connectionFace`, as
+the mesh does: the same cells (those with an empty neighbor), their bevel
+faces and the faces toward empty neighbors, a face without a normal left
+out as `Polyhedron::faceNormal` finds it. No vertex list, no polyhedron.
+On the six grids the cell mesher draws (bricks, sliding, stacking,
+prisms, rhombic, tetra-octa) that is the mesh's box float for float, and
+`app::drawingCenter`, its middle, is the old `meshCenter` bit for bit.
+On the sphere grid and the new grids the meshers place their corners by
+arithmetic of their own (the 1/256 rounding; insets by each corner's
+angles in the uniform mesher), which a box from cells could match only
+by doing that arithmetic again, so there `drawingBox` is still the
+mesh's box. Their playbacks never need it (below). The drawing style's
+bevel and gap are named once in `voxel_mesh.cpp` (`kDrawBevel`,
+`kDrawOffset`, the same numbers).
+
+The center also became lazy, the cheapest way of all: it only lines up a
+piece's mesh in another orientation with its assembly orientation's
+(`Piece::orient`, t != trans0), so `PlaybackSampler::make` no longer
+works it out. The first turn of a piece does. Only the cube grid's
+take-aparts (rotation moves) turn pieces, so a playback without turns,
+the plates' and every grid but bricks', makes no center and no mesh at
+`playback.open`. `make` still refuses a placed piece that has no cell on
+its grid ("A piece mesh could not be generated."), the case in which the
+mesh was empty. For a turned piece the center costs 0.24 ms instead of
+1.04 ms (release) and 5.5 ms instead of 17.9 ms (Debug) on the 24 x 25
+plate.
+
+The new `tests/unit/app/test_playback_center.cpp` keeps `meshCenter` as
+the reference, with the box it took the middle of. Its quick case
+compares `drawingCenter` bit for bit on every shape of the six cell-mesher
+grids' SWEEP fixtures in every transformation each takes (1,992 turned
+shapes; 1.3 s at -O0). A `[slow]` case (12 s at -O0) does all nine grids
+(2,768), `drawingBox` float for float as well. A third case checks that a
+shape without cells has no center. A mutation check (the gap 0.0051
+instead of 0.005 in `drawingBox`) fails all 1,992 centers of the quick
+case. `test_app_dump.cpp` passes unchanged, its playback lines with
+turns included (the quick fixture `test_rotation_solvers_solved` and the
+two `[slow]` cases), and so does every other `[playback]` case. ARCHITECTURE.md's `voxel_mesh` and
+`playback` map lines say what the two functions do and that a playback
+makes no mesh to place its pieces.
+
+The timing tool, beside the baseline and stage 2 (ms; median / worst over
+the 11 choices; 1-minute load 4.3 before the release run, 4.2 before the
+Debug one):
+
+| Engine | `solution.get` | `shape.mesh` x 9 | `playback.open` | `playback.mesh` x 9 | A choice | 24 x 25 alone, 50 turns |
+|---|---|---|---|---|---|---|
+| `build/release`, baseline | 0.1 / 0.2 | 108 / 114 | 41 / 43 | 109 / 111 | 258 / 263 | 15.4 / 17.1 |
+| `build/release`, stage 2 | 0.1 / 0.1 | 18.4 / 20.2 | 7.0 / 7.1 | 18.0 / 19.6 | 43.7 / 46.8 | 2.7 / 3.6 |
+| `build/release`, stage 3 | 0.1 / 0.1 | 19.1 / 21.6 | 0.1 / 0.2 | 18.9 / 20.5 | 38.3 / 41.6 | 2.8 / 3.9 |
+| `build/dev` (Debug), baseline | 0.2 / 0.2 | 874 / 1080 | 248 / 287 | 872 / 987 | 1995 / 2259 | 131 / 192 |
+| `build/dev` (Debug), stage 2 | 0.1 / 0.2 | 252 / 261 | 112 / 115 | 252 / 258 | 618 / 624 | 35.7 / 39.1 |
+| `build/dev` (Debug), stage 3 | 0.2 / 0.2 | 256 / 267 | 0.3 / 0.3 | 256 / 261 | 512 / 526 | 36.7 / 38.9 |
+
+So `playback.open` drops from 7.0 to 0.1 ms on the release engine and
+from 112 to 0.3 ms on the Debug one. A choice now costs 38 ms and 0.51 s.
+The meshes' columns are unchanged within the noise of a busier machine.
+Suites, on a machine loaded by other sessions and by the suites' own
+parallel cases (1-minute load up to about 90): `just test-all` passed,
+158 of 158 (641 s; the new `[slow]` case 13.6 s). `just test-asan` passed
+but for the contract case that failed in stage 2,
+`assembly_explorer_prepared_beside_the_calls`. Its first
+`explore.preparing` again came with 0 placements, at a load of about 90;
+the case makes no playback or mesh call. Alone it passed three times out
+of three, and the whole ASan contract suite rerun passed (91 s; the
+ASan run took 1,956 s). `just check` on the three changed sources passed
+(no suppressions). `just app-test` passed (114 files, 1,519 tests, none
+skipped). After `npm run build`, the player's e2e specs (`solver`,
+`exports`, `explore`, `tilted`, `sliding`) passed 44 of 45. The one
+failure is `sliding.e2e.ts`'s "the crash recovery journal writes a sliding
+search as it runs…; Pause stays paused". It fails alone too
+(`E2E_WORKERS=1`), and also against a release engine built with this
+stage's four core files put back as committed. Its Details pattern,
+anchored at the end, predates c1c5f2be ("a pause mid-move keeps its
+work"), whose note "Move 47's work so far is kept: 73 MB." now follows a
+mid-move pause. So it fails on main since that commit and is left as it
+was. `npm run record` was not run: no reply changes (a turned piece's
+pose comes from the same centers, bit for bit). TEST-SUITES.md is
+unchanged. The site's demo has been stale since stage 2's core change
+(`site/tests/demo.test.mjs`): `just site-demo` is needed before the
+merge.
