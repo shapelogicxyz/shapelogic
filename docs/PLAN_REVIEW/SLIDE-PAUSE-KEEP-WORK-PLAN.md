@@ -255,7 +255,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
 - [x] Group P: picking up beside the first expansion — Fable 5.2, high. Done 2026-12-11: `restoreVisited` hands the level that waited back as the end's `pending`, merged beside the first move; a Continue of Board 1 at 130 moves to the end of move 131 took 37.9 s where it took 45.2 s (the pickup 0.1 s, was 7.8 s)
 - [x] Group C: a checkpoint per part — Opus 5.5, high. Done 2026-12-11: a pause in pass k > 0 of a move made in parts keeps the passes done beside `state.bin` (the parts and `partial.bin`, signature `BTSLPT01`), and Continue goes on from pass k in the saved cuts; a sidecar that does not fit is dropped and the move made again; a move in 3 parts to 94 moves of Board 1 took 55.8 s before and after
-- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4. D.3 done 2026-12-11: the stop's save keeps those runs as files and names them, with the first arrangement not expanded, in `partial.bin` (version 02, signature `BTSLPT02`; version 01 still read), written after `state.bin`; Continue reads and checks it, keeps its files from the leftover sweep, and until D.4 lets the blocks go and makes the pass again (C's parts are taken up as before); a sidecar that does not fit is dropped with its runs and a Warning, and an older build sweeps both and makes the move again
+- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4. D.3 done 2026-12-11: the stop's save keeps those runs as files and names them, with the first arrangement not expanded, in `partial.bin` (version 02, signature `BTSLPT02`; version 01 still read), written after `state.bin`; Continue reads and checks it, keeps its files from the leftover sweep, and until D.4 lets the blocks go and makes the pass again (C's parts are taken up as before); a sidecar that does not fit is dropped with its runs and a Warning, and an older build sweeps both and makes the move again. D.4 done 2026-12-11: Continue goes on from the first arrangement the pause had not expanded, what the ones before it reached going to the pass's merges and counted once; `partial.bin` stays until that expansion has ended, so a run killed in the move that goes on loses nothing more, and a pause in the same pass again keeps both; on Board 1 a move paused 15 s in was finished in 15.1 s where making it again took 31.3 s, and one paused 25 s in in 6.5 s for 32.2 s, a search never paused no slower. D.5 done 2026-12-11: every switch at Continue drops the sidecar and its runs once it has its room and makes the move again, its room checks counting them as freed (a switch that keeps the saved search leaves them to it, one refused changes nothing); a level file that is not the same, an earlier version's files and a sidecar that does not fit drop it; another `--slide-parts`, storage or compression goes on from it
 - [ ] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage E: decision record, docs, guide — Opus 5.5, medium
 
@@ -1485,12 +1485,252 @@ fits (`cur` the same file, the same options and storage): expand blocks
 pass's runs (`e.runs`, `e.oneWay`) before its merges, the counts added.
 With parts, as C.2 from the saved pass.
 
+**D.4 done (2026-12-11).** *What was built.* A search taken up with a
+sidecar that fits goes on from it. `takeUpKept` keeps the blocks it
+checked (`LevelKept::blocks`, their runs adopted and kept from the
+sweep; D.3's interim block is gone), and `step` takes them: the pass the
+pause halted is expanded from the first arrangement not expanded
+(`ExpandFrom`: in the block that holds it, from that arrangement on, so
+it does not matter where the level's blocks are cut now), the runs kept
+are put before the pass's own for its merges (`e.runs`, `e.oneWay`), and
+the arrangements before it are counted once (the loop adds
+`LevelKept::counted`, of the first pass; a later pass counts nothing).
+The goal is looked for in the rest alone (a move to the goal ends a
+step, so no block a pause kept held one). With parts the move goes on in
+the pass and the cuts kept, as C. Group P's `extra`, the level that
+waited for the visited sets, runs beside that expansion, also where
+nothing is left to expand. *By arrangement, not by block.* The plan's
+"expand blocks `[watermark, blocks)`" is not what is built: a level in
+memory is cut into other blocks as the stop's save writes it, and a
+level joined of parts has short blocks where its parts end, so `next`
+lies inside a block after a save. The watermark is told and never used
+to find anything. *The sidecar's lifetime: kept.* The take-up no longer
+deletes it. It stays on the disk, with every file it names as written
+(the level kept holds their sets, and the sweep leaves them), until the
+expansion of the pass that goes on has ended, and is taken away then,
+the folder synced, before any merge can take a run (`forgetSidecar`,
+`removeSavedParts`). A run killed before that leaves the folder as the
+pause left it, and the next takes the same work up; one killed after it
+leaves the runs as leftovers, and the move is made again. A pause in the
+same pass again never removes it: the stop's save replaces it by rename.
+A stop that comes before the move goes on, a save that keeps the search
+as it was found (a stop while the visited sets are read), and a save
+that cannot be written with the kept work are each as they were. This is
+simple because D.3's rule already holds for every state of the folder: a
+sidecar is only ever beside the state it is of, naming files that are
+whole. *A second pause in the same pass.* What it keeps is what was
+taken up and what its run expanded: `keys` and the runs add up,
+`counted` is `keys` in the first pass, and `next` is where this run came
+to (or where it was taken up, when the pause comes before a grab).
+`proveKept` checks it by arrangement now, whole blocks before the
+watermark and the arrangements before `next` in its block, against the
+runs of all the pauses together, and the rest expanded afresh against a
+pass never stopped; it is still a full proof. A second pause whose last
+runs cannot be written keeps what was taken up, as it was. *An end's
+first level after a carry* goes on from the blocks of its first pass,
+the assert relaxed to that: the wall is only looked in by the pass's
+merges, which are all still to come, and no pass done is kept of such a
+level (C), so nothing of the wall is behind what was kept. *Every block
+done.* A pause as the last blocks of an earlier pass are expanded keeps
+the whole pass with no `next`; the run that takes it up expands nothing
+and goes to the merges. *The tests' hooks and what is told.*
+`SlideSearch::blocksTakenUp` is true now, with `keysTakenUp` (the
+arrangements taken up) and `takenUpRest` (those the pass expanded itself
+after them): together the level's, which is how "taken up, not redone"
+is measured, beside an independent bound on the grabs the run takes.
+`stopAtGrab.grabs` counts the grabs of this run for a pass that goes on
+(0 stops it before it expands anything). `onKeptTakeUp` tells the three
+steps of the take-up (taken up, expanded, the sidecar gone) for the kill
+images. The move's count in `SlideMoveTell` goes on where it was
+(`tookUp`, `State::takenUp`), and the estimate takes its rate from the
+arrangements this run expanded alone (`SlideMoveNow::takenUp`,
+`slideMoveEstimate`), a whole pass reckoned from the rest; a move that
+took work up records no split of its own. The log says, at Info, "The
+goal end's level 66 goes on where the pause left its expansion: K of its
+N arrangements were expanded before it, and what they reached is kept (R
+files)." *Tests* (`[keepwork]`; D.1's harness and
+`test_sliding_keepwork.cpp`). The harness now proves the take-up of
+every stop it makes (`checkTakenUp`: the blocks, passes and arrangements
+the sidecar names are taken up, the pass expands the rest and no other,
+in no more grabs than the blocks left need), with one to four threads on
+the stop and on the carry-on in every pairing, and pauses every third
+stop with four grabs to spare a second and a third time before it
+carries on (`KeepWorkRun::again`, `stopAgainIn`; after a stop that had
+expanded nothing of a first pass, which saves nothing, that is a pause
+in a pass a run that carries the search on makes from its first block);
+`r.blocksTakenUp == r.blocksTaken` is checked where D.1's comment said.
+D.3's interim checks are gone (the "is not taken up yet" line, the
+sweep's counts, the kill case's `blocksTakenUp == 0`). New cases: a move
+paused three times in one pass (in memory, in files, and in a later pass
+of a level in parts, where `next` lies inside a block), a stop before
+the move goes on, a second pause that cannot write its runs, a pass
+halted with every block done, a run killed in the move that goes on
+(images at each step of the take-up and of a second pause's save, each
+carried on to the levels of the search never stopped, the work taken up
+where the sidecar still stood), and each end's first level after a
+carry. *Mutations.* Twenty changes, each built and run against the
+cases, each failing them: the kept runs, the one-way runs, or one run
+alone not given to the merges; the pass made again from its first block;
+the block of `next` expanded whole, skipped, or `next` itself skipped;
+the count not added; the level that waited not merged beside the pass; a
+second pause's arrangements or runs not added up; the sidecar deleted at
+the take-up, or never; and D.5's (below). *Speed*, Board 1 of "1 to 8
+Heart" as stage M ran it (`--high-memory`, release CLI), against
+f95ddb9a built in a scratch folder, one solve at a time, each begun with
+the 1-minute load under 4. The headline: clones of one search saved at
+130 moves, carried on and paused at once (two Ctrl-Cs) inside move 131,
+the start end's level 66 of 61,993,572 arrangements, and clones of each
+paused folder carried on to the end of that move by this build and by
+the one before, which makes the move again. Paused 15 s in (35,687,424
+arrangements expanded, 58 in 100; 20 runs, 224 MB kept; the stop 8.0 s):
+this build 15.1 s (the level 13.4 s), then the one before 31.3 s (29.5
+s). Paused 25 s in (55,631,872 expanded, 90 in 100; 20 runs, 360 MB; the
+stop 8.2 s), the build before first: 32.2 s (30.5 s) against 6.5 s (4.8
+s). The level each comes to is the one the search never paused comes to
+from the same clone (71,135,372 arrangements, one-way 1,244,510 reached
+and 293,861 new, 862,067,621 visited in all; 46.8 s there: the level
+31.0 s, and 15.6 s to save the visited sets with the level that waited
+merged in, which the paused runs had behind them), and so is the move
+after it, from the search that went on and from the one never paused
+(71,364,588 arrangements, one-way 1,649,953, 924,152,986 visited; 32.1
+and 32.0 s). A search never paused, to 108 moves (before, this, this,
+before): 81.3 and 79.1 s against 79.6 and 79.0 s, the output the same
+but for its time.
+
 **D.5 When it is dropped (Fable 5.2, xhigh, the agent of D.4).** The sidecar and its runs
 are deleted, and the move expanded again, at any switch or conversion at
 resume (relaxed carry, window or newest moves only, Free Disk's cut,
 ranked rewrite, `convertOlder`), a `cur` that is not the same, a sidecar
 that does not read, and a search carried on with other options. Each a
 test.
+
+**D.5 done (2026-12-11).** *The rule.* What a pause kept of a move is of one
+level of one search, as its files stood: the sidecar is taken up only by
+the search it names, for the level the state names, and anything that
+makes another search of the saved one, or changes its files first, drops
+it (the sidecar first, then the files it names) and makes the move again.
+Each case has a test (`[keepwork]`, `test_sliding_keepwork.cpp`):
+- *A switch at Continue* (`windowFromSaved` and every caller: a window of
+  levels linked, copied, or written again in ranked keys; the relaxed
+  carry from the board's own search, from one in ranked keys in one pass,
+  and from one with a window, the later relaxed switch). `convertToWindow`
+  drops the sidecar and its runs itself now (`dropSavedParts`), after the
+  plan and the room check and before it writes its first file, where the
+  search made will delete the saved one. Each switch is compared with the
+  same switch from the search stopped before the move: the same path,
+  levels, count and one-way repeats, the sidecar and runs gone as the
+  search made takes its first blocks, the saved search's state files
+  there.
+- *A switch asked to keep the saved search* (`keepSaved`) leaves the
+  sidecar and its runs beside it: nothing in that folder changes (the
+  sidecar byte for byte, the state's files, no file unnamed), and the
+  saved search carried on as itself goes on from the arrangement the
+  pause left it at, to the path and count of the same search never
+  stopped. Checked for the linked window, the relaxed carry and the later
+  relaxed switch.
+- *A switch refused for room* changes nothing: the sidecar is still
+  there, and the saved search goes on from it.
+- *Free Disk and Continue.* Its cut deletes the sidecar and the runs with
+  the files the switch never reads (they are no files the cut state
+  names: `cutFilesOf`), and a cut state is carried on by the switch
+  alone, so a run killed between the cut state and the deletion leaves a
+  sidecar nothing takes up.
+- *The room checks* (C's note). `freeDiskFirst`, `planCarry` (the advice)
+  and the carries' own check (`LevelRecode::room`, `carryRoomFor`) now
+  count the bytes the drop frees (`savedPartsBytes`: the sidecar and the
+  files it names that have no other name) as free, where the switch drops
+  them: so the smallest disk a switch has room on beside the saved
+  search, and the smallest it goes on on with the cut, are those of the
+  same folder without the half-built move, to the byte (tested by the
+  advice and by the switch itself), and the cut's "frees" is more by
+  those bytes. C's note was half right: `freeDiskFirst` ran before the
+  drop, but the carries' room check ran after it; both now run before,
+  and count.
+- *`convertOlder`.* A saved search with files an earlier version wrote
+  takes nothing up (`takeUpKept`: told, swept), then writes them again.
+- *A carry's cut.* Passes done are never kept of an end's first level
+  after a carry (D.4 keeps the blocks of its first pass), and a sidecar
+  that says one was done there is refused whatever else it holds.
+- *A `cur` that is not the same* (the level's file written again in other
+  bytes), *a sidecar that does not read* (cut short, empty, a byte
+  changed, a later version) and every other way it can fail to fit: D.3's
+  cases, which now also prove that nothing is taken up.
+- *Other options.* The ones that name the same search go on from what was
+  kept: another `--slide-parts` (the cuts kept are the move's, and the
+  level is the same whatever its passes: a move begun in three parts goes
+  on in its three, one begun at once stays in one pass), every level a
+  file or in memory, an offload folder, another compression, and a search
+  asked to go from the start alone whose saved search has a goal end. The
+  ones that name another search (the key's width, packing, ranked keys, a
+  window, the relaxed puzzle) never reach the sidecar: the run makes or
+  carries on its own search in its own folder, and the paused one is left
+  as it was; a sidecar that says it is in keys of another width is
+  another search's.
+- *An older build*: D.3's case (the sweep, the search whole, the move
+  made again).
+
+*Checks* (D.4 and D.5 together). `just build`, `just build release`;
+`just test` three times back to back, 31 of 31 each, 244, 255 and 253 s
+(194 to 203 s after D.3: these three came straight after an hour of
+builds and suites on a machine with no fan, and a fourth, begun once it
+had rested, took 190 s); the sliding quick filter in 8 shards, 391
+cases, 149 s; `[keepwork]`, 59 cases, 239 s in three shards; every
+`[slow]` sliding case side by side (`ctest --preset dev -R "^slow:
+sliding" -j 10`), 67 of 67, 298 s; `[pause]`, 47 cases, 63 s; ASan on
+`[keepwork]` (the 36 quick ones 63 s, the 23 `[slow]` ones in four
+shards 408 s), on `[pause]` (156 s) and on the cases touched in other
+files (14 cases, 6 s); TSan on the 52 `[keepwork][parallel]` cases (409
+s in four shards) and the 30 `[pause][parallel]` ones (146 s), no race;
+`ctest --preset dev -R "^(contract|cli|api-docs)"`, 3 of 3, 57 s; `just
+regress --tier sliding`, 25 of 25, 54 s, and with `--threads 1`, 34 of
+34, 259 s; `just check-names`; `just check` on the fourteen sources the
+change touches, 194 s, no finding. On the way there: the first `just
+test` failed one case that read the first line a carried-on run logs (it
+is the take-up's line now, where work is taken up: the case reads the
+line after it); three of the harness's sweeps failed where a stop that
+had expanded nothing was paused again (nothing is taken up there, which
+the harness now knows) and in the last move of a search from the start
+alone (no pause again there); and the scratch mutation runner had put a
+source back with its old time, so the dev build kept one mutated object
+(a switch that keeps the saved search dropped the sidecar) until the
+file was touched: every check above is of the build made after that, the
+sources checked against all twenty mutations' text, and the three
+mutations of that file run again alone. No flaky case was seen. *Where
+the plan was off.* (1) D.4's "expand blocks `[watermark, blocks)`": the
+handover is by arrangement (above). (2) D.4's "the same options and
+storage": only what names the search must be the same, and that is the
+folder's name; parts, storage, compression and an offload folder may all
+differ (D.5's list). (3) D.3 deleted the sidecar at the take-up; D.4
+keeps it until the expansion ends. (4) D.5's "deleted at any switch": a
+switch that keeps the saved search (`keepSaved`) keeps the sidecar with
+it, for that search, and a switch refused changes nothing. (5) D.5's "a
+search carried on with other options" is dropped: such options either
+name the same search, and then what was kept is sound and is used, or
+another, which never reads the sidecar. (6) C's note on the room checks
+was half right (above). *For D.6 to D.8 and Audit D.* D.6: a stop for
+the disk drops what was taken up, the sidecar and its runs, whether it
+ends the run before the move has gone on (`run`: only a pause's stop
+keeps `levelKept_`) or inside it (`step`: a pass that fails forgets the
+sidecar and lets the runs go), and the move is made again; a pause in
+either place keeps it. A switch that is stopped or fails while it writes
+has already dropped the sidecar (it drops before its first write), so
+the saved search it leaves makes the move again. The budget counts the
+kept runs as the store's files from the take-up on (`store_.adopt`).
+D.8: the CLI's and the session's words at a pause still say the move is
+searched again, and `lostMs` is still the whole move's time;
+`SlideMoveTell` now knows what was taken up (`tookUp`), and the estimate
+is right for a move that went on. A run that takes work up says so at
+Info before its "Carried on the saved search" line (one case that read
+the first line was changed; and the session's case of a cut move's time
+now pauses in a move with blocks to spare, the run after it expanding
+only the rest). Audit D: the mutations are in the scratch runner's table
+(twenty, listed above); a pause that had expanded nothing of a first
+pass saves no sidecar, by D.3's rule, and a pause that comes as a move
+reaches the goal keeps nothing (the step ends at the goal, and a stop
+while the path is read leaves the level to be made again: the last move
+of a search from the start alone, in the tests); `convertToWindow` is
+the one place a switch drops the sidecar, and `cutFilesOf` the one place
+a cut does.
 
 **D.6 Disk (Opus 5.5, xhigh).** The stop's save no longer finds the
 move's files gone (S:384-390): the save first tries with the runs kept,

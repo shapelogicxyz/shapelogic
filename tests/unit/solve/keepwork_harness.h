@@ -9,8 +9,11 @@
 /// expansion, carried on, and compared with the same search never stopped,
 /// level for level (test_sliding_keepwork.cpp); and, of the run stopped,
 /// what the pause kept of the pass it halted (D.2): the blocks expanded,
-/// exactly; and what its save left of them in the search's folder (D.3):
-/// the runs, named by the sidecar beside the state.
+/// exactly; what its save left of them in the search's folder (D.3): the
+/// runs, named by the sidecar beside the state; and (D.4) that the run
+/// which carries the search on goes on from them, expanding the rest of
+/// the pass and nothing twice, through a second and a third pause in the
+/// same pass too.
 
 #include "../scratch_dir.h"
 #include "slide_levels_test_helpers.h"
@@ -285,6 +288,13 @@ struct KeepWorkMove {
 // nothing of the pass it halted, and to be saved all the same. With
 // `carryArm`, the search of the first run that carries the search on is
 // changed by it first (a look at the folder as that run finds its way in).
+// With `again` (stopAndCarryOn), the pass is paused again before the search
+// is carried on, once for each entry: a run that goes on from what the stop
+// before it kept and is stopped after so many grabs more (as
+// SlideGrabStop::grabs counts them of a pass that goes on: 0 stops it
+// before it expands anything), with the threads of the runs that carry on.
+// The pass must have blocks left past each. With `armAgain`, the search of
+// each such run is changed by it first.
 struct KeepWorkRun {
   unsigned int stopThreads = 0;
   unsigned int carryThreads = 0;
@@ -292,6 +302,8 @@ struct KeepWorkRun {
   std::function<void(SlideSearch&)> arm = {};
   bool keeps = true;
   std::function<void(SlideSearch&)> carryArm = {};
+  std::vector<std::size_t> again = {};
+  std::function<void(SlideSearch&)> armAgain = {};
 };
 
 // What a stop came to.
@@ -322,10 +334,20 @@ struct KeepWorkResult {
   bool setForSet = false;
   // the run that carried the search on: the blocks and passes of the move
   // it took up instead of making them again (SlideSearch::blocksTakenUp,
-  // partsTakenUp). The blocks are 0 until group D keeps them (D.4: then
-  // the blocks the stop kept, blocksTaken).
+  // partsTakenUp: the blocks the stop kept, blocksTaken, and the passes),
+  // the arrangements of those blocks and the ones the pass expanded itself
+  // after them (keysTakenUp, takenUpRest)
   std::uint64_t blocksTakenUp = 0;
   unsigned int partsTakenUp = 0;
+  std::uint64_t keysTakenUp = 0;
+  std::uint64_t takenUpRest = 0;
+  // the grabs that run took of the pass the move went on with, and the
+  // blocks the level had then (0: none counted)
+  std::size_t carriedGrabs = 0;
+  std::size_t carriedBlocks = 0;
+  // the pauses in the pass, this one with those before it (KeepWorkRun::
+  // again): 1 for a pass paused once
+  unsigned int pauses = 1;
 };
 
 // Group D's proof (SLIDE-PAUSE-KEEP-WORK-PLAN, D.1): a search of a kind
@@ -351,6 +373,16 @@ struct KeepWorkResult {
 //   expanded and where the other end stood, nothing in the folder that
 //   neither names, and no sidecar where nothing was expanded and no pass
 //   done;
+// - the run that carries it on (D.4) goes on from what the pause kept: the
+//   blocks and the passes the sidecar names are taken up, the pass expands
+//   the arrangements after them and no other (the two counts are the
+//   level's, and the grabs it takes are no more than the blocks left
+//   need), and nothing is taken up where nothing was kept;
+// - paused again in the same pass (KeepWorkRun::again), any number of
+//   times: each such run takes up what the pause before kept, and what its
+//   own pause keeps is everything before the arrangement it would go on
+//   from, checked as the first pause's is (the level search's proof, the
+//   sidecar, the folder), the search still saved at the move before;
 // - carried on to the move's end: every level, as arrangements, the
 //   visited sets (set for set where the stop left them so, else as each
 //   end's arrangements; each set whole levels), the count and the one-way
@@ -450,13 +482,40 @@ class KeepWorkHarness {
     return stopRun(run, dir, r, told);
   }
 
+  // The search a stop left paused in the work folder `dir` (stopIn's `r`, or
+  // this function's), carried on and paused again in the same pass, after
+  // `grabs` grabs more (KeepWorkRun::again says how they are counted): the
+  // run goes on from what the pause before kept (checkTakenUp) and what its
+  // own pause keeps is that with what it expanded itself, checked as a
+  // first pause's is. The pass must have blocks left past those grabs. `r`
+  // becomes this stop's.
+  void stopAgainIn(const std::filesystem::path& dir, KeepWorkResult& r, std::size_t grabs,
+                   const KeepWorkRun& run = {}) {
+    INFO(kind_.name << ": paused again in the move from " << r.at.move << " moves deep, pass "
+                    << r.at.pass << " (pause " << r.pauses + 1 << " of the pass), after " << grabs
+                    << " grabs more");
+    KeepWorkResult next;
+    next.at = r.at;
+    next.at.grabs = grabs;
+    next.pauses = r.pauses + 1;
+    std::vector<std::string> none;
+    (void)stopRun(run, dir, next, none, &r);
+    // (the pass had blocks left)
+    REQUIRE(next.stopped);
+    // (no level is told by a run that only goes on with the move)
+    CHECK_THAT(none, Catch::Matchers::IsEmpty());
+    r = std::move(next);
+  }
+
   // The saved search in the work folder `dir`, the search of this kind
   // saved `r.at.move` moves deep in whatever way (a stop inside the move
   // from there, the folder as a run killed during that stop's save leaves
   // it, a sidecar spoilt), carried on and compared with the search never
   // stopped as stopAndCarryOn compares it, but for the levels the runs told
   // and the visited sets set for set (each end's arrangements are). What
-  // the run that carried it on took up goes into `r`; its log is given.
+  // the run that carried it on took up goes into `r`, for the case to
+  // check against the sidecar that folder holds (checkTakenUp); its log is
+  // given.
   std::vector<std::string> carryOnIn(const std::filesystem::path& dir, KeepWorkResult& r,
                                      const KeepWorkRun& run = {}) {
     INFO(kind_.name << ": carried on from " << r.at.move << " moves deep");
@@ -464,7 +523,7 @@ class KeepWorkHarness {
     r.setForSet = false;
     std::vector<std::string> log;
     carryOn(run, dir, dir / searchName(g.puz, g.pr(), *g.start, kind_.make(dir)).folder, r,
-            nullptr, &log);
+            nullptr, &log, false);
     return log;
   }
 
@@ -489,19 +548,65 @@ class KeepWorkHarness {
     if (!r.stopped) {
       return r;
     }
+    // paused again in the same pass, each run going on from what the pause
+    // before it kept
+    for (const std::size_t grabs : run.again) {
+      stopAgainIn(dir, r, grabs, run);
+    }
     std::vector<std::string> log;
     carryOn(run, dir, folder, r, &told, &log);
-    // the run that carried it on found nothing wrong with the sidecar; and
-    // (until a search goes on from the blocks kept, D.4: then
-    // r.blocksTakenUp says they were used) read, checked and let go of them
+    // the run that carried it on found nothing wrong with the sidecar, and
+    // said so where it went on from what the pause kept (what it took up
+    // is checked by carryOn: takenUp)
     const auto says = [&log](const std::string& text) {
       return std::ranges::any_of(
           log, [&](const std::string& line) { return line.find(text) != std::string::npos; });
     };
     CHECK_FALSE(says("is not taken up ("));
-    CHECK(says("is not taken up yet: the pass is expanded again from its first block.") ==
-          r.sidecar.has_value());
+    CHECK(says(" goes on where the pause left its expansion: ") ==
+          (r.sidecar.has_value() && r.sidecar->blocks.has_value() &&
+           r.sidecar->blocks->keys != 0));
     return r;
+  }
+
+  // What the run that carried a search on took up of the move a pause cut
+  // short (`r`: stopAndCarryOn's or carryOnIn's), against the sidecar it
+  // found and could take up, `side` (none: nothing was kept, or what was
+  // kept could not be taken up, and then nothing is). The blocks and passes
+  // the sidecar names are taken up with their arrangements, and of the
+  // pass the move went on with only the arrangements after them are
+  // expanded. With `whole` that pass came to its end in the run: the
+  // arrangements taken up and those it expanded are the level's, each
+  // once. The grabs it took of the pass (where counted) are no more than
+  // the blocks from the one it went on in need (a block holds kBlockKeys
+  // arrangements at the most, so those taken up fill at least so many
+  // blocks before it): a pass made again from its first block takes more.
+  static void checkTakenUp(const KeepWorkResult& r,
+                           const std::optional<sliding::detail::SavedParts>& side,
+                           bool whole = true) {
+    INFO("what the run that carried it on took up");
+    if (!side) {
+      CHECK(r.blocksTakenUp == 0);
+      CHECK(r.partsTakenUp == 0);
+      CHECK(r.keysTakenUp == 0);
+      CHECK(r.takenUpRest == 0);
+      return;
+    }
+    CHECK(r.partsTakenUp == side->nextPass);
+    REQUIRE(side->blocks.has_value());
+    CHECK(r.blocksTakenUp == side->blocks->done);
+    CHECK(r.keysTakenUp == side->blocks->keys);
+    if (whole) {
+      CHECK(r.keysTakenUp + r.takenUpRest == side->curKeys);
+    } else {
+      CHECK(r.keysTakenUp + r.takenUpRest <= side->curKeys);
+    }
+    if (r.carriedGrabs != 0) {
+      const auto filled = static_cast<std::size_t>(side->blocks->keys / levels::kBlockKeys);
+      REQUIRE(filled <= r.carriedBlocks);
+      CHECK(r.carriedGrabs <= (r.carriedBlocks - filled + sliding::detail::kBlocksPerGrab - 1) /
+                                  sliding::detail::kBlocksPerGrab);
+    }
   }
 
  private:
@@ -510,16 +615,23 @@ class KeepWorkHarness {
   // for the move that ends the search) to the search's end, and compared as
   // the class's comment says. `told`: the levels the runs before told, the
   // levels these tell checked with them (none: not checked). `log`, when
-  // set, gets the lines of the first run that carries it on.
+  // set, gets the lines of the first run that carries it on. What that run
+  // took up is told into `r`, and with `check` checked against r.sidecar
+  // (checkTakenUp).
   void carryOn(const KeepWorkRun& run, const std::filesystem::path& dir,
                const std::filesystem::path& folder, KeepWorkResult& r,
-               std::vector<std::string>* told, std::vector<std::string>* log) {
+               std::vector<std::string>* told, std::vector<std::string>* log,
+               bool check = true) {
     const GridBoard& g = *kind_.board;
     const SlideGrabStop at = r.at;
     // (the move's end, when the search goes on after it)
     const bool movesOn = at.move < lastMove();
     std::mutex logLock;
     bool first = true;
+    // the grabs the first run takes of the pass the move goes on with, and
+    // the blocks the level has then
+    SlideMoveTell tell;
+    GrabCount grabs;
     const auto carry = [&](unsigned int maxDepth, LevelSizes& levels) {
       SlideSearch s = kind_.make(dir);
       if (run.carryThreads != 0) {
@@ -534,6 +646,9 @@ class KeepWorkHarness {
           log->push_back(line);
         };
       }
+      if (isFirst) {
+        grabs.watch(s, tell, at.move, r.sidecar ? r.sidecar->nextPass : 0);
+      }
       if (run.carryArm && isFirst) {
         run.carryArm(s);
       }
@@ -542,6 +657,8 @@ class KeepWorkHarness {
       s.onLog = nullptr;
       s.onGrab = nullptr;
       s.onPart = nullptr;
+      s.onDepth = nullptr;
+      s.moveTell = nullptr;
       CHECK(s.resumed);
       return std::make_pair(std::move(s), std::move(path));
     };
@@ -549,8 +666,10 @@ class KeepWorkHarness {
       INFO("carried on to the move's end");
       LevelSizes levels;
       const auto [second, path] = carry(static_cast<unsigned int>(at.move + 1), levels);
-      r.blocksTakenUp = second.blocksTakenUp;
-      r.partsTakenUp = second.partsTakenUp;
+      takenUp(second, grabs, r);
+      if (check) {
+        checkTakenUp(r, r.sidecar, true);
+      }
       CHECK_FALSE(path.has_value());
       REQUIRE(second.outcome == SlideOutcome::Stopped);
       REQUIRE(second.depth == at.move + 1);
@@ -595,8 +714,12 @@ class KeepWorkHarness {
       LevelSizes levels;
       const auto [last, path] = carry(0, levels);
       if (!movesOn) {
-        r.blocksTakenUp = last.blocksTakenUp;
-        r.partsTakenUp = last.partsTakenUp;
+        // (the move that ends the search: of a search from the start alone
+        // its expansion ends at the goal, short of the level's end)
+        takenUp(last, grabs, r);
+        if (check) {
+          checkTakenUp(r, r.sidecar, fromGoal_);
+        }
       }
       REQUIRE(path.has_value());
       CHECK(last.outcome == SlideOutcome::Found);
@@ -617,39 +740,73 @@ class KeepWorkHarness {
     }
   }
 
+  // The grabs a run takes of one pass of one move, as they are expanded
+  // (SlideSearch::onGrab): how many, the furthest block any of them ended
+  // at, and the blocks the level had.
+  struct GrabCount {
+    std::atomic<std::uint64_t> moveAt{0};
+    std::atomic<std::size_t> grabbed{0};
+    std::atomic<std::size_t> furthest{0};
+    std::atomic<std::size_t> blocksTold{0};
+
+    // Counts for `s`, told its moves in `tell`, the grabs of pass `pass`
+    // (from 0) of the move from `move` moves deep.
+    void watch(SlideSearch& s, SlideMoveTell& tell, std::uint64_t move, unsigned int pass) {
+      s.moveTell = &tell;
+      s.onDepth = [this](std::uint64_t depth) { moveAt.store(depth); };
+      s.onGrab = [this, &tell, move, pass](std::size_t end, std::size_t blocks) {
+        if (moveAt.load() == move && tell.snapshot().pass == pass + 1) {
+          grabbed.fetch_add(1);
+          blocksTold.store(blocks);
+          std::size_t was = furthest.load();
+          while (was < end && !furthest.compare_exchange_weak(was, end)) {
+          }
+        }
+      };
+    }
+  };
+
+  // What the run `s` took up of the move a pause cut short, into `r`, with
+  // the grabs it took of the pass the move went on with.
+  static void takenUp(const SlideSearch& s, const GrabCount& grabs, KeepWorkResult& r) {
+    r.blocksTakenUp = s.blocksTakenUp;
+    r.partsTakenUp = s.partsTakenUp;
+    r.keysTakenUp = s.keysTakenUp;
+    r.takenUpRest = s.takenUpRest;
+    r.carriedGrabs = grabs.grabbed.load();
+    r.carriedBlocks = grabs.blocksTold.load();
+  }
+
   // The run stopped at r.at in the work folder `dir` (stopAndCarryOn's and
   // stopOnly's): the checks of the run stopped and of what its pause kept,
   // its levels told into `told`, and what it came to into `r`. Gives the
   // search's folder; empty where the stop did not stop the search.
+  //
+  // With `before` the run carries on the search that stop left, paused in
+  // the same pass (KeepWorkRun::again): it goes on from what that pause
+  // kept and is stopped again after r.at.grabs grabs of its own, and what
+  // its pause keeps is that with what it expanded itself.
   std::filesystem::path stopRun(const KeepWorkRun& run, const std::filesystem::path& dir,
-                                KeepWorkResult& r, std::vector<std::string>& told) {
+                                KeepWorkResult& r, std::vector<std::string>& told,
+                                const KeepWorkResult* before = nullptr) {
     const GridBoard& g = *kind_.board;
     const SlideGrabStop at = r.at;
     const bool movesOn = at.move < lastMove();
 
     // the run stopped, its grabs of the pass counted as they are expanded
     SlideSearch first = kind_.make(dir);
-    if (run.stopThreads != 0) {
-      first.threads = run.stopThreads;
+    if (const unsigned int threads = before != nullptr ? run.carryThreads : run.stopThreads;
+        threads != 0) {
+      first.threads = threads;
     }
     first.stopAtGrab = r.at;
     first.maxDepth = movesOn ? static_cast<unsigned int>(at.move + 1) : 0;
     SlideMoveTell tell;
-    first.moveTell = &tell;
-    std::atomic<std::uint64_t> moveAt{0};
-    std::atomic<std::size_t> grabbed{0};
-    std::atomic<std::size_t> furthest{0};
-    std::atomic<std::size_t> blocksTold{0};
-    first.onDepth = [&](std::uint64_t depth) { moveAt.store(depth); };
-    first.onGrab = [&](std::size_t end, std::size_t blocks) {
-      if (moveAt.load() == at.move && tell.snapshot().pass == at.pass + 1) {
-        grabbed.fetch_add(1);
-        blocksTold.store(blocks);
-        std::size_t was = furthest.load();
-        while (was < end && !furthest.compare_exchange_weak(was, end)) {
-        }
-      }
-    };
+    GrabCount count;
+    count.watch(first, tell, at.move, at.pass);
+    const std::atomic<std::size_t>& grabbed = count.grabbed;
+    const std::atomic<std::size_t>& furthest = count.furthest;
+    const std::atomic<std::size_t>& blocksTold = count.blocksTold;
     // what the pause keeps of the pass (group D): checked by the level
     // search as it halts, and its runs read here while the save holds them
     first.proveBlocksKept = true;
@@ -669,8 +826,8 @@ class KeepWorkHarness {
       r.keptOneWay = arrangementsIn(kept.oneWayFiles, first.keyWidth);
       runsRead = true;
     };
-    if (run.arm) {
-      run.arm(first);
+    if (before == nullptr ? run.arm : run.armAgain) {
+      (before == nullptr ? run.arm : run.armAgain)(first);
     }
     LevelSizes firstLevels;
     firstLevels.watch(first);
@@ -680,6 +837,11 @@ class KeepWorkHarness {
       CHECK(first.stopAtGrab.on);
       CHECK_FALSE(first.blocksKept.has_value());
       return {};
+    }
+    if (before != nullptr) {
+      CHECK(first.resumed);
+      takenUp(first, count, r);
+      checkTakenUp(r, before->sidecar, false);
     }
     r.blocksTaken = *first.grabStopped;
     r.levelCut = first.levelCut;
@@ -696,9 +858,11 @@ class KeepWorkHarness {
     // the threads
     const KeepWorkMove& move = moves_.at(at.move);
     CHECK(r.blocksTaken == at.grabs * sliding::detail::kBlocksPerGrab);
-    CHECK(r.blocksTaken < move.blocks);
     CHECK(grabbed.load() == at.grabs);
-    CHECK(furthest.load() == r.blocksTaken);
+    if (before == nullptr) {
+      CHECK(r.blocksTaken < move.blocks);
+      CHECK(furthest.load() == r.blocksTaken);
+    }
     told = firstLevels.lines;
     const std::filesystem::path folder = dir / searchName(g.puz, g.pr(), *g.start, first).folder;
     // saved as the search stopped between the moves: its levels and count
@@ -711,13 +875,13 @@ class KeepWorkHarness {
       CHECK(paused.visited == 0);
       r.setForSet = movesOn;
     } else {
-      const SavedSets& before = between(at.move);
-      CHECK(paused.depth == before.depth);
-      CHECK(paused.levels == before.levels);
-      CHECK(paused.visited == before.visited);
-      CHECK(paused.oneWayRepeats == before.oneWayRepeats);
+      const SavedSets& last = between(at.move);
+      CHECK(paused.depth == last.depth);
+      CHECK(paused.levels == last.levels);
+      CHECK(paused.visited == last.visited);
+      CHECK(paused.oneWayRepeats == last.oneWayRepeats);
       r.setForSet =
-          movesOn && (paused.sets == before.sets || paused.sets == between(at.move + 1).sets);
+          movesOn && (paused.sets == last.sets || paused.sets == between(at.move + 1).sets);
     }
 
     // What the pause kept of the pass it halted: the blocks before the
@@ -740,7 +904,35 @@ class KeepWorkHarness {
     CHECK(kept.depth == paused.depth.at(static_cast<std::size_t>(kept.end)));
     CHECK(kept.pass == at.pass);
     CHECK(kept.passes == move.passes);
-    CHECK(kept.blocks == r.blocksTaken);
+    // (a pause before this one that had expanded nothing of a first pass
+    // saved nothing, checked below: the run made the pass from its first
+    // block then, as a first pause's does, and took nothing up, checked
+    // above)
+    if (before != nullptr) {
+      REQUIRE(before->blocksKept.has_value());
+    }
+    const KeepWorkResult* const wentOn =
+        before != nullptr && before->sidecar.has_value() ? before : nullptr;
+    if (wentOn == nullptr) {
+      CHECK(kept.blocks == r.blocksTaken);
+    } else {
+      // (from the block the pass went on in: at least its own grabs' blocks,
+      // and as far as the furthest of them went)
+      CHECK(kept.blocks >= r.blocksTaken);
+      if (at.grabs != 0) {
+        CHECK(kept.blocks == furthest.load());
+      }
+      // what was taken up and what this run expanded after it, no more
+      CHECK(kept.keys == first.keysTakenUp + first.takenUpRest);
+      CHECK(kept.keys >= wentOn->blocksKept->keys);
+      if (at.grabs == 0) {
+        CHECK(first.takenUpRest == 0);
+        CHECK(kept.next == wentOn->blocksKept->next);
+      } else {
+        CHECK(first.takenUpRest > 0);
+        CHECK(kept.next != wentOn->blocksKept->next);
+      }
+    }
     // (of the level's blocks as this run cut them: a level made in memory
     // is cut where the threads of its merge met, so by their number, and
     // not as the search never stopped cut it, KeepWorkMove::blocks)
@@ -757,14 +949,19 @@ class KeepWorkHarness {
           paused.levels.at(static_cast<std::size_t>(kept.end)).at(kept.depth);
       REQUIRE(kept.next.size() * sizeof(std::uint64_t) == width);
       const std::string next(reinterpret_cast<const char*>(kept.next.data()), width);
-      std::size_t before = 0;
-      while (before * width < level.size() && level.compare(before * width, width, next) != 0) {
-        before++;
+      std::size_t ahead = 0;
+      while (ahead * width < level.size() && level.compare(ahead * width, width, next) != 0) {
+        ahead++;
       }
-      CHECK(before * width < level.size());
-      CHECK(kept.keys == before);
-      CHECK(kept.keys <= kept.blocks * levels::kBlockKeys);
-      CHECK((kept.keys == 0) == (kept.blocks == 0));
+      CHECK(ahead * width < level.size());
+      CHECK(kept.keys == ahead);
+      if (wentOn == nullptr) {
+        CHECK(kept.keys <= kept.blocks * levels::kBlockKeys);
+        CHECK((kept.keys == 0) == (kept.blocks == 0));
+      } else {
+        // (the arrangement may lie inside the block the pass went on in)
+        CHECK(kept.keys < (kept.blocks + 1) * levels::kBlockKeys);
+      }
     }
     // the runs: files of the search's folder, read whole while the save
     // held them, with as many arrangements as it says, no fewer than each
@@ -777,17 +974,34 @@ class KeepWorkHarness {
     CHECK(r.keptOneWay.size() <= kept.oneWayKeys);
     CHECK((kept.runKeys == 0) == r.keptRuns.empty());
     CHECK((kept.oneWayKeys == 0) == r.keptOneWay.empty());
-    if (kept.blocks == 0) {
+    if (kept.keys == 0) {
       CHECK(kept.runs + kept.oneWayRuns == 0);
+    }
+    if (before != nullptr) {
+      // (the runs taken up are among them, as they were)
+      CHECK(std::ranges::includes(r.keptRuns, before->keptRuns));
+      CHECK(std::ranges::includes(r.keptOneWay, before->keptOneWay));
+      CHECK(kept.runs >= before->blocksKept->runs);
+      CHECK(kept.oneWayRuns >= before->blocksKept->oneWayRuns);
+      if (at.grabs == 0) {
+        CHECK((r.keptRuns == before->keptRuns));
+        CHECK((r.keptOneWay == before->keptOneWay));
+        CHECK(kept.runFiles == before->blocksKept->runFiles);
+        CHECK(kept.oneWayFiles == before->blocksKept->oneWayFiles);
+      }
     }
     if (kept.runs + kept.oneWayRuns != 0) {
       CHECK(kept.fileBytes > 0);
     }
     // the flush was told to its end, in bytes of keys: all the threads
     // held, written
+    // (of a pass paused again: this pause's flush, the bytes kept being
+    // those of every flush of the pass)
+    const std::uint64_t flushedBefore = before != nullptr ? before->blocksKept->flushBytes : 0;
     CHECK_FALSE(stopping.flushing.load());
-    CHECK(stopping.flushTotalBytes.load() == kept.flushBytes);
-    CHECK(stopping.flushDoneBytes.load() == kept.flushBytes);
+    REQUIRE(kept.flushBytes >= flushedBefore);
+    CHECK(stopping.flushTotalBytes.load() == kept.flushBytes - flushedBefore);
+    CHECK(stopping.flushDoneBytes.load() == kept.flushBytes - flushedBefore);
     CHECK(kept.flushBytes % (first.keyWidth / 8) == 0);
     // the level search's own check (SlideSearch::proveBlocksKept): the
     // runs hold exactly what the blocks before the watermark reach, none of

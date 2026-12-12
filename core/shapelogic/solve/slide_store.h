@@ -1407,8 +1407,21 @@ bool readSavedParts(const std::filesystem::path& dir, SavedParts& p);
 // Deletes kPartsFile in `dir`, then the parts and runs it names that
 // state.bin does not (a part may be the level a later save names, where the
 // file was left behind): a switch that does not carry the saved search on
-// as it is (windowFromSaved) frees their disk. Nothing else is touched.
+// as it is (convertToWindow's `freeFull`) frees their disk. Nothing else is
+// touched.
 void dropSavedParts(const std::filesystem::path& dir);
+
+// The bytes dropSavedParts frees in `dir`: kPartsFile and the files it
+// would delete with it, each counted where it has no other name. 0 with no
+// kPartsFile there. For the room a switch asks for before it drops them.
+std::uint64_t savedPartsBytes(const std::filesystem::path& dir);
+
+// Deletes kPartsFile in `dir` alone, the folder synced after it, and
+// nothing it names: for the level search that goes on from what it names
+// (LevelSearch::forgetSidecar), before any of those files is merged away,
+// so that a kPartsFile on the disk never names a file that is gone by the
+// search's own doing.
+void removeSavedParts(const std::filesystem::path& dir);
 
 // What freeSavedSource did.
 enum class SourceEnd : std::uint8_t {
@@ -1676,9 +1689,14 @@ struct LevelRecode {
                                      const std::filesystem::path& to)>
       write;
   // When set, asked once before any level is written, with the bytes the
-  // levels to write again take as they are and those of the largest of
-  // them: why they cannot be written (no room on the disk), or nothing.
-  std::function<std::optional<std::string>(std::uint64_t bytes, std::uint64_t largest)> room;
+  // levels to write again take as they are, those of the largest of them,
+  // and the bytes the conversion frees before it writes (`leftover`: what a
+  // pause kept of a level cut short in the saved search, savedPartsBytes,
+  // where it goes): why they cannot be written (no room on the disk), or
+  // nothing.
+  std::function<std::optional<std::string>(std::uint64_t bytes, std::uint64_t largest,
+                                           std::uint64_t leftover)>
+      room;
   // When set, told each level once it is written again: which it is, what
   // it came to, and how many of the levels are written now, of how many.
   std::function<void(const WindowLevel& level, const RecodedLevel& written, std::size_t done,
@@ -1718,8 +1736,9 @@ struct LevelRecode {
 // first (WindowPlan), so that a stop loses the least work.
 //
 // Nothing of `full` or of its folders in offload folders is ever written,
-// renamed or deleted: its state.bin is read, its level files are looked at,
-// and read (recode), linked or copied from. Every file made is a file of
+// renamed or deleted (but for what `freeFull` says below): its state.bin is
+// read, its level files are looked at, and read (recode), linked or copied
+// from. Every file made is a file of
 // `windowed`.making itself, under a level's own name (a state that names a
 // level by a path is refused: planWindow), and what a conversion that does
 // not end well takes away again is `windowed`.making alone.
@@ -1727,7 +1746,14 @@ struct LevelRecode {
 // With `freeFull` the state written names `full` as the saved search the
 // search made is to delete once it no longer needs it (SavedSearch::source:
 // `fullKey`, each end's depth and what it had visited); the state is then
-// BTSLSV08 whatever the keys. Nothing is deleted here.
+// BTSLSV08 whatever the keys. Nothing of it is deleted here but what a
+// pause kept of the level it cut short (kPartsFile and what it names:
+// dropSavedParts), which is the saved search's own, no part of its state,
+// and nothing the conversion reads: it goes once the conversion is planned
+// and has its room (asked with those bytes as free), before the first file
+// is written, so that their disk is the conversion's, and a conversion
+// refused before that leaves it. Without `freeFull` it stays, for the saved
+// search to go on from as it was.
 //
 // With `fromWindow` (and `wallLevels`; docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md,
 // stage 5) the saved search in `full` is one with a window of levels, from

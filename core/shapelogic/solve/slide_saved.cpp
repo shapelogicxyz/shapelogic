@@ -1154,20 +1154,19 @@ bool readSavedParts(const std::filesystem::path& dir, SavedParts& p) {
   return getSavedParts(in, version, p);
 }
 
-void dropSavedParts(const std::filesystem::path& dir) {
+namespace {
+
+// The files of `dir` that go with its kPartsFile (dropSavedParts): the
+// parts and runs it names, each a name with no folder in it, that state.bin
+// does not name. None where either does not read.
+std::vector<std::filesystem::path> savedPartsFiles(const std::filesystem::path& dir) {
+  std::vector<std::filesystem::path> files;
   SavedParts p;
-  const bool read = readSavedParts(dir, p);
-  std::error_code ec;
-  std::filesystem::remove(dir / kPartsFile, ec);
-  if (!read) {
-    return;
-  }
-  // (a name with no folder in it, of a file state.bin does not name)
-  std::set<std::string> named;
   SavedSearch st;
-  if (!readState(dir, st, true)) {
-    return;
+  if (!readSavedParts(dir, p) || !readState(dir, st, true)) {
+    return files;
   }
+  std::set<std::string> named;
   for (const SavedSide& s : st.side) {
     named.insert({s.prev, s.cur});
     for (const auto& level : s.stored) {
@@ -1184,14 +1183,55 @@ void dropSavedParts(const std::filesystem::path& dir) {
     lists.push_back(&p.blocks->runs);
     lists.push_back(&p.blocks->oneWay);
   }
+  std::set<std::string> seen;
   for (const NamedSets* list : lists) {
     for (const auto& [name, keys] : *list) {
       const std::filesystem::path file(name);
       if (!name.empty() && file.filename() == file && file.extension() == ".keys" &&
-          !named.contains(name)) {
-        std::filesystem::remove(dir / file, ec);
+          !named.contains(name) && seen.insert(name).second) {
+        files.push_back(dir / file);
       }
     }
+  }
+  return files;
+}
+
+}  // namespace
+
+void dropSavedParts(const std::filesystem::path& dir) {
+  // (read while the sidecar is there; it goes first, so that none is ever
+  // left naming files that are gone)
+  const std::vector<std::filesystem::path> files = savedPartsFiles(dir);
+  std::error_code ec;
+  std::filesystem::remove(dir / kPartsFile, ec);
+  for (const std::filesystem::path& file : files) {
+    std::filesystem::remove(file, ec);
+  }
+}
+
+std::uint64_t savedPartsBytes(const std::filesystem::path& dir) {
+  std::vector<std::filesystem::path> files = savedPartsFiles(dir);
+  files.push_back(dir / kPartsFile);
+  std::uint64_t bytes = 0;
+  for (const std::filesystem::path& file : files) {
+    std::error_code ec;
+    const std::filesystem::directory_entry e(file, ec);
+    // (a file with another name as well frees nothing)
+    if (ec || !e.is_regular_file(ec) || e.is_symlink(ec) || e.hard_link_count(ec) != 1 || ec) {
+      continue;
+    }
+    const std::uintmax_t n = e.file_size(ec);
+    bytes += ec ? 0 : n;
+  }
+  return bytes;
+}
+
+void removeSavedParts(const std::filesystem::path& dir) {
+  std::error_code ec;
+  if (std::filesystem::remove(dir / kPartsFile, ec) && !ec) {
+    // (on the disk before a file it named goes: a power cut after that
+    // must not bring it back beside files that are gone)
+    io::syncFolder(dir);
   }
 }
 
@@ -2027,10 +2067,19 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
   out.depth[1] = plan.state.side[1].depth;
   out.carried = wallLevels != 0;
   if (recode && recode.room) {
-    // written again they take disk of their own: is there room?
-    if (const std::optional<std::string> no = recode.room(plan.bytes, plan.largest)) {
+    // written again they take disk of their own: is there room? (with what
+    // goes below counted as free)
+    if (const std::optional<std::string> no =
+            recode.room(plan.bytes, plan.largest, freeFull ? savedPartsBytes(full) : 0)) {
       return fail(Errc::IoError, *no);
     }
+  }
+  // What a pause kept of the level it cut short in the saved search is its
+  // own, and nothing read here: where the search made will delete the saved
+  // one, it goes now, its disk this conversion's (a conversion refused
+  // above leaves it; kept, the saved search keeps it to go on with).
+  if (freeFull) {
+    dropSavedParts(full);
   }
   // (only ever the folder being made: never anything of `full`)
   const auto undo = [&](const std::string& why, Errc code = Errc::IoError) {

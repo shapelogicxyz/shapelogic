@@ -140,15 +140,24 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
       now.stage == SlideMoveStage::Expanding || now.stage == SlideMoveStage::Visited;
 
   // One pass's expansion (every pass goes through the whole level), the
-  // threads' writing apart.
+  // threads' writing apart. Of a pass that went on from what a pause kept
+  // (takenUp), what this run expands of it: the rest of the level, at the
+  // rate of the arrangements it expanded itself. A later pass, the passes
+  // done and the last whole level's split are of a whole level, which is to
+  // that rest as `wholeLevel`.
+  const std::uint64_t takenUp = std::min(now.takenUp, std::min(now.done, now.total));
+  const double wholeLevel =
+      takenUp != 0 && takenUp < now.total
+          ? static_cast<double>(now.total) / static_cast<double>(now.total - takenUp)
+          : 1.0;
   std::optional<double> expand;
   if (now.stage != SlideMoveStage::Expanding || (now.total != 0 && now.done >= now.total)) {
     expand = ms(now.expandMs);
   } else {
-    expand = wholeAtRate(now.done, now.total, now.expandMs, kMoveRateShare);
+    expand = wholeAtRate(now.done - takenUp, now.total - takenUp, now.expandMs, kMoveRateShare);
     if (!expand && now.passesDone > 0) {
       // (too early to tell: as long as the passes before it took)
-      expand = std::max(ms(now.doneExpandMs) / now.passesDone, ms(now.expandMs));
+      expand = std::max(ms(now.doneExpandMs) / now.passesDone / wholeLevel, ms(now.expandMs));
     }
   }
   // The pass's writing, whole: to its expansion as the passes done had it,
@@ -169,7 +178,7 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
   const double expandLeft =
       expand && writing ? std::max(*expand - ms(now.expandMs), 0.0) + (write - ms(now.writeMs))
                         : 0.0;
-  const double passWhole = expand ? *expand + write : 0.0;
+  const double passWhole = expand ? (*expand + write) * wholeLevel : 0.0;
 
   // One pass's merges: as the passes done had them, or as the last whole
   // level's merges were against one expansion of it, a pass taking its
@@ -180,7 +189,7 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
   // (one expansion of this level against one of that)
   const std::optional<double> scale =
       expand && split.passes != 0 && split.expandMs != 0
-          ? std::optional<double>(*expand * split.passes / ms(split.expandMs))
+          ? std::optional<double>(*expand * wholeLevel * split.passes / ms(split.expandMs))
           : std::nullopt;
   if (now.passesDone > 0) {
     merge = ms(now.doneMergeMs) / now.passesDone;

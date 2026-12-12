@@ -459,6 +459,7 @@ class SlideStartStops {
     now.passes = move.passes;
     now.done = move.done;
     now.total = move.total;
+    now.takenUp = move.takenUp;
     // the pass's expansion, the threads' writing of their runs apart
     const std::uint64_t expanding =
         span(move.passSince, move.expandedAt != 0 ? move.expandedAt : clock);

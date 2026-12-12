@@ -372,6 +372,8 @@ class LevelSearch {
     search_.partsKept = 0;
     search_.partsTakenUp = 0;
     search_.blocksTakenUp = 0;
+    search_.keysTakenUp = 0;
+    search_.takenUpRest = 0;
     search_.blocksKept.reset();
     search_.blocksProof.reset();
     search_.grabStopped.reset();
@@ -474,7 +476,7 @@ class LevelSearch {
     // save cannot be written with it, it is written without it, as it
     // was before any of it was kept (the state first, the level's work last).
     if (levelKept_ && !(stopped && !aborted())) {
-      levelKept_.reset();
+      dropKept();
     }
     tellKeptSave(SlideKeptStep::Flushed);
     folder_.keep = false;
@@ -483,7 +485,7 @@ class LevelSearch {
     if (!savedNow && save && levelKept_) {
       tellLog(LogLevel::Debug, "The search could not be saved with the work kept of the level "
                                "it was making: it is saved without it.");
-      levelKept_.reset();
+      dropKept();
       savedNow = saveState(stopped ? search_.stopProgress : nullptr);
     }
     if (savedNow) {
@@ -504,7 +506,7 @@ class LevelSearch {
       tellKeptSave(SlideKeptStep::StateWritten);
       saveBlocks();
       if (levelKept_ && !saveKept(*levelKept_)) {
-        levelKept_.reset();
+        dropKept();
       }
       if (!levelKept_) {
         // (and no sidecar of another state's stays beside this one: none
@@ -512,6 +514,8 @@ class LevelSearch {
         std::error_code ec;
         std::filesystem::remove(folder_.dir / kPartsFile, ec);
       }
+      // (written, it is the one of this state from here on)
+      sidecarThere_ = false;
       tellKeptSave(SlideKeptStep::Written);
       // the files stay: the sets must not delete them as they go
       forEachLiveSet([](SetPtr<Key>& set) {
@@ -522,7 +526,7 @@ class LevelSearch {
       pinned_.clear();
     } else if (save && !pinned_.empty()) {
       // (as that save has it: nothing of a level cut short kept beside it)
-      levelKept_.reset();
+      dropKept();
       search_.saved = true;
       asLastSaved = true;
       folder_.keep = true;
@@ -977,14 +981,13 @@ class LevelSearch {
       }
       if (resumed == Resumed::Yes) {
         search_.resumed = true;
-        // What a pause kept of the level is held from here on, the sidecar
-        // that named it gone: a sidecar on the disk is only ever beside the
-        // state of a search that is not running (a kill from here on leaves
-        // its files for leftovers, and the level is made again).
-        if (levelKept_) {
-          std::error_code ec;
-          std::filesystem::remove(folder_.dir / kPartsFile, ec);
-        }
+        // What a pause kept of the level is held from here on, and its
+        // sidecar stays beside the state while every file it names is as it
+        // was: until the pass the level goes on with is expanded and its
+        // merges take the runs (step: forgetSidecar). A run killed before
+        // that leaves the folder the pause left, with leftovers, and the
+        // next run takes the same work up again.
+        tellKeptTakeUp(SlideTakeUpStep::TakenUp);
         tellCarried();
         takeUpSource(false);
         // how long it took, and how much of that the visited sets (read
@@ -1753,9 +1756,10 @@ class LevelSearch {
     return VisitedEnd::Whole;
   }
 
-  // Every set the search stands on, by reference.
+  // Every set the search stands on, by reference: those of its two ends,
+  // and (with `kept`) what it holds of a level a pause cut short.
   template <class F>
-  void forEachLiveSet(F f) {
+  void forEachLiveSet(F f, bool kept = true) {
     for (Side* side : {&fwd_, &bwd_}) {
       f(side->prev);
       f(side->cur);
@@ -1769,7 +1773,7 @@ class LevelSearch {
         f(set);
       }
     }
-    if (levelKept_) {
+    if (levelKept_ && kept) {
       for (SetPtr<Key>& set : levelKept_->parts) {
         f(set);
       }
@@ -1954,6 +1958,8 @@ class LevelSearch {
       }
     }
     if (!files) {
+      // (a sidecar taken up names them: it goes before they do)
+      forgetSidecar();
       k.blocks.reset();
       if (k.nextPass == 0) {
         levelKept_.reset();
@@ -2069,14 +2075,15 @@ class LevelSearch {
                   std::to_string(k.nextPass + 1) + ".");
     }
     if (p.blocks) {
-      // (not yet said to the user: no search takes them up so far, D.4)
       const std::size_t runs = p.blocks->runs.size() + p.blocks->oneWay.size();
-      tellLog(LogLevel::Debug,
-              level + ": what pass " + std::to_string(k.nextPass + 1) + " had expanded (" +
-                  std::to_string(p.blocks->keys) + " of its " + std::to_string(p.curKeys) +
-                  " arrangements) is kept beside the state in " + std::string(kPartsFile) + ", " +
-                  std::to_string(runs) + (runs == 1 ? " run, " : " runs, ") +
-                  bytesText(runBytes) + ".");
+      tellLog(LogLevel::Info,
+              level + " is kept as far as it was expanded: " + std::to_string(p.blocks->keys) +
+                  " of its " + std::to_string(p.curKeys) + " arrangements" +
+                  (k.passes > 1 ? " in pass " + std::to_string(k.nextPass + 1) + " of " +
+                                      std::to_string(k.passes)
+                                : std::string()) +
+                  " (" + std::to_string(runs) + (runs == 1 ? " file, " : " files, ") +
+                  bytesText(runBytes) + "): carried on, the search goes on with the rest.");
     }
     return true;
   }
@@ -2097,6 +2104,34 @@ class LevelSearch {
         }
       }
       levelKept_.reset();
+      // (its sidecar stays with them)
+      sidecarThere_ = false;
+    }
+  }
+
+  // The sidecar of what was taken up of a level cut short (takeUpKept)
+  // taken off the disk, where it is still there: before any file it names
+  // is let go of or merged away, so that a sidecar on the disk only ever
+  // names files that are whole and as they were written. A run killed from
+  // here on leaves those files for leftovers, and the level is made again.
+  void forgetSidecar() {
+    if (std::exchange(sidecarThere_, false)) {
+      removeSavedParts(folder_.dir);
+    }
+  }
+
+  // What is held of a level cut short let go of, its files with it (the
+  // sets delete them as they go), the sidecar that names them first.
+  void dropKept() {
+    forgetSidecar();
+    levelKept_.reset();
+  }
+
+  // For the tests (SlideSearch::onKeptTakeUp): a step of a level going on
+  // from what a pause kept of it.
+  void tellKeptTakeUp(SlideTakeUpStep step) {
+    if (sidecarThere_ && search_.onKeptTakeUp) {
+      search_.onKeptTakeUp(step);
     }
   }
 
@@ -2113,11 +2148,10 @@ class LevelSearch {
   // file numbers are the state's: a file numbered at or after them moves
   // them on.
   //
-  // Until a search goes on from the blocks kept (SLIDE-PAUSE-KEEP-WORK-PLAN,
-  // D.4) they are read and checked as the rest is, and then let go: their
-  // runs are swept as leftovers, the pass is expanded again from its first
-  // block, and a sidecar that names passes done too is written again
-  // without the blocks first, so that it never names a file that is gone.
+  // The sidecar itself is left where it is (sidecarThere_): it names files
+  // that stay as they are until the level goes on and its merges take them
+  // (step, forgetSidecar), so a run killed before then leaves the folder as
+  // the pause left it, and the next takes the same work up.
   void takeUpKept(const SavedSearch& st, const std::map<std::string, SetPtr<Key>>& opened,
                   std::set<std::string>& keep) {
     std::error_code ec;
@@ -2246,26 +2280,6 @@ class LevelSearch {
       drop("its first pass did not count the level");
       return;
     }
-    if (blocks) {
-      // Until a search goes on from them (D.4): let go here, their runs
-      // with them (opened, they delete their files as they go), the
-      // sidecar first written again as one of the passes done alone.
-      tellLog(LogLevel::Debug,
-              "What the pause kept of the pass it halted (" + std::to_string(blocks->keys) +
-                  " of the level's " + std::to_string(p.curKeys) + " arrangements expanded, " +
-                  std::to_string(blocks->runs.size() + blocks->oneWay.size()) +
-                  " runs) is not taken up yet: the pass is expanded again from its first block.");
-      if (p.nextPass == 0) {
-        // (nothing else in it: the sidecar goes with the runs, a leftover)
-        return;
-      }
-      p.blocks.reset();
-      if (!writeSavedParts(folder_.dir, p)) {
-        drop("it could not be written again without the blocks of the pass the pause halted");
-        return;
-      }
-      blocks.reset();
-    }
     for (const std::vector<SetPtr<Key>>* sets :
          {&parts, blocks ? &blocks->runs : nullptr, blocks ? &blocks->oneWay : nullptr}) {
       for (std::size_t i = 0; sets != nullptr && i < sets->size(); i++) {
@@ -2291,17 +2305,32 @@ class LevelSearch {
       kept.first = keyFromWords<Key>(p.met.data());
     }
     search_.partsTakenUp = p.nextPass;
+    const std::string level = "The " + std::string(p.end == 1 ? "goal" : "start") +
+                              " end's level " + std::to_string(p.depth + 1);
     if (p.nextPass != 0) {
       tellLog(LogLevel::Info,
-              "The " + std::string(p.end == 1 ? "goal" : "start") + " end's level " +
-                  std::to_string(p.depth + 1) + ", made in " + std::to_string(p.passes) +
-                  " parts, goes on with its pass " + std::to_string(p.nextPass + 1) +
-                  ": the parts its first " + std::to_string(p.nextPass) +
-                  (p.nextPass == 1 ? " pass" : " passes") + " made before the pause are kept (" +
-                  std::to_string(kept.parts.size()) +
+              level + ", made in " + std::to_string(p.passes) + " parts, goes on with its pass " +
+                  std::to_string(p.nextPass + 1) + ": the parts its first " +
+                  std::to_string(p.nextPass) + (p.nextPass == 1 ? " pass" : " passes") +
+                  " made before the pause are kept (" + std::to_string(kept.parts.size()) +
                   (kept.parts.size() == 1 ? " file)." : " files)."));
     }
+    // (a pause that halted a later pass before it expanded anything kept
+    // the passes done alone: told above)
+    if (kept.blocks && kept.blocks->keys != 0) {
+      const std::size_t runs = kept.blocks->runs.size() + kept.blocks->oneWay.size();
+      tellLog(LogLevel::Info,
+              level + " goes on where the pause left its expansion: " +
+                  std::to_string(kept.blocks->keys) + " of its " + std::to_string(p.curKeys) +
+                  " arrangements" +
+                  (p.passes > 1 ? " of pass " + std::to_string(p.nextPass + 1) + " of " +
+                                      std::to_string(p.passes)
+                                : std::string()) +
+                  " were expanded before it, and what they reached is kept (" +
+                  std::to_string(runs) + (runs == 1 ? " file)." : " files)."));
+    }
     levelKept_ = std::move(kept);
+    sidecarThere_ = true;
   }
 
   // The key the search keeps the arrangement of a saved meeting by (the
@@ -2591,11 +2620,15 @@ class LevelSearch {
   // badly is left as that save has it (run).
   void pin() {
     pinned_.clear();
-    forEachLiveSet([&](SetPtr<Key>& set) {
-      if (set) {
-        pinned_.push_back(set);
-      }
-    });
+    // (not what is held of a level cut short, which no state names: its
+    // runs go as the level's merges take them, as any expansion's do)
+    forEachLiveSet(
+        [&](SetPtr<Key>& set) {
+          if (set) {
+            pinned_.push_back(set);
+          }
+        },
+        false);
     pinnedDeep_ = deepText();
   }
 
@@ -2746,13 +2779,15 @@ class LevelSearch {
   // and a write that fails only loses.
   //
   // With `from` the expansion takes the level up at an arrangement, those
-  // before it left alone (what a pause kept of them, for the search that
-  // goes on with the rest, D.4; today the tests' proof alone: proveKept):
-  // it begins in the block that holds that arrangement, of which it expands
-  // only the arrangements from it on, so it does not matter where the
-  // level's blocks are cut (BlocksKept::next). Its watermark and the
-  // arrangement it would have expanded next (Expanded::next) are told as
-  // of any expansion, and its `keys` are those it expanded itself.
+  // before it left alone (a pause kept what they reach, and the search
+  // carried on goes on with the rest: step; the tests' proof too,
+  // proveKept): it begins in the block that holds that arrangement, of
+  // which it expands only the arrangements from it on, so it does not
+  // matter where the level's blocks are cut (BlocksKept::next); with none
+  // left (ExpandFrom::none) it expands nothing, and `extra` runs all the
+  // same. Its watermark and the arrangement it would have expanded next
+  // (Expanded::next) are told as of any expansion, its `keys` are those it
+  // expanded itself, and `grabLimit` counts the grabs it takes.
   Expanded<Key> expand(Set& cur, bool checkGoal, bool mayStop,
                        const std::function<VisitedEnd()>& extra, bool backward,
                        const KeyRange<Key>* range = nullptr, bool counted = true,
@@ -2774,6 +2809,11 @@ class LevelSearch {
     for (unsigned int i = 0; i <= threads_; i++) {
       back.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
       oneWay.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
+    }
+    // (the tests' stop counts the grabs this run takes: from the block the
+    // pass goes on in, where it goes on from what a pause kept)
+    if (grabLimit != kNoGrabLimit) {
+      grabLimit = firstBlock < kNoGrabLimit - grabLimit ? firstBlock + grabLimit : kNoGrabLimit;
     }
     std::atomic<std::size_t> nextBlock{firstBlock};
     std::atomic<bool> hit{false};
@@ -2804,6 +2844,18 @@ class LevelSearch {
     // the next would hear the pause, so the level is cut either way. An
     // abort halts it wherever it is.
     const bool lastPass = range == nullptr || !range->hasHi;
+    if (from != nullptr && firstBlock >= cur.blocks()) {
+      // Nothing is left to expand (a pass taken up that a pause halted
+      // with every block done): no thread takes a last block, so what one
+      // tells as it does is told here.
+      if (move_ != nullptr) {
+        move_->tookLast();
+        move_->expanded();
+      }
+      if (withExtra && search_.phase != nullptr) {
+        search_.phase->begin(SlidePhase::Visited, 0);
+      }
+    }
     pool_->run(threads_ + (withExtra ? 1 : 0), [&](unsigned int th) {
       if (th == 0 && withExtra) {
         switch (extra()) {
@@ -3124,14 +3176,20 @@ class LevelSearch {
   // of the pass it halted, `kept`, against the level expanded again as the
   // pass expanded it (`checkGoal`, `backward`, `range`).
   //
-  // First the blocks before the watermark, one after the other on this
-  // thread, by a loop of its own (not expand's, whose handing out of the
-  // blocks is what is checked): the runs kept must hold exactly what those
-  // blocks reach, by each kind of move, their arrangements must be the
-  // count kept, each of them before the first one not expanded
-  // (BlocksKept::next, the watermark's block's first), and no move from
-  // them may reach the goal. So no block below the watermark is lost, and
-  // nothing of a block from it on is in the runs.
+  // First the level's arrangements before the first one not expanded
+  // (BlocksKept::next), one after the other on this thread, by a loop of
+  // its own (not expand's, whose handing out of the blocks is what is
+  // checked): the blocks before the watermark, whole, and of the
+  // watermark's block those before that arrangement, which must be one of
+  // that block (its first where the pass was halted between two grabs; one
+  // inside it where a pass taken up inside a block, the level cut into
+  // other blocks since, was halted again before it took a grab). The runs
+  // kept, those taken up with those of this run, must hold exactly what
+  // they reach, by each kind of move, their number must be the count kept,
+  // each arrangement of a block before the watermark must lie before that
+  // first one, and no move from them may reach the goal. So nothing before
+  // it is lost or expanded twice into another level, and nothing from it on
+  // is in the runs.
   //
   // Then the rest of the level expanded afresh by expand from that
   // arrangement on, as the search carried on expands it, and the whole
@@ -3182,14 +3240,19 @@ class LevelSearch {
         wrong("the level could not be read");
         return;
       }
+      // (the first arrangement not expanded: in the watermark's block, and
+      // none once every block is done; that it is an arrangement of that
+      // block is looked at as the block is read)
       if (kept.watermark > cur.blocks() || kept.of != cur.blocks() ||
           kept.next.has_value() != (kept.watermark < cur.blocks()) ||
-          (kept.next && !(*kept.next == cur.firstKey(kept.watermark)))) {
+          (kept.next && (blockFrom(cur, *kept.next) != kept.watermark ||
+                         *kept.next < cur.firstKey(kept.watermark)))) {
         wrong("the watermark " + std::to_string(kept.watermark) + " of " +
               std::to_string(kept.of) + " blocks, of a level of " +
               std::to_string(cur.blocks()) + ", or its first arrangement not expanded");
         return;
       }
+      bool nextThere = !kept.next.has_value();
       {
         SlideMover<Key>& mover = movers_[0]->value;
         typename Set::Reader reader(cur);
@@ -3209,8 +3272,15 @@ class LevelSearch {
             return;
           }
           all.insert(all.end(), keys.begin(), keys.end());
-          if (blk >= kept.watermark) {
+          if (blk > kept.watermark) {
             continue;
+          }
+          if (blk == kept.watermark && kept.next) {
+            // (the block the pass goes on in: its arrangements before the
+            // first one not expanded, none where that is the block's first)
+            const auto at = std::lower_bound(keys.begin(), keys.end(), *kept.next);
+            nextThere = at != keys.end() && *at == *kept.next;
+            keys.erase(at, keys.end());
           }
           for (const Key k : keys) {
             past = past || (kept.next && !(k < *kept.next));
@@ -3218,6 +3288,10 @@ class LevelSearch {
           }
           arrangements += keys.size();
         }
+      }
+      if (!nextThere) {
+        wrong("the first arrangement not expanded is none of the watermark's block");
+        return;
       }
       for (std::vector<Key>* reached : {&back, &oneWay}) {
         std::sort(reached->begin(), reached->end());
@@ -3229,17 +3303,20 @@ class LevelSearch {
       }
       proof.checked = true;
       if (goal) {
-        wrong("a block before the watermark reaches the goal");
+        wrong("an arrangement before the first one not expanded reaches the goal");
       }
       if (past) {
         wrong("a block before the watermark holds the first arrangement not expanded or one "
               "after it");
       }
-      differ(keptBack, back, "the runs kept against the blocks before the watermark");
-      differ(keptOne, oneWay, "the one-way runs kept against the blocks before the watermark");
+      differ(keptBack, back, "the runs kept against the arrangements before the first one "
+                             "not expanded");
+      differ(keptOne, oneWay, "the one-way runs kept against the arrangements before the first "
+                              "one not expanded");
       if (kept.keys != arrangements) {
-        wrong("the blocks kept are counted as " + std::to_string(kept.keys) +
-              " arrangements and hold " + std::to_string(arrangements));
+        wrong("what is kept is counted as " + std::to_string(kept.keys) +
+              " arrangements expanded, and " + std::to_string(arrangements) +
+              " lie before the first one not expanded");
       }
 
       // the level cut into other blocks: a short first block, then the rest
@@ -3411,6 +3488,17 @@ class LevelSearch {
   // on finds by itself (restoreVisited), so a pause that comes once every
   // block is expanded, in that merge, keeps the whole expansion.
   //
+  // A level taken up with such blocks (levelKept_'s, from the sidecar)
+  // goes on in the pass they are of: it is expanded from the first
+  // arrangement not expanded (expand's `from`), the runs kept go to the
+  // pass's merges before its own, and the goal is looked for in the rest
+  // alone (no block a pause kept reached it: that ends a step). The
+  // sidecar that names those runs stays on the disk until that expansion
+  // has ended, and is taken away before a merge takes a run
+  // (forgetSidecar): a run killed before then finds the folder as the pause
+  // left it. Halted again by a pause, the pass keeps what was taken up
+  // with what it expanded since, the stop's save replacing the sidecar.
+  //
   // With `wall` (the first level of an end carried on as the relaxed
   // puzzle's: wallLook) every arrangement of the level is looked up in
   // wall->every besides the newest two levels, in each pass, and the
@@ -3434,12 +3522,17 @@ class LevelSearch {
     oneWayNew = 0;
     edgeRepeats = 0;
     unsigned int firstPass = 0;
+    // of the pass a pause halted, taken up: the blocks it had expanded
+    std::optional<BlocksKept> taken;
     if (levelKept_) {
-      // a level a pause cut short in a later pass, taken up (resume): what
-      // its passes done came to, and from the next
+      // a level a pause cut short, taken up (resume): what its passes done
+      // came to, the pass to go on with, and what that pass had expanded.
+      // (Of an end's first level after a carry only the first pass is ever
+      // taken up: the wall is looked in by the merges alone, which are all
+      // still to come, so `found` counts as in a level never stopped.)
       LevelKept kept = std::move(*levelKept_);
       levelKept_.reset();
-      SL_ASSERT(wall == nullptr && kept.depth == side.depth);
+      SL_ASSERT((wall == nullptr || kept.nextPass == 0) && kept.depth == side.depth);
       cuts = std::move(kept.cuts);
       level = std::move(kept.parts);
       first = kept.first;
@@ -3448,6 +3541,7 @@ class LevelSearch {
       oneWayNew = kept.oneWayNew;
       edgeRepeats = kept.edgeRepeats;
       firstPass = kept.nextPass;
+      taken = std::move(kept.blocks);
     } else if (!partCuts(*side.cur, parts, cuts)) {
       return StepEnd::Failed;
     }
@@ -3487,13 +3581,88 @@ class LevelSearch {
       }
       const bool backward = &side == &bwd_ && s_.nested;
       const KeyRange<Key>* const inRange = passes > 1 ? &range : nullptr;
+      // The pass a pause halted goes on at the first arrangement it had not
+      // expanded (BlocksKept::next; nothing is left where it had expanded
+      // them all): the arrangements before it are told as done already
+      // (loop has counted the first pass's in again: LevelKept::counted),
+      // their runs go into the pass's own below, and no move from them
+      // reached the goal (that ends a step, no pause), so the goal is
+      // looked for in the rest alone.
+      const bool goesOn = taken.has_value() && pass == firstPass;
+      ExpandFrom from;
+      if (goesOn) {
+        from.none = !taken->next.has_value();
+        from.key = taken->next.value_or(Key{0});
+        search_.blocksTakenUp = taken->watermark;
+        search_.keysTakenUp = taken->keys;
+        if (move_ != nullptr) {
+          move_->tookUp(taken->keys);
+        }
+        if (pass > 0 && tell != nullptr) {
+          tell->done.fetch_add(taken->keys, std::memory_order_relaxed);
+        }
+      }
       // (a later pass of an end's first level after a carry keeps nothing:
       // its passes done are not kept, and their blocks alone are no use)
       Expanded<Key> e = expand(*side.cur, checkGoal, mayStop,
                                pass == firstPass ? extra : std::function<VisitedEnd()>(),
                                backward, inRange, pass == 0, tell,
                                pass == armedPass_ ? armedBlocks_ : kNoGrabLimit,
-                               mayStop && (pass == 0 || wall == nullptr));
+                               mayStop && (pass == 0 || wall == nullptr),
+                               goesOn ? &from : nullptr);
+      if (goesOn) {
+        search_.takenUpRest = e.keys;
+        if (e.halted && !e.kept && !aborted()) {
+          // Paused again, and what this run expanded could not be kept (its
+          // last runs not written: keepPieces): what was taken up is still
+          // everything before the arrangement it was taken up at, its runs
+          // as they were, and is kept as it was.
+          e.kept = true;
+          e.keys = 0;
+          e.flushBytes = 0;
+          e.flushMs = 0;
+          e.next = taken->next;
+          e.watermark = taken->next ? blockFrom(*side.cur, *taken->next) : side.cur->blocks();
+        }
+        if (e.halted && e.kept) {
+          // Paused again in the same pass: what is kept is what was taken
+          // up and what this run expanded after it, together everything
+          // before the arrangement it would go on from now. The sidecar
+          // that is on the disk still names files that are as they were
+          // (the stop's save replaces it at one stroke).
+          e.keys += taken->keys;
+          e.runs.insert(e.runs.begin(), std::make_move_iterator(taken->runs.begin()),
+                        std::make_move_iterator(taken->runs.end()));
+          e.oneWay.insert(e.oneWay.begin(), std::make_move_iterator(taken->oneWay.begin()),
+                          std::make_move_iterator(taken->oneWay.end()));
+          e.flushBytes += taken->flushBytes;
+        } else {
+          // The pass is expanded (or the step ends here, with nothing kept
+          // of what it expanded): the runs taken up are the merges' from
+          // here on, or go. The sidecar that names them goes first.
+          const bool named = sidecarThere_;
+          tellKeptTakeUp(SlideTakeUpStep::Expanded);
+          forgetSidecar();
+          if (named && search_.onKeptTakeUp) {
+            search_.onKeptTakeUp(SlideTakeUpStep::Forgotten);
+          }
+          if (!e.failed && !e.hit && !e.halted) {
+            e.runs.insert(e.runs.begin(), std::make_move_iterator(taken->runs.begin()),
+                          std::make_move_iterator(taken->runs.end()));
+            e.oneWay.insert(e.oneWay.begin(), std::make_move_iterator(taken->oneWay.begin()),
+                            std::make_move_iterator(taken->oneWay.end()));
+          }
+        }
+        taken.reset();
+      }
+      // (a pause's halt keeps the passes done, and what this one expanded)
+      const bool keeps = e.halted && (e.kept || (pass > 0 && wall == nullptr && !aborted()));
+      if (!goesOn && pass == firstPass && !keeps) {
+        // (passes taken up with no blocks of the next: their sidecar goes
+        // as that pass's expansion ends, as one with blocks does; a pause
+        // that keeps them again leaves it for its save to replace)
+        forgetSidecar();
+      }
       if (e.failed) {
         return StepEnd::Failed;
       }
@@ -3505,7 +3674,7 @@ class LevelSearch {
         // beside the state or drops them, are the passes done (a pause in
         // a later pass) and the blocks done of this one (e.kept).
         // (loop counts the first pass's arrangements in: `counted`.)
-        if (e.kept || (pass > 0 && wall == nullptr && !aborted())) {
+        if (keeps) {
           levelKept_ = LevelKept{.goalEnd = &side == &bwd_,
                                  .depth = side.depth,
                                  .passes = passes,
@@ -5023,15 +5192,17 @@ class LevelSearch {
       // (partsFor), and what the merge into the visited sets beside it may
       // take (visitedMergeBytes): both of the levels still waiting to go in.
       const std::uint64_t merging = visitedMergeBytes();
-      // A level a pause cut short in a later pass, taken up (resume): its
-      // passes as they were cut, the disk not asked again, from the next
+      // A level a pause cut short, taken up (resume): its passes as they
+      // were cut, the disk not asked again, from the pass it was halted in
       // (step). The state names the level it expands, so it is this end's;
-      // a first level after a carry is never kept (step).
+      // of a first level after a carry no pass done is ever kept (step),
+      // only what its first pass had expanded.
       if (levelKept_ && (levelKept_->goalEnd != (&side == &bwd_) ||
-                         levelKept_->depth != side.depth || first)) {
-        tellLog(LogLevel::Warning, "The passes kept of a level made in parts are not of the "
-                                   "level the search makes next: it is made from its first pass.");
-        levelKept_.reset();
+                         levelKept_->depth != side.depth ||
+                         (first && levelKept_->nextPass != 0))) {
+        tellLog(LogLevel::Warning, "What a pause kept of a level is not of the level the search "
+                                   "makes next: that level is made from its first pass.");
+        dropKept();
       }
       const bool goesOn = levelKept_.has_value();
       const unsigned int parts = goesOn ? levelKept_->passes : partsFor(side);
@@ -5144,7 +5315,12 @@ class LevelSearch {
       }
       if (end == StepEnd::Stopped) {
         if (levelKept_) {
-          levelKept_->counted = visited_.load() - visitedBefore;
+          // (the first pass counts the arrangements it expands: those kept
+          // of it, where it is the pass halted, which are all it expanded
+          // but where the last of them could not be kept)
+          levelKept_->counted = levelKept_->nextPass == 0 && levelKept_->blocks
+                                    ? levelKept_->blocks->keys
+                                    : visited_.load() - visitedBefore;
         }
         uncount(visitedBefore);
         search_.levelCut = true;
@@ -6026,12 +6202,15 @@ class LevelSearch {
   // a level made in parts, where it came in a later pass, and the blocks
   // done of the pass it halted. From that step to the stop's save (run),
   // which names both in the sidecar beside the state (kPartsFile,
-  // SavedParts: saveKept) or drops them; or passes taken up from there
-  // (resume, takeUpKept; the blocks are let go there until a search goes on
-  // from them, D.4) until the step that goes on with them. Its sets stand
+  // SavedParts: saveKept) or drops them; or what was taken up from there
+  // (resume, takeUpKept) until the step that goes on with it. Its sets stand
   // among the live sets (forEachLiveSet), so a save writes them to files
   // and numbers its files after theirs.
   std::optional<LevelKept> levelKept_;
+  // The sidecar that what is held was taken up from is still beside the
+  // state (takeUpKept), every file it names as it was: until the level goes
+  // on and its merges take them, or they are dropped (forgetSidecar).
+  bool sidecarThere_ = false;
   // The tests' stop inside a move (SlideSearch::stopAtGrab): the run's
   // stop source it asks for a pause, the pass and the block it stops at in
   // the move under way (armGrabStop), and whether it did (set by the thread
@@ -7063,7 +7242,11 @@ inline CarryRoom switchCarryRoom(const SlideSearch& search, std::uint64_t need,
 // and a pass's share of the rest. With the saved search as it is
 // (`beside`: the switch as without freeDisk, which then has room to go on),
 // and with what its cut frees counted as free (`cut`: WindowPlan::cutBytes,
-// on the disk the search works on). `leftover` as carryRoomFor takes it.
+// on the disk the search works on). `leftover` as carryRoomFor takes it;
+// `kept`: what a pause kept of the level it cut short in the saved search
+// (savedPartsBytes), which the switch drops before it writes whether it
+// cuts or not, so it is free beside the saved search too (the cut's bytes
+// hold it already: it is no file the cut state names).
 // One function for the switch and for what is told of it before.
 struct SwitchRoom {
   std::uint64_t writes = 0;
@@ -7075,7 +7258,8 @@ struct SwitchRoom {
 };
 
 inline SwitchRoom switchRoomFor(const SlideSearch& search, const WindowPlan& plan,
-                                std::uint64_t writes, std::uint64_t leftover) {
+                                std::uint64_t writes, std::uint64_t leftover,
+                                std::uint64_t kept = 0) {
   SwitchRoom r;
   r.writes = writes;
   std::uint64_t newest = 0;
@@ -7091,8 +7275,8 @@ inline SwitchRoom switchRoomFor(const SlideSearch& search, const WindowPlan& pla
                                             static_cast<double>(newest));
   r.need = writes + r.firstLevel;
   r.freed = plan.cutBytes;
-  r.beside = switchCarryRoom(search, r.need, leftover);
-  r.cut = switchCarryRoom(search, r.need, leftover + plan.cutBytes);
+  r.beside = switchCarryRoom(search, r.need, leftover + kept);
+  r.cut = switchCarryRoom(search, r.need, leftover + std::max(plan.cutBytes, kept));
   return r;
 }
 
@@ -7237,7 +7421,9 @@ inline FreedFirst freeDiskFirst(const std::filesystem::path& full, const std::fi
                                : search.copySavedLevels ? plan.bytes
                                                         : 0;
   const std::uint64_t leftover = leftoverMakingBytes(into);
-  const SwitchRoom room = switchRoomFor(search, plan, writes, leftover);
+  // (here the saved search is not asked to be kept, or is cut: what a pause
+  // kept of its level goes before the switch writes, convertToWindow)
+  const SwitchRoom room = switchRoomFor(search, plan, writes, leftover, savedPartsBytes(full));
   if (!out.cut) {
     const std::string needs = bytesText(room.need) + " (" + bytesText(writes) +
                               " the switch writes, " + bytesText(room.firstLevel) +
@@ -7311,7 +7497,8 @@ inline FreedFirst freeDiskFirst(const std::filesystem::path& full, const std::fi
     out.goOn = false;
     return out;
   }
-  if (c.left != 0 && !before && !switchCarryRoom(search, room.need, leftover).fits()) {
+  if (c.left != 0 && !before &&
+      !switchCarryRoom(search, room.need, leftover + savedPartsBytes(full)).fits()) {
     refuseFromSaved(search, "The saved search in " + full.string() +
                                 " was cut to free its disk for the switch, but " +
                                 std::to_string(c.left) +
@@ -7404,13 +7591,11 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
   // and the search made must know it came from a cut search, for its guard
   // to go on as the board's own window in a later run: sourceCut)
   const bool freeFull = !search.keepSaved || freed.cut;
-  // The passes done of a level a pause cut short in the saved search
-  // (kPartsFile) are its own and nothing the switch reads: where the search
-  // made will delete it, they go now, their disk the switch's (a cut took
-  // them already). Kept, it keeps them, to go on with as it was.
-  if (freeFull) {
-    dropSavedParts(full);
-  }
+  // (What a pause kept of the level it cut short in the saved search,
+  // kPartsFile and what it names, is its own and nothing the switch reads:
+  // where the search made will delete the saved one, convertToWindow drops
+  // it once the switch has its room, their disk the switch's; a cut took
+  // it already. Kept, the saved search keeps it, to go on with as it was.)
   const Result<WindowConversion> made =
       convertToWindow(full, windowFolder.place(), window, named.problemKey, fullKey, named.name,
                       search.copySavedLevels, recode, wallLevels, freeFull, fromWindow);
@@ -7557,9 +7742,11 @@ bool windowWrittenAgain(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
   gate.once = search.failWriteOnce;
   LevelRecode recode;
   // (slideCarryPlan asks the same, for the advice before Continue)
-  recode.room = [&](std::uint64_t bytes, std::uint64_t largest) -> std::optional<std::string> {
-    // (asked once convertToWindow has removed what an earlier switch left)
-    const CarryRoom room = carryRoomFor(search, carryDiskNeed(bytes, largest, onePass));
+  recode.room = [&](std::uint64_t bytes, std::uint64_t largest,
+                    std::uint64_t leftover) -> std::optional<std::string> {
+    // (asked once convertToWindow has removed what an earlier switch left;
+    // `leftover`: what it frees of the saved search before it writes)
+    const CarryRoom room = carryRoomFor(search, carryDiskNeed(bytes, largest, onePass), leftover);
     std::optional<std::string> why = carryRoomWhy(search, room, bytes, relaxed);
     if (why) {
       // (more room on the disk helps, not a larger budget)
@@ -8014,7 +8201,10 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
 // function; `onePass` as windowWrittenAgain takes it. `wallLevels` as
 // windowFromSaved takes it. What an earlier switch that was cut short left
 // in the folder the switch is made in (`<into>.making`) counts as free
-// here: the switch removes it before it asks for room. With `fromWindow`
+// here: the switch removes it before it asks for room. So does what a pause
+// kept of the level it cut short in the saved search (savedPartsBytes),
+// where the switch drops it before it writes (not asked to keep the saved
+// search: convertToWindow's `freeFull`). With `fromWindow`
 // the later relaxed switch (windowFromWindow): its refusal first, and no
 // Free Disk and Continue (nothing of a window is cut).
 template <class Key>
@@ -8054,9 +8244,11 @@ void planCarry(const NamedSpace<Key>& named, std::uint64_t fullKey, const SlideS
     plan.levels.push_back(SlideCarryLevel{level.side, level.level, level.bytes, level.wall});
   }
   const std::uint64_t leftover = leftoverMakingBytes(plan.into);
+  const std::uint64_t kept =
+      !search.keepSaved || made->state.cutForSwitch ? savedPartsBytes(full) : 0;
   if (recode) {
     const CarryRoom room =
-        carryRoomFor(search, carryDiskNeed(made->bytes, made->largest, onePass), leftover);
+        carryRoomFor(search, carryDiskNeed(made->bytes, made->largest, onePass), leftover + kept);
     plan.room = room.need;
     plan.roomFree = room.bytes;
     plan.roomWhy = carryRoomWhy(search, room, made->bytes, kind == SlideCarryOn::Relaxed)
@@ -8069,7 +8261,8 @@ void planCarry(const NamedSpace<Key>& named, std::uint64_t fullKey, const SlideS
   const std::uint64_t writes = recode                   ? carryDiskNeed(made->bytes, made->largest, onePass)
                                : search.copySavedLevels ? made->bytes
                                                         : 0;
-  const SwitchRoom room = switchRoomFor(search, *made, writes, leftover);
+  // (Free Disk and Continue never keeps the saved search)
+  const SwitchRoom room = switchRoomFor(search, *made, writes, leftover, savedPartsBytes(full));
   SlideFreeDisk free;
   free.cuts = made->state.cutForSwitch || !room.beside.fits();
   const CarryRoom& has = free.cuts ? room.cut : room.beside;

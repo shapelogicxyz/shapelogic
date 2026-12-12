@@ -2361,17 +2361,29 @@ TEST_CASE("sliding: a search from both ends with nested slides is carried on pas
       }
       if (runs > 1) {
         CHECK(s.resumed);
-        // the log tells how deep each end was carried on from
+        // the log tells how deep each end was carried on from: its first
+        // line but for what a pause kept of the level it cut short, told
+        // as it is taken up (SLIDE-PAUSE-KEEP-WORK-PLAN, D.4: the run after
+        // one paused in the middle of a level goes on from there)
         REQUIRE_FALSE(told.empty());
+        const bool wentOn =
+            told.front().text.find(" goes on where the pause left its expansion: ") !=
+            std::string::npos;
+        // (told at the take-up, so also by a run that a disk stop ends
+        // before its first move)
+        CHECK((wentOn || s.keysTakenUp == 0));
+        REQUIRE(told.size() > (wentOn ? 1U : 0U));
+        const LogLine& carried = told[wentOn ? 1 : 0];
         CHECK(told.front().level == LogLevel::Info);
-        CHECK(told.front().text.starts_with("Carried on the saved search in "));
+        CHECK(carried.level == LogLevel::Info);
+        CHECK(carried.text.starts_with("Carried on the saved search in "));
         // and what taking it up cost; a level that waited to go into the
         // visited sets is no part of that: it goes in beside the first move
-        CHECK(told.front().text.find(" Taken up in ") != std::string::npos);
-        CHECK(told.front().text.find(" s for the visited sets.") != std::string::npos);
-        CHECK((told.front().text.ends_with(" s for the visited sets.") ||
-               told.front().text.find(" What waited to go into them goes in beside the first "
-                                      "move (the ") != std::string::npos));
+        CHECK(carried.text.find(" Taken up in ") != std::string::npos);
+        CHECK(carried.text.find(" s for the visited sets.") != std::string::npos);
+        CHECK((carried.text.ends_with(" s for the visited sets.") ||
+               carried.text.find(" What waited to go into them goes in beside the first "
+                                 "move (the ") != std::string::npos));
       }
       CHECK(picking.load() == 0);
       // both ends together never deeper than the path

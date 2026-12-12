@@ -23,12 +23,20 @@
 // against what the pause handed over, and the cases at the end of this file
 // are the sidecar's own (its bytes, what a reader refuses, what a search
 // carried on makes of one it cannot take up, the folder a run killed during
-// the save leaves, an older build, a switch). Until a search takes the runs
-// up (D.4), the run that carries the search on reads and checks the
-// sidecar, lets go of the runs and makes the move again: the D.1 cases are
-// the baseline D.4 to D.6 must keep, and D.4 adds that the work kept was
-// used (KeepWorkResult::blocksTakenUp).
+// the save leaves, an older build, a switch).
+//
+// The run that carries the search on goes on from what the pause kept
+// (D.4): it reads and checks the sidecar, expands the rest of the pass from
+// the arrangement the pause left it at, and gives the runs kept to the
+// pass's merges with its own. The harness checks of every stop that what
+// was kept was taken up and nothing of it expanded again
+// (KeepWorkHarness::checkTakenUp), and the cases after the sidecar's are of
+// the move going on: a second and a third pause in the same pass, a stop
+// that comes before the move goes on, a run killed in the move that goes
+// on, and every way the work kept is dropped instead (D.5: a switch, a
+// conversion, other options).
 #include "keepwork_harness.h"
+#include "slide_levels_test_helpers.h"
 #include "sliding_test_helpers.h"
 
 #include "../scratch_dir.h"
@@ -146,19 +154,27 @@ TakeUpKind inParts(const GridBoard& g, unsigned int parts) {
 }
 
 // Efficiency mode's search of the relaxed puzzle on a grid of 6, with a
-// window of levels, carried on from the board's own search saved `depth`
-// moves deep (made first in the work folder, and kept: keepSaved).
+// window of levels, made from a saved search of the board's own in the
+// work folder (Continue's switch), which it deletes once it no longer needs
+// it.
+SlideSearch relaxedFromSaved(const std::filesystem::path& work) {
+  SlidingOptions o;
+  o.nested = true;
+  o.grid = 6;
+  o.efficiency = true;
+  o.windowFromSaved = true;
+  o.workDir = work.string();
+  SlideSearch s = slideSearchFor(o, 6);
+  s.threads = 2;
+  return s;
+}
+
+// That search carried on from the board's own search saved `depth` moves
+// deep (made first in the work folder, and kept: keepSaved).
 TakeUpKind relaxedCarry(const GridBoard& g, unsigned int depth) {
   return {"the relaxed puzzle's, carried on from " + std::to_string(depth) + " moves", &g,
           [](const std::filesystem::path& w) {
-            SlidingOptions o;
-            o.nested = true;
-            o.grid = 6;
-            o.efficiency = true;
-            o.windowFromSaved = true;
-            o.workDir = w.string();
-            SlideSearch s = slideSearchFor(o, 6);
-            s.threads = 2;
+            SlideSearch s = relaxedFromSaved(w);
             s.keepSaved = true;
             return s;
           },
@@ -171,18 +187,33 @@ TakeUpKind relaxedCarry(const GridBoard& g, unsigned int depth) {
 }
 
 // Every stop of `points` against the search never stopped, the threads of
-// the runs stopped going 1, 2, 3 in turn, and only every `toEnd`th stop
-// (and those of the last move) carried on to the search's end.
+// the runs stopped going 1, 2, 3, 4 in turn and those of the runs that
+// carry on 2, 4, 1, 3 and then on by one each round (so every pair comes
+// up), and only every `toEnd`th stop (and those of the last move) carried
+// on to the search's end. Every third stop that leaves the pass four grabs
+// or more is paused again in the same pass before it is carried on: once
+// before anything more is expanded and once a grab later, or only the
+// latter. (After a stop that had expanded nothing of a first pass, which
+// keeps nothing, that is a pause in a pass made from its first block by a
+// run that carries the search on. Not in the last move of a search from
+// the start alone: a stop past its first grab may find the goal reached,
+// and then keeps nothing.)
 unsigned int sweep(KeepWorkHarness& h, const std::vector<SlideGrabStop>& points,
                    unsigned int toEnd = 1) {
   unsigned int setForSet = 0;
   for (std::size_t k = 0; k < points.size(); k++) {
     KeepWorkRun run;
-    run.stopThreads = static_cast<unsigned int>(1 + k % 3);
-    run.carryThreads = 2;
+    run.stopThreads = static_cast<unsigned int>(1 + k % 4);
+    run.carryThreads = static_cast<unsigned int>(1 + (2 * k + 1 + k / 4) % 4);
     run.toEnd = k % toEnd == 0;
+    const KeepWorkMove& move = h.moves().at(points[k].move);
+    const bool goalInMove = !h.fromGoal() && points[k].move == h.lastMove();
+    if (k % 3 == 1 && points[k].grabs + 4 <= move.grabs && !goalInMove) {
+      run.again = k % 2 == 0 ? std::vector<std::size_t>{1} : std::vector<std::size_t>{0, 1};
+    }
     const KeepWorkResult r = h.stopAndCarryOn(points[k], run);
     CHECK(r.stopped);
+    CHECK(r.pauses == 1 + run.again.size());
     setForSet += r.setForSet ? 1 : 0;
   }
   return setForSet;
@@ -333,11 +364,13 @@ TEST_CASE("sliding: the stop inside a move takes the grabs it names whatever the
     const KeepWorkResult r = h.stopAndCarryOn(at, run);
     CHECK(r.stopped);
     CHECK(r.blocksTaken == 2 * sliding::detail::kBlocksPerGrab);
-    // (until group D keeps the move's work, a stop cuts the move short and
-    // Continue makes it again from its first block; D.4 checks here that
-    // the blocks kept were taken up: r.blocksTakenUp == r.blocksTaken)
+    // (the stop cuts the move short, and Continue goes on from the blocks
+    // the pause kept of it, with whatever threads)
     CHECK(r.levelCut);
     CHECK(r.partsKept == 0);
+    CHECK(r.blocksTakenUp == r.blocksTaken);
+    CHECK(r.keysTakenUp > 0);
+    CHECK(r.takenUpRest > 0);
   }
   for (const SlideGrabStop& none : {
            SlideGrabStop{.on = true, .move = 16, .end = 1, .pass = 0, .grabs = 4},
@@ -1313,8 +1346,8 @@ void checkSpoilt(KeepWorkHarness& h, const SlideGrabStop& at, const Spoilt& s) {
     };
   };
   const std::vector<std::string> log = h.carryOnIn(dir, r, run);
-  CHECK(r.partsTakenUp == 0);
-  CHECK(r.blocksTakenUp == 0);
+  KeepWorkHarness::checkTakenUp(r, std::nullopt);
+  CHECK_FALSE(says(log, " goes on where the pause left its expansion: "));
   CHECK(says(log, "is not taken up (") == !s.told.empty());
   if (!s.told.empty()) {
     INFO("told: " << s.told);
@@ -1347,10 +1380,12 @@ struct KillImages {
   [[nodiscard]] std::filesystem::path of(SlideKeptStep step) const {
     return base / ("step" + std::to_string(static_cast<int>(step)));
   }
-  // Arms the run stopped in `dir` to copy the work folder at every step.
-  void arm(KeepWorkRun& run, const std::filesystem::path& dir) {
+  // Arms the run stopped in `dir` to copy the work folder at every step;
+  // with `again`, the runs that pause the same pass again
+  // (KeepWorkRun::armAgain).
+  void arm(KeepWorkRun& run, const std::filesystem::path& dir, bool again = false) {
     // (`from`: a copy that is no const member, so the closures move)
-    run.arm = [this, from = dir](SlideSearch& s) {
+    (again ? run.armAgain : run.arm) = [this, from = dir](SlideSearch& s) {
       s.onKeptSave = [this, from](SlideKeptStep step) {
         steps.push_back(step);
         std::filesystem::create_directories(base);
@@ -1413,12 +1448,13 @@ TEST_CASE("sliding: a sidecar that cannot be taken up is dropped with the runs i
 }
 
 // The leftover sweep of the run that carries a search on keeps exactly the
-// files the state names and those it took up from the sidecar, and deletes
-// every other file of the folder: the runs of the pass halted (until a
-// search goes on from them, D.4), a temporary file a sidecar's write cut
-// short left, a key set no one names, any other file. Of a level made at
-// once nothing is taken up; of one made in parts paused in a later pass,
-// the parts of the passes done, the move going on from that pass.
+// files the state names and those it took up from the sidecar (the runs of
+// the pass halted, the parts of the passes done, and the sidecar itself,
+// which stays until the pass the move goes on with is expanded), and
+// deletes every other file of the folder: a temporary file a sidecar's
+// write cut short left, a key set no one names, any other file. Of a level
+// made at once and of one made in parts paused in a later pass, the move
+// going on from the arrangement the pause left it at.
 TEST_CASE("sliding: the leftover sweep keeps the files the sidecar names and nothing else",
           "[sliding][resume][keepwork][parts][parallel]") {
   const GridBoard small = settledHeartBoard(284);
@@ -1441,8 +1477,11 @@ TEST_CASE("sliding: the leftover sweep keeps the files the sidecar names and not
     writeBytes(folder / (kSidecar + ".tmp"), bytesOf(folder / kSidecar).substr(0, 40));
     writeBytes(folder / "notes.txt", "none of the search's");
     std::set<std::string> kept = stateNames(folder);
-    for (const std::filesystem::path& part : parts) {
-      kept.insert(part.filename().string());
+    kept.insert(kSidecar);
+    for (const auto* files : {&parts, &runs}) {
+      for (const std::filesystem::path& file : *files) {
+        kept.insert(file.filename().string());
+      }
     }
     std::set<std::string> found;
     std::atomic<bool> looked{false};
@@ -1456,20 +1495,17 @@ TEST_CASE("sliding: the leftover sweep keeps the files the sidecar names and not
       };
     };
     const std::vector<std::string> log = h.carryOnIn(dir, r, run);
+    // (looked at as the pass the move goes on with takes its first grab:
+    // the sidecar and all it names are still there, as the pause left them)
     REQUIRE(looked.load());
     CHECK(found == kept);
     CHECK(r.partsTakenUp == (inPasses ? 1U : 0U));
-    CHECK(r.blocksTakenUp == 0);
-    // (read, found whole, and let go: nothing wrong with it)
+    CHECK(r.blocksTakenUp == side.blocks->done);
+    KeepWorkHarness::checkTakenUp(r, side);
     CHECK_FALSE(says(log, "is not taken up ("));
-    CHECK(says(log, "is not taken up yet: the pass is expanded again from its first block."));
-    // (the runs went as they were let go, before the sweep, which took the
-    // three files no one names and the sidecar of the level made at once;
-    // the other's is kept until the search runs, written again without
-    // the runs through a temporary file of its own, in place of the one
-    // left there)
-    CHECK(says(log, "Removed " + std::to_string(inPasses ? 2 : 4) +
-                        " files of the stopped run that state.bin does not name:"));
+    CHECK(says(log, " goes on where the pause left its expansion: "));
+    // (the sweep took the three files no one names)
+    CHECK(says(log, "Removed 3 files of the stopped run that state.bin does not name:"));
   }
 }
 
@@ -1482,8 +1518,9 @@ TEST_CASE("sliding: the leftover sweep keeps the files the sidecar names and not
 // once the state is written, the new state with the runs unnamed; then a
 // sidecar's temporary file cut short, and whole, beside them; and the
 // sidecar in place. Carried on, each comes to the levels of the search
-// never stopped, the move made again; only the last has anything to take
-// up (the passes done, of a level made in parts).
+// never stopped; only the last has anything to take up (the blocks of the
+// pass halted, and the passes done of a level made in parts), the others
+// make the move again.
 TEST_CASE("sliding: a run killed during the save of a pause that keeps work leaves a search that "
           "carries on",
           "[sliding][resume][keepwork][parts][parallel][slow]") {
@@ -1560,13 +1597,13 @@ TEST_CASE("sliding: a run killed during the save of a pause that keeps work leav
       run.toEnd = k % 3 == 0;
       const std::vector<std::string> log = h.carryOnIn(work, carried, run);
       CHECK(carried.partsTakenUp == (whole && inPasses ? 1U : 0U));
-      CHECK(carried.blocksTakenUp == 0);
+      CHECK(carried.blocksTakenUp == (whole ? side.blocks->done : 0));
+      KeepWorkHarness::checkTakenUp(carried,
+                                    whole ? std::optional<SavedParts>(side) : std::nullopt);
       // nothing to warn of: files the state does not name are leftovers
-      // (none where the sidecar was taken up: its runs went as they were
-      // let go)
+      // (none where the sidecar is in place: it names them all)
       CHECK_FALSE(says(log, "is not taken up ("));
-      CHECK(says(log, " of the stopped run that state.bin does not name:") ==
-            !(whole && inPasses));
+      CHECK(says(log, " of the stopped run that state.bin does not name:") == !whole);
     }
   }
 }
@@ -1623,7 +1660,7 @@ TEST_CASE("sliding: an older build sweeps the sidecar and its runs and loses onl
     CHECK(left.visited == before.visited);
     KeepWorkRun run;
     const std::vector<std::string> log = h.carryOnIn(dir, r, run);
-    CHECK(r.partsTakenUp == 0);
+    KeepWorkHarness::checkTakenUp(r, std::nullopt);
     CHECK_FALSE(says(log, "is not taken up"));
     CHECK_FALSE(says(log, " of the stopped run that state.bin does not name:"));
   }
@@ -1699,4 +1736,1214 @@ TEST_CASE("sliding: a switch to a window of levels drops the sidecar and its run
   }
   CHECK(namesIn(folder) == ofState);
   CHECK((savedSets(folder, h.keyWidth()) == was));
+}
+
+namespace {
+
+// A copy of the work folder `dir` as a work folder of its own beside it,
+// and the search's folder `folder` in it.
+std::pair<std::filesystem::path, std::filesystem::path> copyOfWork(
+    const std::filesystem::path& dir, const std::filesystem::path& folder,
+    const std::string& name) {
+  const std::filesystem::path copy = dir.parent_path() / name;
+  std::filesystem::copy(dir, copy, std::filesystem::copy_options::recursive);
+  return {copy, copy / folder.filename()};
+}
+
+}  // namespace
+
+namespace {
+
+// The search of `kind` on the small board paused in the move from 16 moves
+// deep (`pass`, after `grabs` grabs), paused again before anything more is
+// expanded, a third time a grab later, and carried on: each pause keeps
+// what the one before kept with what its run expanded, and the run that
+// carries the search on takes up what the third kept. Whether the second
+// pause left the move to go on from inside a block (more arrangements
+// expanded than the blocks before it can hold).
+bool pausedThrice(const TakeUpKind& kind, unsigned int pass, std::size_t grabs,
+                  unsigned int carryThreads, bool toEnd) {
+  KeepWorkHarness h(kind);
+  const KeepWorkMove& move = h.moves().at(16);
+  REQUIRE(move.blocks >= 25);
+  const ScratchDir scratch("slidekeepagain");
+  const std::filesystem::path dir = scratch.path() / "work";
+  KeepWorkRun run;
+  run.stopThreads = 3;
+  run.carryThreads = carryThreads;
+  run.toEnd = toEnd;
+  KeepWorkResult r;
+  const SlideGrabStop at{.on = true, .move = 16, .end = move.end, .pass = pass, .grabs = grabs};
+  (void)h.stopIn(dir, at, r, run);
+  REQUIRE(r.stopped);
+  REQUIRE(r.sidecar.has_value());
+  const SavedParts first = *r.sidecar;
+  REQUIRE(first.blocks->keys > 0);
+  // before anything more is expanded: the same work, kept again
+  h.stopAgainIn(dir, r, 0, run);
+  REQUIRE(r.sidecar.has_value());
+  CHECK(r.pauses == 2);
+  CHECK(r.sidecar->blocks->keys == first.blocks->keys);
+  CHECK(r.sidecar->blocks->next == first.blocks->next);
+  CHECK((r.sidecar->blocks->runs == first.blocks->runs));
+  CHECK((r.sidecar->blocks->oneWay == first.blocks->oneWay));
+  CHECK(r.sidecar->counted == first.counted);
+  CHECK((r.sidecar->parts == first.parts));
+  CHECK(r.partsKept == first.nextPass);
+  // (the blocks before the one the move goes on in hold kBlockKeys
+  // arrangements each at the most: more arrangements expanded than that
+  // many, and the one it goes on from lies inside its block)
+  REQUIRE(r.blocksKept.has_value());
+  const bool insideABlock =
+      r.blocksKept->keys > r.blocksKept->blocks * std::uint64_t{levels::kBlockKeys};
+  // a grab later: more of it, the work before with it
+  h.stopAgainIn(dir, r, 1, run);
+  REQUIRE(r.sidecar.has_value());
+  CHECK(r.pauses == 3);
+  CHECK(r.sidecar->blocks->keys > first.blocks->keys);
+  CHECK(r.sidecar->blocks->keys < r.sidecar->curKeys);
+  CHECK(r.sidecar->blocks->runs.size() + r.sidecar->blocks->oneWay.size() >
+        first.blocks->runs.size() + first.blocks->oneWay.size());
+  CHECK(r.partsKept == first.nextPass);
+  const SavedParts third = *r.sidecar;
+  const std::vector<std::string> log = h.carryOnIn(dir, r, run);
+  KeepWorkHarness::checkTakenUp(r, third);
+  CHECK(r.keysTakenUp == third.blocks->keys);
+  CHECK_FALSE(says(log, "is not taken up ("));
+  CHECK(says(log, " goes on where the pause left its expansion: "));
+  return insideABlock;
+}
+
+}  // namespace
+
+// A move paused again in the same pass, and a third time, goes on each time
+// from the arrangement the pause before left it at (D.4): what each pause
+// keeps is what was taken up with what the run expanded after it, the
+// level's totals right (the harness checks each pause as it checks the
+// first, by the level search's own proof and by the sidecar), and the
+// search carried on from the last comes to the levels of the one never
+// stopped. Once before anything more is expanded and once a grab later, of
+// a level made at once that is in memory at the first pause.
+TEST_CASE("sliding: a move paused again and again in the same pass goes on from where each "
+          "pause left it",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  (void)pausedThrice(bothEnds(small), 0, 2, 4, true);
+}
+
+// The same of a level that is a file from the first pause on, and in a
+// later pass of a level made in parts, which is in memory as its parts
+// joined, their blocks as they are (two grabs of it taken, past where its
+// first part ends in a short block: the save cuts the level into other
+// blocks, and the arrangement the move goes on from lies inside one). And
+// through the harness's own sweep, the levels the runs told checked too:
+// paused three times in the move that ends the search.
+TEST_CASE("sliding: a move paused again and again in the same pass goes on from where each "
+          "pause left it, in files and in parts",
+          "[sliding][resume][keepwork][parts][parallel][slow]") {
+  const GridBoard small = settledHeartBoard(284);
+  (void)pausedThrice(everyLevelAFile(small), 0, 1, 1, false);
+  // (the level joined of its parts was cut anew by the save)
+  CHECK(pausedThrice(inParts(small, 3), 1, 2, 4, false));
+
+  KeepWorkHarness h(bothEnds(small));
+  KeepWorkRun run;
+  run.stopThreads = 2;
+  run.carryThreads = 3;
+  run.again = {1, 0};
+  const KeepWorkResult r = h.stopAndCarryOn(
+      {.on = true, .move = h.lastMove(), .end = -1, .pass = 0, .grabs = 1}, run);
+  CHECK(r.stopped);
+  CHECK(r.pauses == 3);
+  CHECK(r.blocksTakenUp > r.blocksTaken);
+}
+
+// A stop that comes before the move goes on (a pause asked as the search is
+// carried on) keeps what the pause before it kept: the search is saved as
+// it was, the sidecar written again beside the state naming the same runs,
+// nothing expanded, and the next run goes on from them.
+TEST_CASE("sliding: a stop before the move goes on keeps what the pause kept",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  KeepWorkHarness h(bothEnds(small));
+  const ScratchDir scratch("slidekeepbefore");
+  const std::filesystem::path dir = scratch.path() / "work";
+  KeepWorkResult r;
+  const std::filesystem::path folder = h.stopIn(dir, kInFirstPass, r);
+  REQUIRE(r.stopped);
+  REQUIRE(r.sidecar.has_value());
+  const SavedParts side = *r.sidecar;
+  const std::vector<std::filesystem::path> runs = runsOf(folder, side);
+  REQUIRE_FALSE(runs.empty());
+  const SavedSets was = savedSets(folder, h.keyWidth());
+  const StopSource stop;
+  stop.request(StopKind::Pause);
+  SlideSearch s = h.kind().make(dir);
+  s.stop = stop.token();
+  std::atomic<unsigned int> grabs{0};
+  s.onGrab = [&](std::size_t, std::size_t) { grabs.fetch_add(1); };
+  CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
+  CHECK(s.outcome == SlideOutcome::Stopped);
+  CHECK(s.resumed);
+  CHECK(s.saved);
+  CHECK(s.depth == r.at.move);
+  CHECK(grabs.load() == 0);
+  // (read and held, never gone on from)
+  CHECK(s.blocksTakenUp == 0);
+  CHECK(s.keysTakenUp == 0);
+  REQUIRE(s.blocksKept.has_value());
+  CHECK(s.blocksKept->saved);
+  CHECK(s.blocksKept->keys == side.blocks->keys);
+  SavedParts now;
+  REQUIRE(readSavedParts(folder, now));
+  CHECK((now == side));
+  for (const std::filesystem::path& run : runs) {
+    INFO(run.string());
+    CHECK(std::filesystem::exists(run));
+  }
+  CHECK_THAT(unnamedFiles(folder), Catch::Matchers::IsEmpty());
+  const SavedSets left = savedSets(folder, h.keyWidth());
+  CHECK(left.depth == was.depth);
+  CHECK(left.levels == was.levels);
+  CHECK(left.visited == was.visited);
+  const std::vector<std::string> log = h.carryOnIn(dir, r);
+  KeepWorkHarness::checkTakenUp(r, side);
+  CHECK(r.blocksTakenUp == side.blocks->done);
+  CHECK_FALSE(says(log, "is not taken up ("));
+}
+
+// A second pause whose last runs cannot be written (the disk fills as the
+// pause writes them) keeps what the first pause kept, as it was: the work
+// taken up is still everything before the arrangement the move went on
+// from, its runs untouched, and only what this run expanded is lost.
+TEST_CASE("sliding: a second pause that cannot write its runs keeps what was taken up",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  KeepWorkHarness h(everyLevelAFile(small));
+  const ScratchDir scratch("slidekeepnowrite");
+  const std::filesystem::path dir = scratch.path() / "work";
+  KeepWorkResult r;
+  const SlideGrabStop at{.on = true, .move = 16, .end = 1, .pass = 0, .grabs = 1};
+  const std::filesystem::path folder = h.stopIn(dir, at, r);
+  REQUIRE(r.stopped);
+  REQUIRE(r.sidecar.has_value());
+  const SavedParts side = *r.sidecar;
+  REQUIRE_FALSE(runsOf(folder, side).empty());
+  // (the search's levels are files and nothing waits to go into its
+  // visited sets, so the first file this run writes is a run of its
+  // pause's, which fails once)
+  SlideSearch s = h.kind().make(dir);
+  s.stopAtGrab = at;
+  s.maxDepth = static_cast<unsigned int>(at.move + 1);
+  s.proveBlocksKept = true;
+  s.failWriteAt = 1;
+  s.failWriteOnce = true;
+  std::mutex logMutex;
+  std::vector<std::string> log;
+  s.onLog = [&](LogLevel, const std::string& line) {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    log.push_back(line);
+  };
+  CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
+  REQUIRE(s.grabStopped.has_value());
+  CHECK(s.outcome == SlideOutcome::Stopped);
+  CHECK(s.saved);
+  CHECK(s.depth == at.move);
+  CHECK(std::ranges::count_if(log, [](const std::string& line) {
+          return line.find("could not be written") != std::string::npos;
+        }) == 1);
+  // what was taken up, and nothing of what this run expanded after it
+  CHECK(s.keysTakenUp == side.blocks->keys);
+  CHECK(s.takenUpRest > 0);
+  REQUIRE(s.blocksKept.has_value());
+  CHECK(s.blocksKept->saved);
+  CHECK(s.blocksKept->keys == side.blocks->keys);
+  CHECK(s.blocksKept->next == side.blocks->next);
+  REQUIRE(s.blocksProof.has_value());
+  CHECK(s.blocksProof->checked);
+  CHECK(s.blocksProof->wholeChecked);
+  CHECK_THAT(s.blocksProof->wrong, Catch::Matchers::IsEmpty());
+  SavedParts now;
+  REQUIRE(readSavedParts(folder, now));
+  CHECK(now.counted == side.counted);
+  CHECK(now.blocks->keys == side.blocks->keys);
+  CHECK(now.blocks->next == side.blocks->next);
+  CHECK((now.blocks->runs == side.blocks->runs));
+  CHECK((now.blocks->oneWay == side.blocks->oneWay));
+  CHECK_THAT(unnamedFiles(folder), Catch::Matchers::IsEmpty());
+  const std::vector<std::string> carried = h.carryOnIn(dir, r);
+  KeepWorkHarness::checkTakenUp(r, now);
+  CHECK_FALSE(says(carried, "is not taken up ("));
+}
+
+// A run killed in the move that goes on from what a pause kept leaves a
+// folder the next run reads safely (D.4), the search saved as it runs (so
+// that the merge into the visited sets beside the move deletes no set the
+// state names). The sidecar and every file it names stay as the pause left
+// them until the pass the move goes on with is expanded: killed as the
+// search is taken up, or once that pass is expanded, the folder is the
+// pause's with leftovers, and the next run takes the same work up again;
+// killed once the sidecar is gone (it goes before the pass's merges take
+// the runs), the runs are leftovers and the move is made again. And killed
+// during the save of a second pause in the pass: the first pause's sidecar
+// is in place, beside the state of before or the new one, until the second's
+// replaces it at one stroke, and names only files that are as they were, so
+// the next run goes on from the first pause's work, or from both.
+TEST_CASE("sliding: a run killed in the move that goes on from what a pause kept leaves a "
+          "search that carries on",
+          "[sliding][resume][keepwork][parts][parallel][slow]") {
+  const GridBoard small = settledHeartBoard(284);
+  for (const bool inPasses : {false, true}) {
+    INFO((inPasses ? "a level made in parts, paused in a later pass" : "a level made at once"));
+    TakeUpKind kind = everyLevelAFile(small);
+    if (inPasses) {
+      const auto make = kind.make;
+      kind.name += ", every level in 3 parts";
+      kind.make = [make](const std::filesystem::path& w) {
+        SlideSearch s = make(w);
+        s.parts = 3;
+        return s;
+      };
+    }
+    KeepWorkHarness h(kind);
+    const ScratchDir scratch("slidekeepkill");
+    const std::filesystem::path dir = scratch.path() / "work";
+    KeepWorkResult r;
+    const SlideGrabStop at{.on = true,
+                           .move = 16,
+                           .end = -1,
+                           .pass = inPasses ? 1U : 0U,
+                           .grabs = 1};
+    const std::filesystem::path folder = h.stopIn(dir, at, r);
+    REQUIRE(r.stopped);
+    REQUIRE(r.sidecar.has_value());
+    const SavedParts side = *r.sidecar;
+    const std::vector<std::filesystem::path> runs = runsOf(folder, side);
+    REQUIRE_FALSE(runs.empty());
+    REQUIRE(partsOf(folder, side).empty() != inPasses);
+    const std::string stateThen = bytesOf(folder / "state.bin");
+    const std::string sidecarThen = bytesOf(folder / kSidecar);
+
+    {
+      INFO("killed in the run that carries it on");
+      const auto [work, taken] = copyOfWork(dir, folder, "carried");
+      std::vector<SlideTakeUpStep> steps;
+      const auto image = [&](SlideTakeUpStep step) {
+        return scratch.path() / ("takeup" + std::to_string(static_cast<int>(step)));
+      };
+      KeepWorkRun run;
+      run.toEnd = false;
+      run.carryArm = [&, from = work](SlideSearch& s) {
+        s.onKeptTakeUp = [&, from](SlideTakeUpStep step) {
+          steps.push_back(step);
+          std::filesystem::copy(from, image(step), std::filesystem::copy_options::recursive);
+        };
+      };
+      KeepWorkResult carried;
+      carried.at = r.at;
+      (void)h.carryOnIn(work, carried, run);
+      KeepWorkHarness::checkTakenUp(carried, side);
+      REQUIRE(steps == std::vector<SlideTakeUpStep>{SlideTakeUpStep::TakenUp,
+                                                    SlideTakeUpStep::Expanded,
+                                                    SlideTakeUpStep::Forgotten});
+      for (const SlideTakeUpStep step : steps) {
+        INFO("killed at step " << static_cast<int>(step) << " of the take-up");
+        const std::filesystem::path killed = image(step) / folder.filename();
+        const bool named = step != SlideTakeUpStep::Forgotten;
+        // the pause's state, its sidecar until it is forgotten, and every
+        // file it named, there in each
+        CHECK((bytesOf(killed / "state.bin") == stateThen));
+        CHECK(std::filesystem::exists(killed / kSidecar) == named);
+        if (named) {
+          CHECK((bytesOf(killed / kSidecar) == sidecarThen));
+        }
+        for (const auto& files : {runsOf(killed, side), partsOf(killed, side)}) {
+          for (const std::filesystem::path& file : files) {
+            INFO(file.string());
+            CHECK(std::filesystem::exists(file));
+          }
+        }
+        KeepWorkResult again;
+        again.at = r.at;
+        KeepWorkRun rest;
+        rest.toEnd = step == SlideTakeUpStep::Expanded;
+        const std::vector<std::string> log = h.carryOnIn(image(step), again, rest);
+        KeepWorkHarness::checkTakenUp(again,
+                                      named ? std::optional<SavedParts>(side) : std::nullopt);
+        CHECK(again.blocksTakenUp == (named ? side.blocks->done : 0));
+        CHECK_FALSE(says(log, "is not taken up ("));
+        if (!named) {
+          // (the runs and parts no sidecar names: leftovers)
+          CHECK(says(log, " of the stopped run that state.bin does not name:"));
+        }
+      }
+    }
+
+    {
+      INFO("killed during the save of a second pause in the pass");
+      const auto [work, paused] = copyOfWork(dir, folder, "again");
+      KillImages images{scratch.path() / "againimages", {}};
+      KeepWorkRun stop;
+      images.arm(stop, work, true);
+      KeepWorkResult second = r;
+      h.stopAgainIn(work, second, 1, stop);
+      REQUIRE(second.sidecar.has_value());
+      const SavedParts both = *second.sidecar;
+      REQUIRE(both.blocks->keys > side.blocks->keys);
+      const std::string sidecarNow = bytesOf(paused / kSidecar);
+      REQUIRE(sidecarNow != sidecarThen);
+      REQUIRE(images.steps == std::vector<SlideKeptStep>{SlideKeptStep::Flushed,
+                                                         SlideKeptStep::Filed,
+                                                         SlideKeptStep::StateWritten,
+                                                         SlideKeptStep::Written});
+      for (std::size_t k = 0; k < images.steps.size(); k++) {
+        const SlideKeptStep step = images.steps[k];
+        INFO("killed at step " << static_cast<int>(step) << " of the second pause's save");
+        const auto [killedWork, killed] = images.work(step, "againkill" + std::to_string(k), folder);
+        const bool whole = step == SlideKeptStep::Written;
+        // a sidecar in place in each: the first pause's, then the second's
+        REQUIRE(std::filesystem::exists(killed / kSidecar));
+        CHECK((bytesOf(killed / kSidecar) == (whole ? sidecarNow : sidecarThen)));
+        for (const std::filesystem::path& run : runsOf(killed, whole ? both : side)) {
+          INFO(run.string());
+          CHECK(std::filesystem::exists(run));
+        }
+        // (the second pause's own runs are named by its sidecar alone)
+        CHECK(unnamedFiles(killed).empty() == whole);
+        KeepWorkResult carried;
+        carried.at = r.at;
+        KeepWorkRun rest;
+        rest.toEnd = k % 2 == 1;
+        const std::vector<std::string> log = h.carryOnIn(killedWork, carried, rest);
+        KeepWorkHarness::checkTakenUp(carried, whole ? both : side);
+        CHECK(carried.keysTakenUp == (whole ? both : side).blocks->keys);
+        CHECK_FALSE(says(log, "is not taken up ("));
+        CHECK(says(log, " of the stopped run that state.bin does not name:") == !whole);
+      }
+    }
+  }
+}
+
+// An end's first level after a carry (the relaxed puzzle's search carried
+// on from the board's own: every arrangement of that level is looked up in
+// the wall, by its merges) goes on from what a pause kept of its first
+// pass, as any level does: the merges are all still to come when the pass
+// goes on, so what they find in the wall is what a level never stopped
+// finds (the harness compares the levels, the count and the one-way
+// repeats). Each end's first level, paused once and twice. Made in parts, a
+// later pass of that level keeps nothing (its passes done are never kept,
+// and the blocks of one pass alone are no use): the level is made again
+// from its first pass.
+TEST_CASE("sliding: an end's first level after a carry goes on from what a pause kept of its "
+          "first pass",
+          "[sliding][resume][keepwork][window][relaxed][carry][cells][parts][parallel][slow]") {
+  const GridBoard wide = wideHeartBoard(true, 3);
+  {
+    KeepWorkHarness h(relaxedCarry(wide, 16));
+    REQUIRE(h.moves().begin()->first == 16);
+    REQUIRE(h.lastMove() == 18);
+    for (const std::uint64_t move : {16U, 17U}) {
+      REQUIRE(h.moves().at(move).grabs == 2);
+      KeepWorkRun run;
+      run.stopThreads = move == 16 ? 1 : 3;
+      run.carryThreads = move == 16 ? 4 : 2;
+      run.toEnd = move == 17;
+      if (move == 17) {
+        run.again = {0};
+      }
+      const KeepWorkResult r =
+          h.stopAndCarryOn({.on = true, .move = move, .end = -1, .pass = 0, .grabs = 1}, run);
+      CHECK(r.stopped);
+      CHECK(r.blocksTakenUp == sliding::detail::kBlocksPerGrab);
+      CHECK(r.keysTakenUp > 0);
+      CHECK(r.takenUpRest > 0);
+    }
+  }
+  {
+    TakeUpKind kind = relaxedCarry(wide, 16);
+    const auto make = kind.make;
+    kind.name += ", every level in 3 parts";
+    kind.make = [make](const std::filesystem::path& w) {
+      SlideSearch s = make(w);
+      s.parts = 3;
+      return s;
+    };
+    KeepWorkHarness h(kind);
+    REQUIRE(h.moves().at(16).passes == 3);
+    REQUIRE(h.moves().at(16).grabs == 2);
+    KeepWorkRun none;
+    none.keeps = false;
+    none.toEnd = false;
+    const KeepWorkResult later =
+        h.stopAndCarryOn({.on = true, .move = 16, .end = -1, .pass = 1, .grabs = 1}, none);
+    CHECK(later.stopped);
+    CHECK(later.partsKept == 0);
+    CHECK_FALSE(later.sidecar.has_value());
+    CHECK(later.blocksTakenUp == 0);
+    CHECK(later.partsTakenUp == 0);
+    const KeepWorkResult first =
+        h.stopAndCarryOn({.on = true, .move = 16, .end = -1, .pass = 0, .grabs = 1});
+    CHECK(first.stopped);
+    CHECK(first.partsKept == 0);
+    CHECK(first.blocksTakenUp == sliding::detail::kBlocksPerGrab);
+    CHECK(first.partsTakenUp == 0);
+  }
+}
+
+namespace {
+
+// The move the cases of a switch pause in, on the wide board: the board's
+// own search 16 moves deep expands its goal end's level, 17 blocks (three
+// grabs), and the pause comes after the first grab.
+constexpr unsigned int kSwitchMove = 16;
+
+// A search in a work folder.
+using SearchIn = std::function<SlideSearch(const std::filesystem::path& work)>;
+
+// A switch at Continue (D.5): the saved search, and the search the switch
+// makes of it.
+struct SwitchCase {
+  std::string what;
+  SearchIn saved;
+  SearchIn switched;
+};
+
+// The board's own search of the wide board, every level kept; in ranked
+// keys; with a window of levels.
+SlideSearch ownSearch(const std::filesystem::path& work) { return nestedIn(work, 6); }
+
+SlideSearch ownRanked(const std::filesystem::path& work) {
+  SlideSearch s = nestedIn(work, 6);
+  s.ranked = true;
+  return s;
+}
+
+SlideSearch ownWindowed(const std::filesystem::path& work) {
+  SlideSearch s = ownRanked(work);
+  s.window = kSlideEfficiencyWindow;
+  return s;
+}
+
+// The board's own search with a window of levels made from the saved one:
+// its levels linked, or with `copied` copied, or with `ranked` written
+// again in ranked keys.
+SearchIn windowFromOwn(bool copied, bool ranked) {
+  return [copied, ranked](const std::filesystem::path& work) {
+    SlideSearch s = nestedIn(work, 6);
+    s.window = 3;
+    s.windowFromSaved = true;
+    s.copySavedLevels = copied;
+    s.ranked = ranked;
+    return s;
+  };
+}
+
+// Every switch that makes another search of a saved one.
+std::vector<SwitchCase> switchCases() {
+  return {
+      {"to the relaxed puzzle's search, from the board's own", ownSearch, relaxedFromSaved},
+      {"to a window of levels, linked", ownSearch, windowFromOwn(false, false)},
+      {"to a window of levels, copied", ownSearch, windowFromOwn(true, false)},
+      {"to a window of levels in ranked keys, written again", ownSearch,
+       windowFromOwn(false, true)},
+      {"to the relaxed puzzle's search, from the board's own in ranked keys", ownRanked,
+       relaxedFromSaved},
+      {"to the relaxed puzzle's search, from the board's own with a window of levels",
+       ownWindowed,
+       [](const std::filesystem::path& work) {
+         SlideSearch s = relaxedFromSaved(work);
+         s.relaxedFromWindow = true;
+         return s;
+       }},
+  };
+}
+
+// A saved search a pause cut short inside the move from kSwitchMove moves
+// deep: its folder, the sidecar the pause left, the runs it names and their
+// bytes with the sidecar's, the names of the state's files, and the levels.
+struct PausedSearch {
+  std::filesystem::path folder;
+  SavedParts side;
+  std::vector<std::filesystem::path> runs;
+  std::uint64_t keptBytes = 0;
+  std::set<std::string> ofState;
+  unsigned int keyWidth = 0;
+  SavedSets was;
+};
+
+PausedSearch pausedIn(const GridBoard& g, const SearchIn& saved, const std::filesystem::path& dir) {
+  SlideSearch s = saved(dir);
+  s.stopAtGrab = {.on = true, .move = kSwitchMove, .end = -1, .pass = 0, .grabs = 1};
+  REQUIRE_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+  REQUIRE(s.outcome == SlideOutcome::Stopped);
+  REQUIRE(s.grabStopped.has_value());
+  REQUIRE(s.depth == kSwitchMove);
+  REQUIRE(s.blocksKept.has_value());
+  REQUIRE(s.blocksKept->saved);
+  PausedSearch p;
+  p.folder = dir / searchName(g.puz, g.pr(), *g.start, s).folder;
+  REQUIRE(readSavedParts(p.folder, p.side));
+  REQUIRE(p.side.blocks.has_value());
+  REQUIRE(p.side.blocks->keys > 0);
+  REQUIRE(p.side.blocks->keys < p.side.curKeys);
+  p.runs = runsOf(p.folder, p.side);
+  REQUIRE_FALSE(p.runs.empty());
+  p.keptBytes = std::filesystem::file_size(p.folder / kSidecar);
+  for (const std::filesystem::path& run : p.runs) {
+    p.keptBytes += std::filesystem::file_size(run);
+  }
+  p.ofState = stateNames(p.folder);
+  p.keyWidth = s.keyWidth;
+  p.was = savedSets(p.folder, s.keyWidth);
+  return p;
+}
+
+// Whether the sidecar and every run of `p` are in `names`, or none of them
+// (checked: nothing in between).
+bool keptIn(const PausedSearch& p, const std::set<std::string>& names) {
+  std::size_t there = names.contains(kSidecar) ? 1 : 0;
+  for (const std::filesystem::path& run : p.runs) {
+    there += names.contains(run.filename().string()) ? 1 : 0;
+  }
+  CHECK((there == 0 || there == p.runs.size() + 1));
+  return there != 0;
+}
+
+// What a search run to its end came to.
+struct SearchEnd {
+  bool found = false;
+  unsigned int moves = 0;
+  std::vector<int> places;
+  std::uint64_t visited = 0;
+  std::uint64_t oneWayRepeats = 0;
+  std::vector<std::string> levels;
+};
+
+void checkSame(const SearchEnd& a, const SearchEnd& b) {
+  CHECK(a.found == b.found);
+  CHECK(a.moves == b.moves);
+  CHECK(a.places == b.places);
+  CHECK(a.visited == b.visited);
+  CHECK(a.oneWayRepeats == b.oneWayRepeats);
+  CHECK(a.levels == b.levels);
+}
+
+// `s` run to its end on `g`; with `look`, called once as the run takes its
+// first grab of a level's blocks.
+SearchEnd runToEnd(const GridBoard& g, SlideSearch& s, const std::function<void()>& look = {}) {
+  LevelSizes levels;
+  levels.watch(s);
+  std::atomic<bool> looked{false};
+  if (look) {
+    s.onGrab = [&](std::size_t, std::size_t) {
+      if (!looked.exchange(true)) {
+        look();
+      }
+    };
+  }
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, s);
+  s.onGrab = nullptr;
+  s.onLevel = nullptr;
+  INFO(s.error);
+  CHECK(looked.load() == static_cast<bool>(look));
+  SearchEnd e;
+  e.found = path.has_value();
+  REQUIRE(e.found);
+  CHECK(s.outcome == SlideOutcome::Found);
+  e.moves = path->getMoves();
+  e.places = placesAlong(*path);
+  e.visited = s.visited;
+  e.oneWayRepeats = s.oneWayRepeats;
+  e.levels = levels.lines;
+  return e;
+}
+
+// The saved search of `p`, which a pause cut short, carried on as itself
+// in `dir`: it goes on from what the pause kept, to what the same search
+// never stopped comes to.
+void checkGoesOn(const GridBoard& g, const SearchIn& saved, const PausedSearch& p,
+                 const std::filesystem::path& dir) {
+  INFO("the saved search carried on as itself");
+  SavedParts now;
+  REQUIRE(readSavedParts(p.folder, now));
+  CHECK((now == p.side));
+  CHECK(namesIn(p.folder).size() == p.ofState.size() + 1 + p.runs.size());
+  CHECK_THAT(unnamedFiles(p.folder), Catch::Matchers::IsEmpty());
+  CHECK((savedSets(p.folder, p.keyWidth) == p.was));
+  SlideSearch on = saved(dir);
+  const SearchEnd carried = runToEnd(g, on);
+  CHECK(on.resumed);
+  CHECK(on.convertedFrom.empty());
+  CHECK(on.blocksTakenUp == p.side.blocks->done);
+  CHECK(on.keysTakenUp == p.side.blocks->keys);
+  CHECK(on.keysTakenUp + on.takenUpRest == p.side.curKeys);
+  SlideSearch whole = saved(dir.parent_path() / "whole");
+  // (the levels a run tells are its own: those from the pause on)
+  SearchEnd never = runToEnd(g, whole);
+  REQUIRE(never.levels.size() >= carried.levels.size());
+  never.levels.erase(never.levels.begin(),
+                     never.levels.end() - static_cast<std::ptrdiff_t>(carried.levels.size()));
+  checkSame(carried, never);
+}
+
+// The switch `c` made at Continue of the saved search paused inside a move,
+// and of the same search stopped before that move: what the pause kept (the
+// sidecar and its runs) is gone as the search made takes its first grab of
+// blocks, the saved search's state and levels there as they were, and the
+// search made comes to what it comes to from the search stopped between two
+// moves (its path, its levels, its count): the move is made again. With
+// `keeps` the saved search is to be kept (SlideSettings::keepSaved): then
+// what the pause kept stays beside it, as it was, the search made is the
+// same, and the saved search carried on as itself goes on from it.
+void checkSwitch(const GridBoard& g, const SwitchCase& c, bool keeps) {
+  INFO("a switch " << c.what << (keeps ? ", the saved search kept" : ""));
+  const ScratchDir scratch("slidekeepswitch");
+  const std::filesystem::path dir = scratch.path() / "paused";
+  const std::filesystem::path ref = scratch.path() / "between";
+  const PausedSearch p = pausedIn(g, c.saved, dir);
+  {
+    SlideSearch between = c.saved(ref);
+    between.maxDepth = kSwitchMove;
+    REQUIRE_FALSE(findSlidePath(g.puz, g.pr(), *g.start, between).has_value());
+    REQUIRE(between.outcome == SlideOutcome::Stopped);
+    REQUIRE(between.depth == kSwitchMove);
+  }
+  std::set<std::string> found;
+  SlideSearch made = c.switched(dir);
+  made.keepSaved = keeps;
+  const SearchEnd fromPaused = runToEnd(g, made, [&] { found = namesIn(p.folder); });
+  CHECK(made.resumed);
+  CHECK(made.convertedFrom == p.folder.string());
+  SlideSearch other = c.switched(ref);
+  other.keepSaved = keeps;
+  const SearchEnd fromBetween = runToEnd(g, other);
+  CHECK_FALSE(other.convertedFrom.empty());
+  checkSame(fromPaused, fromBetween);
+  // as the search made began to expand
+  CHECK(keptIn(p, found) == keeps);
+  CHECK(std::ranges::includes(found, p.ofState));
+  CHECK(found.size() == p.ofState.size() + (keeps ? 1 + p.runs.size() : 0));
+  if (keeps) {
+    checkGoesOn(g, c.saved, p, dir);
+  } else {
+    CHECK_FALSE(std::filesystem::exists(p.folder));
+  }
+}
+
+}  // namespace
+
+// A switch at Continue that makes another search of the saved one drops
+// what a pause kept of the move it cut short (D.5): the sidecar and its
+// runs are no part of what the switch reads, and the search made makes the
+// move again, to the same levels, count and path as from the saved search
+// stopped before the move. Every switch: to the relaxed puzzle's search
+// (Continue as Relaxed), whose levels are written again in its keys; to a
+// window of levels (the saved levels linked, copied, or written again in
+// ranked keys); to the relaxed puzzle's search from the board's own in
+// ranked keys (written again in one pass) and from the board's own with a
+// window of levels (the later relaxed switch, whose saved search has a
+// window and a sidecar of its own). (The quick case of a switch is the one
+// to a window above.)
+TEST_CASE("sliding: a switch at Continue drops what a pause kept of a move and makes the move "
+          "again",
+          "[sliding][resume][keepwork][window][relaxed][carry][cells][parallel][slow]") {
+  const GridBoard wide = wideHeartBoard(true, 3);
+  for (const SwitchCase& c : switchCases()) {
+    checkSwitch(wide, c, false);
+  }
+}
+
+// A switch asked to keep the saved search (SlideSettings::keepSaved) leaves
+// what the pause kept beside it: the saved search is as the pause left it,
+// sidecar and runs, and carried on as itself it goes on from the
+// arrangement the pause left its move at, to what the same search never
+// stopped comes to. The search the switch made is the same either way.
+TEST_CASE("sliding: a switch that keeps the saved search keeps what a pause kept of its move",
+          "[sliding][resume][keepwork][window][relaxed][carry][cells][parallel][slow]") {
+  const GridBoard wide = wideHeartBoard(true, 3);
+  const std::vector<SwitchCase> cases = switchCases();
+  for (const std::size_t k : {0U, 1U, 5U}) {
+    checkSwitch(wide, cases.at(k), true);
+  }
+}
+
+// A switch that is refused for want of room changes nothing: the room it
+// asks for is reckoned before what the pause kept is dropped (and counts
+// it as freed), so the saved search still has the work of its move, and
+// goes on from it when it is carried on as itself.
+TEST_CASE("sliding: a switch refused for room leaves what a pause kept of the move",
+          "[sliding][resume][keepwork][relaxed][carry][cells][parallel]") {
+  const GridBoard wide = wideHeartBoard(true, 3);
+  const ScratchDir scratch("slidekeeprefused");
+  const std::filesystem::path dir = scratch.path() / "paused";
+  const PausedSearch p = pausedIn(wide, ownSearch, dir);
+  SlideSearch refused = relaxedFromSaved(dir);
+  refused.diskBudget = 1;
+  CHECK_FALSE(findSlidePath(wide.puz, wide.pr(), *wide.start, refused).has_value());
+  INFO(refused.error);
+  CHECK(refused.fromSavedRefused);
+  CHECK(refused.convertedFrom.empty());
+  CHECK(refused.error.find("could not be carried on") != std::string::npos);
+  CHECK(keptIn(p, namesIn(p.folder)));
+  checkGoesOn(wide, ownSearch, p, dir);
+}
+
+namespace {
+
+// Free Disk and Continue's search of the relaxed puzzle from the saved
+// search in `work`, on a small disk of `disk` bytes (0: the disk's own)
+// that holds the work folder's files (SlideSettings::pretendDiskBytes).
+SlideSearch freeDiskFrom(const std::filesystem::path& work, std::uint64_t disk) {
+  SlideSearch s = relaxedFromSaved(work);
+  s.freeDisk = disk != 0;
+  s.pretendDiskBytes = disk;
+  s.diskReserve = 0;
+  return s;
+}
+
+// What Free Disk and Continue would do in `work` on a disk of `disk` bytes
+// (slideCarryPlan: nothing changed).
+SlideFreeDisk freeDiskAdvice(const GridBoard& g, const std::filesystem::path& work,
+                             std::uint64_t disk) {
+  const SlideCarryPlan plan = slideCarryPlan(g.puz, g.pr(), *g.start, freeDiskFrom(work, disk));
+  INFO(plan.why);
+  REQUIRE(plan.carryOn != SlideCarryOn::None);
+  REQUIRE(plan.freeDisk.has_value());
+  return *plan.freeDisk;
+}
+
+// Whether the switch in `work` goes on on a disk of `disk` bytes, with
+// `beside` without a cut.
+bool fitsOn(const GridBoard& g, const std::filesystem::path& work, std::uint64_t disk,
+            bool beside) {
+  const SlideFreeDisk f = freeDiskAdvice(g, work, disk);
+  return f.helps && !(beside && f.cuts);
+}
+
+// The smallest disk the switch in `work` goes on on, with `beside` without
+// a cut. Reckoned from what is told of a disk of `from` bytes (one with
+// room beside, or for the cut one a byte short of that): on the small disk
+// the room is the disk less what the work folder holds, so the smallest is
+// what the switch needs over that; then checked, and searched for where
+// the reckoning does not hold (each look is a carry plan made).
+std::uint64_t leastDisk(const GridBoard& g, const std::filesystem::path& work, bool beside,
+                        std::uint64_t from) {
+  const SlideFreeDisk at = freeDiskAdvice(g, work, from);
+  if (at.helps && at.cuts != beside && from >= at.roomBytes) {
+    const std::uint64_t guess = at.needBytes + (from - at.roomBytes);
+    if (guess > 1 && fitsOn(g, work, guess, beside) && !fitsOn(g, work, guess - 1, beside)) {
+      return guess;
+    }
+  }
+  std::uint64_t hi = std::uint64_t{1} << 16;
+  while (!fitsOn(g, work, hi, beside)) {
+    hi *= 2;
+    REQUIRE(hi < (std::uint64_t{1} << 40));
+  }
+  std::uint64_t lo = 1;
+  while (lo < hi) {
+    const std::uint64_t mid = lo + ((hi - lo) / 2);
+    if (fitsOn(g, work, mid, beside)) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return hi;
+}
+
+}  // namespace
+
+// Free Disk and Continue and what a pause kept of a move. The switch drops
+// the sidecar and its runs before it writes, whether it cuts the saved
+// search or not, so its room check counts their bytes as freed: the
+// smallest disk it has room on beside the saved search, and the smallest it
+// goes on on with the cut, are those of the same folder without them (and
+// what the cut is told to free is more by their bytes). On the smallest
+// disk with room beside, the switch is made without a cut, the sidecar and
+// its runs gone and the saved search's files as they were; on the smallest
+// with the cut, the cut deletes them with the files the switch never
+// reads. Either search, carried on, comes to what it comes to from the
+// folder without them.
+TEST_CASE("sliding: Free Disk and Continue counts what a pause kept of a move as freed, and its "
+          "cut deletes it",
+          "[sliding][resume][keepwork][window][relaxed][carry][cells][parallel][slow]") {
+  const GridBoard wide = wideHeartBoard(true, 3);
+  const ScratchDir scratch("slidekeepfreedisk");
+  const std::filesystem::path dir = scratch.path() / "paused";
+  const PausedSearch p = pausedIn(wide, ownSearch, dir);
+  // the same folder without what the pause kept: the search stopped before
+  // the move
+  const auto [bare, bareFolder] = copyOfWork(dir, p.folder, "bare");
+  std::filesystem::remove(bareFolder / kSidecar);
+  for (const std::filesystem::path& run : p.runs) {
+    std::filesystem::remove(bareFolder / run.filename());
+  }
+  REQUIRE(namesIn(bareFolder) == p.ofState);
+  const std::uint64_t beside = leastDisk(wide, dir, true, std::uint64_t{1} << 30);
+  const std::uint64_t cut = leastDisk(wide, dir, false, beside - 1);
+  INFO("room beside from a disk of " << beside << " bytes, with the cut from " << cut
+                                     << "; the pause kept " << p.keptBytes << " bytes");
+  CHECK(cut < beside);
+  // (the folder without them: the same two disks, to the byte)
+  CHECK(fitsOn(wide, bare, beside, true));
+  CHECK_FALSE(fitsOn(wide, bare, beside - 1, true));
+  CHECK_FALSE(fitsOn(wide, bare, cut - 1, false));
+  const SlideFreeDisk withCut = freeDiskAdvice(wide, dir, cut);
+  const SlideFreeDisk bareCut = freeDiskAdvice(wide, bare, cut);
+  CHECK(withCut.helps);
+  CHECK(withCut.cuts);
+  CHECK(bareCut.helps);
+  CHECK(bareCut.cuts);
+  CHECK(withCut.freesBytes == bareCut.freesBytes + p.keptBytes);
+  CHECK(withCut.needBytes == bareCut.needBytes);
+  CHECK(withCut.roomBytes == bareCut.roomBytes);
+
+  // The switch itself on a disk of `disk` bytes in a copy of `from`,
+  // stopped as soon as it is made; then the search made carried on, with
+  // the disk its own, to its end.
+  struct Freed {
+    bool cut = false;
+    std::uint64_t freedBytes = 0;
+    std::set<std::string> left;
+    SearchEnd end;
+  };
+  const auto freed = [&](const std::filesystem::path& from, std::uint64_t disk,
+                         const std::string& name) {
+    INFO(name << ": a disk of " << disk << " bytes");
+    const auto [work, folder] = copyOfWork(from, p.folder, name);
+    SlideSearch s = freeDiskFrom(work, disk);
+    s.maxDepth = kSwitchMove;
+    CHECK_FALSE(findSlidePath(wide.puz, wide.pr(), *wide.start, s).has_value());
+    INFO(s.error);
+    REQUIRE(s.outcome == SlideOutcome::Stopped);
+    REQUIRE(s.saved);
+    CHECK_FALSE(s.fromSavedRefused);
+    CHECK(s.convertedFrom == folder.string());
+    Freed f;
+    f.cut = !s.cutFrom.empty();
+    f.freedBytes = s.cutFreedBytes;
+    REQUIRE(std::filesystem::exists(folder));
+    f.left = namesIn(folder);
+    SlideSearch on = freeDiskFrom(work, 0);
+    f.end = runToEnd(wide, on);
+    CHECK(on.resumed);
+    CHECK_FALSE(std::filesystem::exists(folder));
+    return f;
+  };
+  const Freed roomy = freed(dir, beside, "roomy");
+  CHECK_FALSE(roomy.cut);
+  CHECK_FALSE(keptIn(p, roomy.left));
+  CHECK(roomy.left == p.ofState);
+  const Freed roomyBare = freed(bare, beside, "roomy-bare");
+  CHECK_FALSE(roomyBare.cut);
+  checkSame(roomy.end, roomyBare.end);
+  const Freed tight = freed(dir, cut, "tight");
+  CHECK(tight.cut);
+  CHECK_FALSE(keptIn(p, tight.left));
+  CHECK(tight.left.size() < p.ofState.size());
+  CHECK(std::ranges::includes(p.ofState, tight.left));
+  const Freed tightBare = freed(bare, cut, "tight-bare");
+  CHECK(tightBare.cut);
+  CHECK(tight.left == tightBare.left);
+  CHECK(tight.freedBytes == tightBare.freedBytes + p.keptBytes);
+  checkSame(tight.end, tightBare.end);
+  checkSame(tight.end, roomy.end);
+}
+
+// A search carried on with other options than the run that was paused goes
+// on from what the pause kept wherever the options name the same search
+// (D.5): what was kept is of the level and of the search's keys, whatever
+// the run that goes on does with its memory, its files or its passes.
+//  - Another number of parts (--slide-parts): the cuts the passes were made
+//    at are the move's, kept with the passes done, and the level is the
+//    same whatever its passes, so the move goes on in the passes it was
+//    begun in; a level begun at once stays in one pass.
+//  - Other storage: every level a file where they were in memory, and the
+//    other way round; an offload folder for the old levels; another
+//    compression (a set is read whatever it was written with).
+//  - Asked to go from the start alone: a saved search with a goal end is
+//    carried on with it.
+// The harness checks each as any stop: the blocks and the passes the
+// sidecar names taken up, nothing expanded twice, the levels, the count and
+// the path those of the search never stopped.
+TEST_CASE("sliding: a search carried on with other options goes on from what a pause kept",
+          "[sliding][resume][keepwork][parts][parallel][slow]") {
+  const GridBoard small = settledHeartBoard(284);
+  struct Other {
+    std::string what;
+    TakeUpKind kind;
+    SlideGrabStop at;
+    std::function<void(SlideSearch&)> change;
+  };
+  const std::vector<Other> others = {
+      {"three parts, carried on with the parts the disk asks for", inParts(small, 3), kInPassOne,
+       [](SlideSearch& s) { s.parts = 0; }},
+      {"three parts, carried on with five", inParts(small, 3), kInPassOne,
+       [](SlideSearch& s) { s.parts = 5; }},
+      {"at once, carried on in three parts", bothEnds(small), kInFirstPass,
+       [](SlideSearch& s) { s.parts = 3; }},
+      {"in memory, carried on with every level a file and an offload folder", bothEnds(small),
+       kInFirstPass,
+       [](SlideSearch& s) {
+         s.memoryLevelBytes = 1;
+         s.autosaveFloorSeconds = 0;
+         s.autosaveEveryLevel = true;
+         const std::filesystem::path off = std::filesystem::path(s.workDir).parent_path() / "off";
+         std::filesystem::create_directories(off);
+         s.offload.dir = off.string();
+         s.offload.sameDiskOk = true;
+         s.offload.pace = OffloadPace::EachLevel;
+       }},
+      {"every level a file, carried on in memory", everyLevelAFile(small), kInFirstPass,
+       [](SlideSearch& s) {
+         s.memoryLevelBytes = SlideSearch().memoryLevelBytes;
+         s.autosaveEveryLevel = false;
+       }},
+      {"carried on with files written as they are", bothEnds(small), kInFirstPass,
+       [](SlideSearch& s) { s.compression = 0; }},
+      {"written as they are, carried on compressed", everyLevelAFile(small), kInFirstPass,
+       [](SlideSearch& s) { s.compression = 19; }},
+      {"carried on asked to go from the start alone", bothEnds(small), kInFirstPass,
+       [](SlideSearch& s) { s.oneEnd = true; }},
+  };
+  for (const Other& o : others) {
+    INFO(o.what);
+    TakeUpKind kind = o.kind;
+    if (o.what.starts_with("written as they are")) {
+      const auto make = kind.make;
+      kind.make = [make](const std::filesystem::path& w) {
+        SlideSearch s = make(w);
+        s.compression = 0;
+        return s;
+      };
+    }
+    KeepWorkHarness h(kind);
+    KeepWorkRun run;
+    run.carryArm = o.change;
+    const KeepWorkResult r = h.stopAndCarryOn(o.at, run);
+    CHECK(r.stopped);
+    REQUIRE(r.sidecar.has_value());
+    CHECK(r.blocksTakenUp == r.sidecar->blocks->done);
+    CHECK(r.partsTakenUp == r.sidecar->nextPass);
+    CHECK(r.keysTakenUp > 0);
+  }
+}
+
+// Options that name another search (the width of its keys, here) never
+// reach what the pause kept: the run begins its own search in a folder of
+// its own, and the paused search is left as it was, sidecar and runs, to
+// go on from them when it is carried on as itself. A sidecar that says it
+// is in keys of another width is another search's, and dropped.
+TEST_CASE("sliding: a search in other keys leaves what a pause kept to the search it is of",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  KeepWorkHarness h(bothEnds(small));
+  const ScratchDir scratch("slidekeepotherkeys");
+  const std::filesystem::path dir = scratch.path() / "work";
+  KeepWorkResult r;
+  const std::filesystem::path folder = h.stopIn(dir, kInFirstPass, r);
+  REQUIRE(r.stopped);
+  REQUIRE(r.sidecar.has_value());
+  const SavedParts side = *r.sidecar;
+  const std::set<std::string> names = namesIn(folder);
+  {
+    SlideSearch wider = h.kind().make(dir);
+    wider.minKeyBits = 128;
+    wider.maxDepth = 3;
+    CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, wider).has_value());
+    CHECK(wider.outcome == SlideOutcome::Stopped);
+    CHECK_FALSE(wider.resumed);
+    CHECK(wider.keyWidth == 128);
+    CHECK(wider.blocksTakenUp == 0);
+    const std::filesystem::path own =
+        dir / searchName(small.puz, small.pr(), *small.start, wider).folder;
+    REQUIRE(own != folder);
+    REQUIRE(std::filesystem::exists(own));
+    std::filesystem::remove_all(own);
+  }
+  CHECK(namesIn(folder) == names);
+  SavedParts now;
+  REQUIRE(readSavedParts(folder, now));
+  CHECK((now == side));
+  const std::vector<std::string> log = h.carryOnIn(dir, r);
+  KeepWorkHarness::checkTakenUp(r, side);
+  CHECK(r.blocksTakenUp == side.blocks->done);
+  checkSpoilt(h, kInFirstPass,
+              {"in keys of another width",
+               rewritten([](SavedParts& p) {
+                 const std::size_t words = p.keyWords;
+                 for (std::vector<std::uint64_t>* keys : {&p.met, &p.cuts, &p.blocks->next}) {
+                   std::vector<std::uint64_t> wider;
+                   for (std::size_t at = 0; at < keys->size(); at += words) {
+                     wider.insert(wider.end(), keys->begin() + static_cast<std::ptrdiff_t>(at),
+                                  keys->begin() + static_cast<std::ptrdiff_t>(at + words));
+                     wider.push_back(0);
+                   }
+                   *keys = std::move(wider);
+                 }
+                 p.keyWords++;
+               }),
+               "it is another search's"});
+}
+
+// A level file that is not the one the sidecar was written beside (D.5):
+// the same arrangements written again in other bytes. What the pause kept
+// is of the file as it was, so it is dropped, and the move made again.
+TEST_CASE("sliding: what a pause kept is dropped where the level's file is not the same",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  KeepWorkHarness h(bothEnds(small));
+  REQUIRE(h.keyWidth() == 64);
+  checkSpoilt(h, kInFirstPass,
+              {"beside a level file written again in other bytes",
+               [](const std::filesystem::path& folder, const SavedParts& p) {
+                 std::vector<std::uint64_t> keys;
+                 {
+                   levels::KeySet<std::uint64_t> set;
+                   REQUIRE(set.open(folder / p.cur));
+                   REQUIRE(set.load(keys));
+                   set.keepFile();
+                 }
+                 REQUIRE(keys.size() == p.curKeys);
+                 levels::KeySet<std::uint64_t> again;
+                 REQUIRE(again.create(folder / p.cur,
+                                      levels::FileOptions{0, levels::kChunkBytes, nullptr}));
+                 REQUIRE(again.addAll(keys.begin(), keys.end()));
+                 REQUIRE(again.finish());
+                 again.keepFile();
+                 REQUIRE(std::filesystem::file_size(folder / p.cur) != p.curBytes);
+               },
+               kNotOfLevel});
+}
+
+#ifdef __SIZEOF_INT128__
+// A saved search with files an earlier version wrote, which are written
+// again before the search goes on (convertOlder), takes nothing up (D.5):
+// here one of its older levels is such a file (a search carried on by this
+// version while its disk had no room to write them all again, then paused
+// inside a move). The sidecar and its runs are dropped, the file is written
+// again, and the move is made again, to the levels of the search never
+// stopped.
+TEST_CASE("sliding: what a pause kept is dropped where an earlier version's files are written "
+          "again",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  KeepWorkHarness h(bothEnds(small));
+  REQUIRE(h.keyWidth() == 64);
+  checkSpoilt(h, kInFirstPass,
+              {"beside a level file of an earlier version",
+               [](const std::filesystem::path& folder, const SavedParts& p) {
+                 // (a file of the state's that is not the level expanded)
+                 std::string older;
+                 for (const std::string& name : stateNames(folder)) {
+                   if (name != "state.bin" && name != p.cur) {
+                     older = name;
+                   }
+                 }
+                 REQUIRE_FALSE(older.empty());
+                 std::vector<std::uint64_t> keys;
+                 {
+                   levels::KeySet<std::uint64_t> set;
+                   REQUIRE(set.open(folder / older));
+                   REQUIRE(set.load(keys));
+                   set.keepFile();
+                 }
+                 writeOlderSet(folder / older, keys);
+               },
+               "the saved search's files are an earlier version's, written again first"});
+}
+#endif
+
+// An end's first level after a carry is never made from passes kept (D.5,
+// "a carry's cut"): its merges look every arrangement up in the wall, which
+// is let go of as the level is made, so a pause in a later pass of it keeps
+// nothing (the case above), and a sidecar that says a pass of it was done is
+// refused whatever else it holds. Here the sidecar of a pause in that
+// level's first pass, rewritten as one of its second pass of two.
+TEST_CASE("sliding: a sidecar that says a pass was done of an end's first level after a carry is "
+          "dropped",
+          "[sliding][resume][keepwork][window][relaxed][carry][cells][parts][parallel][slow]") {
+  const GridBoard wide = wideHeartBoard(true, 3);
+  KeepWorkHarness h(relaxedCarry(wide, 16));
+  checkSpoilt(h, {.on = true, .move = 16, .end = -1, .pass = 0, .grabs = 1},
+              {"of the second pass of two",
+               rewritten([](SavedParts& p) {
+                 p.passes = 2;
+                 p.nextPass = 1;
+                 p.cuts = p.blocks->next;
+                 p.passSizes = {0};
+                 p.counted = p.curKeys;
+               }),
+               kNotOfLevel});
+}
+
+// A pause that comes as the last blocks of a pass are expanded, in a pass
+// that is not the level's last (a level made in parts: the next pass would
+// hear the pause), halts the pass with every block done. What is kept is
+// the whole pass, with no arrangement to go on from, and the run that
+// carries the search on expands nothing of it: its merges take the runs
+// kept, the level that waited for the visited sets goes in beside them,
+// and the level goes on with the next pass, to the levels of the search
+// never stopped. Of the first pass and of a later one.
+TEST_CASE("sliding: a pause as a pass's last blocks are expanded keeps the whole pass",
+          "[sliding][resume][keepwork][parts][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  KeepWorkHarness h(inParts(small, 3));
+  for (const unsigned int pass : {0U, 1U}) {
+    INFO("pass " << pass);
+    const ScratchDir scratch("slidekeepwholepass");
+    const std::filesystem::path dir = scratch.path() / "work";
+    const StopSource stop;
+    SlideSearch s = h.kind().make(dir);
+    s.stop = stop.token();
+    s.proveBlocksKept = true;
+    std::atomic<std::uint64_t> depth{0};
+    std::atomic<unsigned int> passAt{0};
+    s.onDepth = [&](std::uint64_t d) { depth.store(d); };
+    s.onPart = [&](unsigned int p, unsigned int) { passAt.store(p); };
+    s.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (depth.load() == 16 && passAt.load() == pass && end == blocks) {
+        stop.request(StopKind::Pause);
+      }
+    };
+    REQUIRE_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
+    s.onDepth = nullptr;
+    s.onPart = nullptr;
+    s.onGrab = nullptr;
+    REQUIRE(s.outcome == SlideOutcome::Stopped);
+    REQUIRE(s.depth == 16);
+    CHECK(s.levelCut);
+    REQUIRE(s.blocksKept.has_value());
+    CHECK(s.blocksKept->saved);
+    CHECK(s.blocksKept->blocks == s.blocksKept->ofBlocks);
+    CHECK(s.blocksKept->next.empty());
+    REQUIRE(s.blocksProof.has_value());
+    CHECK(s.blocksProof->checked);
+    CHECK(s.blocksProof->wholeChecked);
+    CHECK_THAT(s.blocksProof->wrong, Catch::Matchers::IsEmpty());
+    const std::filesystem::path folder =
+        dir / searchName(small.puz, small.pr(), *small.start, s).folder;
+    SavedParts side;
+    REQUIRE(readSavedParts(folder, side));
+    REQUIRE(side.blocks.has_value());
+    CHECK(side.nextPass == pass);
+    CHECK(side.blocks->next.empty());
+    CHECK(side.blocks->keys == side.curKeys);
+    CHECK(side.blocks->done == side.blocks->of);
+    CHECK(side.counted == side.curKeys);
+    REQUIRE_FALSE(runsOf(folder, side).empty());
+    CHECK_THAT(unnamedFiles(folder), Catch::Matchers::IsEmpty());
+    KeepWorkResult r;
+    r.at = {.on = true, .move = 16, .end = -1, .pass = pass, .grabs = 0};
+    r.stopped = true;
+    r.sidecar = side;
+    const std::vector<std::string> log = h.carryOnIn(dir, r);
+    KeepWorkHarness::checkTakenUp(r, side);
+    CHECK(r.keysTakenUp == side.curKeys);
+    CHECK(r.takenUpRest == 0);
+    CHECK(r.carriedGrabs == 0);
+    CHECK_FALSE(says(log, "is not taken up ("));
+    CHECK(says(log, " goes on where the pause left its expansion: "));
+  }
 }

@@ -237,6 +237,47 @@ TEST_CASE("slide move estimate: from how far the expansion has got", "[solve][sl
   CHECK(*slideMoveEstimate(now).leftMs == 370000);
 }
 
+TEST_CASE("slide move estimate: a move that went on from what a pause kept",
+          "[solve][sliding][pause][keepwork]") {
+  // Half the level was expanded before the pause, and kept; this run has
+  // expanded a quarter of the rest in 60 s, so the rest takes 240 s, 180 s
+  // of it left. The whole level's expansion is twice the rest's, 480 s, and
+  // the merges are to it as the end's last level had them, half: 240 s.
+  SlideMoveNow now = expandingAtOnce();
+  now.takenUp = 500;
+  now.done = 625;
+  SlideMoveEstimate est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 420000);
+  CHECK(est.leftFrom == SlideLeftFrom::Progress);
+  // (told as if the run had expanded them all itself: far too little left)
+  now.takenUp = 0;
+  REQUIRE(slideMoveEstimate(now).leftMs.has_value());
+  CHECK(*slideMoveEstimate(now).leftMs == 84000);
+
+  // nothing expanded by this run yet: no rate to go by
+  now.takenUp = 500;
+  now.done = 500;
+  CHECK_FALSE(slideMoveEstimate(now).leftMs.has_value());
+  // the rate is trusted from 2% of the rest on
+  now.done = 509;
+  CHECK_FALSE(slideMoveEstimate(now).leftMs.has_value());
+  now.done = 510;
+  CHECK(slideMoveEstimate(now).leftMs.has_value());
+
+  // a level made in parts, its second pass taken up half expanded, the
+  // first pass done by the run before (no pass of this run to go by): the
+  // rest of the pass takes 240 s, 180 s left; a whole pass's expansion is
+  // 480 s, and its merges as the last level's against one expansion, a
+  // pass's share: 240 s over two passes, 120 s
+  now.done = 625;
+  now.pass = 2;
+  now.passes = 2;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 300000);
+}
+
 TEST_CASE("slide move estimate: a level made in parts", "[solve][sliding][pause]") {
   // the first of three passes, half through after 50 s; the last level, made
   // at once, expanded for 100 s and merged for 60 s: each pass expands for

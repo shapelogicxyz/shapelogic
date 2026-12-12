@@ -266,10 +266,13 @@ class SlideMoveTell {
     unsigned int side = 0;
     std::uint64_t total = 0;
     /// The pass under way, from 1, of how many (1 of 1: made at once), and
-    /// the arrangements it has expanded.
+    /// the arrangements it has expanded; of those, the ones a run before
+    /// this one expanded, which a pause kept (tookUp: no work of this
+    /// pass's time).
     unsigned int pass = 0;
     unsigned int passes = 0;
     std::uint64_t done = 0;
+    std::uint64_t takenUp = 0;
     /// The steady clock's milliseconds (slideClockMs) when the move began
     /// (the one under way, or the last one begun since the search began to
     /// make levels: 0 before its first), when the pass began, when its last
@@ -316,6 +319,11 @@ class SlideMoveTell {
   /// `n` arrangements more expanded in the pass (on the threads that
   /// expand).
   void count(std::uint64_t n) { done_.fetch_add(n, std::memory_order_relaxed); }
+  /// The pass just begun goes on from what a pause kept of it: its first
+  /// `n` arrangements were expanded by a run before this one. They count as
+  /// done from the start (State::takenUp), and the move keeps no split for
+  /// its end when it is whole: its time is not a whole level's.
+  void tookUp(std::uint64_t n);
   /// A thread of the pass begins to write a run of what it reached, or has
   /// written it (on that thread).
   void writing(bool on);
@@ -377,6 +385,8 @@ class SlideMoveTell {
   std::int64_t writeAt_ = 0;
   bool hit_ = false;
   std::uint64_t waitMs_ = 0;
+  /// a pass of the move went on from what a pause kept (tookUp)
+  bool tookUp_ = false;
   std::atomic<std::uint64_t> done_{0};
 };
 
@@ -1165,7 +1175,9 @@ struct SlideGrabStop {
   unsigned int pass = 0;
   /// The grabs of the pass's blocks (kBlocksPerGrab blocks each) taken
   /// before the stop: 0 stops the pass before its first block. A pass with
-  /// no more grabs than this is not stopped.
+  /// no more grabs than this is not stopped. Of a pass that goes on from
+  /// what a pause kept: the grabs this run takes, from the block the pass
+  /// goes on in (0 stops it before it expands anything more).
   std::size_t grabs = 0;
 };
 
@@ -1235,14 +1247,35 @@ enum class SlideKeptStep : std::uint8_t {
   Written,
 };
 
+/// For the tests: a step of a search carried on that goes on from what a
+/// pause kept of the level it cut short (SlideSearch::onKeptTakeUp;
+/// SLIDE-PAUSE-KEEP-WORK-PLAN, D.4), in order. The sidecar and every file
+/// it names stay on the disk as the pause left them through the first two,
+/// so a run killed there leaves the same work to take up again.
+enum class SlideTakeUpStep : std::uint8_t {
+  /// The saved search is taken up, what was kept with it; nothing of the
+  /// level is expanded yet.
+  TakenUp,
+  /// The pass the level goes on with is expanded to its end (or the step
+  /// ended in it: the goal, a failure); the sidecar goes next, then the
+  /// pass's merges take the runs kept.
+  Expanded,
+  /// The sidecar is gone, no file it named yet: a run killed from here on
+  /// leaves those for leftovers, and makes the move again.
+  Forgotten,
+};
+
 /// For the tests (SlideSearch::proveBlocksKept): what the level search
 /// found when it checked the blocks a pause kept against the level
 /// expanded again.
 struct SlideBlocksProof {
-  /// The blocks kept were checked against the blocks before the watermark
-  /// expanded again, one after the other on one thread: the runs hold
-  /// exactly what those reach, by each kind of move, their arrangements
-  /// are the count kept, and none of them reaches the goal.
+  /// What was kept was checked against the level's arrangements before
+  /// the first one not expanded, expanded again one after the other on one
+  /// thread (the whole blocks before the watermark, and of the block that
+  /// arrangement lies in, where a pass taken up inside a block was halted
+  /// again, those before it): the runs hold exactly what those reach, by
+  /// each kind of move, their arrangements are the count kept, and none of
+  /// them reaches the goal.
   bool checked = false;
   /// And the runs kept with the rest of the level expanded afresh, from
   /// the first arrangement not expanded on, came to what the whole pass
@@ -1494,7 +1527,9 @@ struct SlideSearch : SlideSettings {
   SlideGrabStop stopAtGrab;
   /// Out, for the tests: the blocks of the pass that stopAtGrab let be taken
   /// before it stopped the search (its grabs times kBlocksPerGrab: never
-  /// the pass's last); empty when it did not stop it.
+  /// the pass's last; of a pass that goes on from what a pause kept, the
+  /// blocks this run took, from the one it went on in); empty when it did
+  /// not stop it.
   std::optional<std::uint64_t> grabStopped;
   /// For the tests: the level search checks the blocks a pause keeps of the
   /// pass it halted (blocksKept) as it halts, before anything is saved or
@@ -1517,6 +1552,10 @@ struct SlideSearch : SlideSettings {
   /// thread: the tests copy the search's folder there, which is what a run
   /// killed at that moment leaves. Empty for none.
   std::function<void(SlideKeptStep)> onKeptSave;
+  /// For the tests: told at each step of a search carried on that goes on
+  /// from what a pause kept (a sidecar taken up), on the search's thread,
+  /// for the same copies. Empty for none.
+  std::function<void(SlideTakeUpStep)> onKeptTakeUp;
   /// For the tests: told as the search of one half of a split search is set
   /// up (findSlidePath), with the half's settings, which it may change, and
   /// whether that search keeps a window of levels (a half searched on the
@@ -1610,9 +1649,20 @@ struct SlideSearch : SlideSettings {
   unsigned int partsTakenUp = 0;
   /// Out, for the level search: of a saved search carried on, the blocks of
   /// the expansion a pause cut short that it took up instead of expanding
-  /// them again (SLIDE-PAUSE-KEEP-WORK-PLAN, group D); 0 when it took up
-  /// none, as every search does until a pause keeps them.
+  /// them again (SLIDE-PAUSE-KEEP-WORK-PLAN, group D), as the pause counted
+  /// them (SlideBlocksKept::blocks: the level may be cut into other blocks
+  /// by now); 0 when it took up none. Set as the level goes on: a sidecar
+  /// read and never gone on from (a stop before the move, the other end's
+  /// move first) leaves it 0.
   std::uint64_t blocksTakenUp = 0;
+  /// Out, for the level search: with blocksTakenUp, the arrangements those
+  /// blocks held (SlideBlocksKept::keys: the level's arrangements before
+  /// the first one not expanded), which the pass did not expand again; and
+  /// the arrangements the pass expanded itself after them in this run.
+  /// Where the pass came to its end the two are the level's arrangements,
+  /// each expanded once.
+  std::uint64_t keysTakenUp = 0;
+  std::uint64_t takenUpRest = 0;
   /// Out, for the level search: of a pause that halted a move's expansion,
   /// the blocks done of the pass under way that its save was handed, their
   /// work written as runs in the search's folder beside the state
@@ -1622,9 +1672,12 @@ struct SlideSearch : SlideSettings {
   /// ended or that could not be written, a save that fits only without
   /// them. The save names them in the sidecar beside the state
   /// (kPartsFile; SlideBlocksKept::saved says whether it did) and leaves
-  /// the runs in the folder. Until a search carried on takes them up (D.4)
-  /// the next run reads and checks the sidecar, deletes the runs and
-  /// makes the pass again.
+  /// the runs in the folder: the search carried on reads and checks the
+  /// sidecar and goes on from them (blocksTakenUp), or drops them where
+  /// they do not fit and makes the pass again. Of a pass taken up and
+  /// halted again: everything before the arrangement it goes on from next,
+  /// what was taken up with what this run expanded after it; of a sidecar
+  /// taken up that a stop came before the level went on, what it held.
   std::optional<SlideBlocksKept> blocksKept;
   /// Out, for the level search: the stops inside a grid cell were searched
   /// as one (see grid). Then `visited` counts arrangements that may each

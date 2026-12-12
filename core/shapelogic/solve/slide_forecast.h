@@ -138,9 +138,13 @@ struct SlideMoveNow {
   /// made at once).
   unsigned int pass = 1;
   unsigned int passes = 1;
-  /// The arrangements the pass under way has expanded, of the level's.
+  /// The arrangements the pass under way has expanded, of the level's; and
+  /// of those, the ones a run before this one expanded, which a pause kept
+  /// (SlideMoveTell::State::takenUp): done from the pass's start, so no
+  /// work of expandMs.
   std::uint64_t done = 0;
   std::uint64_t total = 0;
+  std::uint64_t takenUp = 0;
   /// The pass's expansion: how long it has run (Expanding), or took, the
   /// threads' writing of their runs not counted; and that writing so far
   /// (it goes on once the level is expanded, until the merges begin). Both

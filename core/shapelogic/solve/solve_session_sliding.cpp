@@ -501,6 +501,7 @@ sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
   now.passes = move.passes;
   now.done = move.done;
   now.total = move.total;
+  now.takenUp = move.takenUp;
   // the pass's expansion, the threads' writing of their runs apart: what
   // they wrote while it expanded, and since
   const std::uint64_t expanding =

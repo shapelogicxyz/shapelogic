@@ -722,6 +722,7 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.proveBlocksKept = false;
   half.onBlocksKept = nullptr;
   half.onKeptSave = nullptr;
+  half.onKeptTakeUp = nullptr;
   half.depthProgress = nullptr;
   // the whole's halves are told, not a half's; nor is a half carried on
   half.halves = nullptr;
@@ -1606,6 +1607,7 @@ void SlideMoveTell::searching(bool on, std::uint64_t depth, std::uint64_t search
   lastTaken_ = false;
   hit_ = false;
   waitMs_ = 0;
+  tookUp_ = false;
   passBegins(0);
 }
 
@@ -1624,6 +1626,7 @@ void SlideMoveTell::passBegins(std::int64_t now) {
   writers_ = 0;
   writeThreadMs_ = 0;
   writeAt_ = now;
+  state_.takenUp = 0;
   done_.store(0, std::memory_order_relaxed);
 }
 
@@ -1644,7 +1647,15 @@ void SlideMoveTell::begin(unsigned int ofSide, std::uint64_t level, bool visited
   state_.doneMergeMs = 0;
   hit_ = false;
   waitMs_ = 0;
+  tookUp_ = false;
   passBegins(state_.began);
+}
+
+void SlideMoveTell::tookUp(std::uint64_t n) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.takenUp = n;
+  tookUp_ = true;
+  done_.fetch_add(n, std::memory_order_relaxed);
 }
 
 void SlideMoveTell::pass(unsigned int which, unsigned int of) {
@@ -1773,13 +1784,18 @@ void SlideMoveTell::whole() {
   const std::uint64_t all = msBetween(state_.began, slideClockMs());
   const std::uint64_t apart =
       state_.doneExpandMs + state_.doneWriteMs + waitMs_ + state_.doneMergeMs;
-  state_.split.at(state_.side == 0 ? 0 : 1) =
-      SlideLevelSplit{.expandMs = state_.doneExpandMs,
-                      .mergeMs = state_.doneMergeMs,
-                      .passes = state_.passesDone,
-                      .tailMs = all - std::min(all, apart),
-                      .writeMs = state_.doneWriteMs,
-                      .level = state_.total};
+  // (a move that went on from what a pause kept expanded only the rest of
+  // a pass: its times say nothing of a whole level's, and the end keeps the
+  // split it had)
+  if (!tookUp_) {
+    state_.split.at(state_.side == 0 ? 0 : 1) =
+        SlideLevelSplit{.expandMs = state_.doneExpandMs,
+                        .mergeMs = state_.doneMergeMs,
+                        .passes = state_.passesDone,
+                        .tailMs = all - std::min(all, apart),
+                        .writeMs = state_.doneWriteMs,
+                        .level = state_.total};
+  }
   state_.stage = SlideMoveStage::None;
   state_.cut = false;
   state_.made = true;

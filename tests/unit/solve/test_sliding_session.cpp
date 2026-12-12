@@ -22,6 +22,7 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/solution.h"
+#include "shapelogic/solve/slide_store.h"
 #include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_progress.h"
 #include "shapelogic/solve/solve_session.h"
@@ -2593,7 +2594,11 @@ TEST_CASE("sliding session: a pause for the end of the move kept as a save point
 // cuts the move (no other thread takes its last block meanwhile); each
 // landing holds the move for a while first, so that the times are known to
 // be at least that, and each run's wall clock bounds them from above: a
-// time counted twice would pass it.
+// time counted twice would pass it. The run that carries a cut move on
+// takes up the blocks the pause kept of it (group D) and expands only the
+// rest, so the first pause comes in a move with blocks to spare: the second
+// is asked at the first grab the move takes after them, which must leave
+// blocks too.
 TEST_CASE("sliding session: a cut move's time is kept and added once the move is made",
           "[sliding][session][pause][keepwork]") {
   using Clock = std::chrono::steady_clock;
@@ -2610,12 +2615,13 @@ TEST_CASE("sliding session: a cut move's time is kept and added once the move is
   SolveSession s(p, p.getProblem(0), o);
 
   // Each run's search, one thread; `hold` is told at the first grab of a
-  // move from `from` moves deep or more that leaves blocks to take, with
-  // the depth, and `depthTold` each depth the search tells (set between
-  // two runs, by `each`; empty for none).
+  // move from `from` moves deep or more that leaves more than `spare`
+  // blocks to take, with the depth, and `depthTold` each depth the search
+  // tells (set between two runs, by `each`; empty for none).
   std::atomic<std::uint64_t> at{0};
   std::atomic<bool> claimed{false};
   std::uint64_t from = 0;
+  std::size_t spare = 0;
   std::function<void(std::uint64_t)> hold;
   std::function<void(std::uint64_t)> depthTold;
   SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
@@ -2628,21 +2634,24 @@ TEST_CASE("sliding session: a cut move's time is kept and added once the move is
       }
     };
     search.onGrab = [&](std::size_t end, std::size_t blocks) {
-      if (hold && at.load() >= from && end < blocks && !claimed.exchange(true)) {
+      if (hold && at.load() >= from && end + spare < blocks && !claimed.exchange(true)) {
         hold(at.load());
       }
     };
   });
   const auto each = [&](std::uint64_t deep, std::function<void(std::uint64_t)> onHold,
-                        std::function<void(std::uint64_t)> onDepth) {
+                        std::function<void(std::uint64_t)> onDepth, std::size_t leaving = 0) {
     at.store(0);
     claimed.store(false);
     from = deep;
+    spare = leaving;
     hold = std::move(onHold);
     depthTold = std::move(onDepth);
   };
 
-  // 1. Paused at a move's first grab, 300 ms into it.
+  // 1. Paused at a move's first grab, 300 ms into it: a move whose level
+  // has blocks for three grabs more (the next run's first grab is to leave
+  // some, however the save cut the level into blocks).
   std::uint64_t depth = 0;
   each(
       8,
@@ -2651,7 +2660,7 @@ TEST_CASE("sliding session: a cut move's time is kept and added once the move is
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         s.pause();
       },
-      nullptr);
+      nullptr, 3 * sliding::detail::kBlocksPerGrab);
   REQUIRE(s.start().has_value());
   s.wait();
   REQUIRE(s.state() == SolveState::Paused);
@@ -2673,9 +2682,10 @@ TEST_CASE("sliding session: a cut move's time is kept and added once the move is
     CHECK(opened->getProblem(0).getSlideCut() == first);
   }
 
-  // 2. Paused again in the same move, 200 ms into it: the times add up.
-  // The save copy taken meanwhile has what a pause then would keep, and
-  // the progress the move's time with the cut part.
+  // 2. Paused again in the same move, 200 ms into what was left of it
+  // (the first grab's blocks are taken up, not expanded again): the times
+  // add up. The save copy taken meanwhile has what a pause then would keep,
+  // and the progress the move's time with the cut part.
   std::uint64_t again = 0;
   SaveCopy copy;
   std::uint64_t runningThen = 0;
