@@ -36,6 +36,7 @@ const slide = (problem: string, lostMin = 92, canWait = true): MoveEndSolve => (
     runningMs: lostMin * MIN,
     cut: true,
     lostMs: lostMin * MIN,
+    kept: null,
     leftMs: 24 * MIN,
     leftFrom: 'progress',
     done: 500,

@@ -13,9 +13,12 @@
 // Everything is read from SolveProgress (slideMove, slideCanWait,
 // slidePhase), never worked out here; the engine says "level", these
 // words say "move". DOM-free, for the unit tests; move-end-question.ts
-// asks it.
+// asks it. A pause that keeps the move's work (slideMove.kept,
+// SLIDE-PAUSE-KEEP-WORK-PLAN group D) loses only its flush's seconds, so
+// Pause asks nothing then, and the words say the work is kept.
 
 import type { SolveProgress } from '../../engine/api.generated.ts';
+import { bytesText } from './offload-offer.ts';
 import { counterText, durationText } from './performance.ts';
 import type { Family } from './settings.ts';
 
@@ -307,6 +310,23 @@ function keptBefore(level: number, before = 'it'): string {
     : `; the ${n(level - 1)} moves before ${before} are kept`;
 }
 
+/**
+ * What a pause now does to a move it cuts and keeps the work of
+ * (slideMove.kept), after "Pause Now pauses at once": in the visited wait
+ * its expansion is kept and the merge into the arrangements already seen
+ * done again; else its work so far is saved for Continue.
+ */
+export function keptNow(m: SlideMove, phase: MovePhase, of = ''): string {
+  return phase === 'visited'
+    ? `, keeping move ${n(m.level)}’s expansion${of} for Continue; its merge into the arrangements already seen (about ${timeText(m.lostMs)}) is done again then`
+    : `, saving move ${n(m.level)}’s work so far${of}${keptSize(m)} for Continue, which goes on with it`;
+}
+
+/** ", 23 GB,": what a kept move's work takes on the disk, or nothing where none is kept. */
+function keptSize(m: SlideMove): string {
+  return m.kept === null ? '' : `, ${bytesText(m.kept.bytes)},`;
+}
+
 /** A button of the question (dialog.ts's DialogButton, with the answer as its key). */
 export interface MoveEndButton {
   key: MoveEndChoice;
@@ -425,19 +445,22 @@ export function fullQuestion(
       `${v.atEnd} ${others}waits until move ${n(m.level)}${of} is done, then ${after}${goesOn}`,
     );
     paragraphs.push(
-      `${v.now} ${v.does} at once. The ${timeText(m.lostMs)} of work on move ${n(m.level)}${of} is thrown away and searched again at Continue${keptBefore(m.level)}.`,
+      m.kept === null
+        ? `${v.now} ${v.does} at once. The ${timeText(m.lostMs)} of work on move ${n(m.level)}${of} is thrown away and searched again at Continue${keptBefore(m.level)}.`
+        : `${v.now} ${v.does} at once${keptNow(m, movePhase(m, first.phase), of)}${keptBefore(m.level)}.`,
     );
   } else {
     const named = long.map((s) => `move ${n(s.move?.level ?? 0)} of ${s.name}`);
     const lost = long.map(
-      (s) => `${timeText(s.move?.lostMs ?? 0)} on move ${n(s.move?.level ?? 0)} of ${s.name}`,
+      (s) =>
+        `${timeText(s.move?.lostMs ?? 0)} on move ${n(s.move?.level ?? 0)} of ${s.name}${s.move?.kept == null ? '' : ', its merge into the arrangements already seen, its expansion kept'}`,
     );
     const after = afterEnd(verb, others === '' ? 'each solve' : 'those solves too', 'them');
     paragraphs.push(
       `${v.atEnd} ${others}waits until each of these moves is done (${listText(named)}), then ${after}.`,
     );
     paragraphs.push(
-      `${v.now} ${v.does} at once. The work on those moves (${listText(lost)}) is thrown away and searched again at Continue; the moves before them are kept.`,
+      `${v.now} ${v.does} at once. The work on those moves (${listText(lost)}) is thrown away and done again at Continue; the moves before them are kept.`,
     );
   }
   return {
@@ -450,7 +473,10 @@ export function fullQuestion(
         label: v.now,
         kind: 'danger',
         default: def === 'now',
-        tip: `${v.plain} at once, throwing away the work on the move under way`,
+        tip:
+          long.length > 0 && long.every((s) => s.move?.kept != null)
+            ? `${v.plain} at once, keeping the expansion of the move under way; its merge into the arrangements already seen is done again`
+            : `${v.plain} at once, throwing away the work on the move under way`,
       },
       {
         key: 'atEnd',
@@ -521,6 +547,11 @@ export function closingDoes(s: MoveEndSolve, verb: MoveEndVerb = 'close'): strin
       const wait = s.canWait ? '' : ' (this search cannot wait for the move’s end)';
       // (on move 1 nothing is kept, so the cache folder goes unsaid)
       const kept = m.level <= 1 ? '' : `${keptBefore(m.level)} in the cache folder`;
+      if (m.kept !== null) {
+        return movePhase(m, s.phase) === 'visited'
+          ? `${ing} pauses it on move ${level}${wait}, keeping that move’s expansion; its merge into the arrangements already seen (about ${timeText(m.lostMs)}) is done again at Continue${kept}.`
+          : `${ing} pauses it on move ${level}, keeping that move’s work so far${keptSize(m)} for Continue${kept}.`;
+      }
       return `${ing} pauses it on move ${level}${wait}; the ${timeText(m.lostMs)} of work on that move is searched again at Continue${kept}.`;
     }
   }
@@ -641,7 +672,9 @@ export function pendingQuestion(verb: MoveEndVerb, s: MoveEndSolve): MoveEndQues
         ? ' and closes the puzzle'
         : ' and closes the window';
   const now = m?.cut
-    ? `${v.now} pauses at once and throws away the ${timeText(m.lostMs)} of work on it${window}.`
+    ? m.kept !== null
+      ? `${v.now} pauses at once${window}${keptNow(m, phase)}.`
+      : `${v.now} pauses at once and throws away the ${timeText(m.lostMs)} of work on it${window}.`
     : phase === 'lastMerge'
       ? `${v.now} pauses as soon as that merge is done${window}; nothing is thrown away.`
       : `${v.now} pauses at once${window}; nothing is thrown away.`;
@@ -759,7 +792,7 @@ export function closeWaitButtons(verb: CloseVerb): MoveEndButton[] {
       key: 'now',
       label: v.now,
       kind: 'danger',
-      tip: `${v.plain} at once: the work on the move under way is thrown away and searched again at Continue`,
+      tip: `${v.plain} at once, without waiting for the end of the move under way`,
     },
     {
       key: 'takeBack',
@@ -802,11 +835,12 @@ export interface CutMove {
 /**
  * The move a pause now would cut of a solve, from its last progress (in its
  * expansion or the visited wait, with work to lose), or null: not sliding,
- * between two moves, in its last merge, or no move told.
+ * between two moves, in its last merge, a pause that keeps the move's work
+ * (slideMove.kept: Continue goes on with it), or no move told.
  */
 export function cutMove(s: MoveEndSolve): CutMove | null {
   const m = s.move;
-  if (s.family !== 'sliding' || m === null || m.lostMs <= 0) {
+  if (s.family !== 'sliding' || m === null || m.lostMs <= 0 || m.kept !== null) {
     return null;
   }
   const phase = movePhase(m, s.phase);
@@ -851,16 +885,24 @@ export function pausedFlash(depth: number): string {
  * The stopping line, by the phase of the move under way as the stop was
  * asked (its last slideMove; null where none was told: then the move is
  * not named): Pause cuts the move in its expansion and the visited wait,
- * lets its last merge finish; a save's pause (`carryOn`: the crash
- * recovery copy, File ▸ Save) does the same and carries the search on;
- * Abort keeps nothing.
+ * saving its work so far for Continue where the pause keeps it (`kept`:
+ * slideMove.kept's bytes, null where nothing of it is kept), else
+ * searching it again; it lets its last merge finish; a save's pause
+ * (`carryOn`: the crash recovery copy, File ▸ Save) does the same and
+ * carries the search on; Abort keeps nothing.
  */
 export function stopLine(
   kind: 'pause' | 'carryOn' | 'abort',
   phase: MovePhase | null,
   level: number,
+  kept: number | null = null,
 ): string {
   const move = `move ${n(level)}`;
+  if (kept !== null && kind !== 'abort' && (phase === 'expansion' || phase === 'visited')) {
+    return kind === 'pause'
+      ? `Pausing: saving ${move}’s work so far, ${bytesText(kept)}, for Continue.`
+      : `Saving ${move}’s work so far, ${bytesText(kept)}; then the search is saved to disk and carries on with it.`;
+  }
   if (kind === 'abort') {
     switch (phase) {
       case 'expansion':
@@ -904,16 +946,23 @@ export function stopLine(
  * The stopping line of a sliding run, from the progress that last told its
  * move (the run's newest when it tells one, else the solve record's
  * lastMove: slideMove is null while the search saves); null where neither
- * did.
+ * did. The move's work is said to be saved where that progress told it
+ * kept (slideMove.kept) and the stop has not let it go (`stop`, the run's
+ * slideStop: dropped, or writing with no move named, as when the disk
+ * leaves it out).
  */
 export function slideStopLine(
   kind: 'pause' | 'carryOn' | 'abort',
   last: Pick<SolveProgress, 'slideMove' | 'slidePhase'> | null,
+  stop: SolveProgress['slideStop'] = null,
 ): string {
   const m = last?.slideMove ?? null;
+  const letGo =
+    stop !== null && (stop.dropped || ((stop.flushing || stop.saving) && stop.move === null));
   return stopLine(
     kind,
     m === null ? null : movePhase(m, last?.slidePhase?.part ?? null),
     m?.level ?? 0,
+    letGo ? null : (m?.kept?.bytes ?? null),
   );
 }

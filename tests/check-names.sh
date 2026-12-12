@@ -22,7 +22,7 @@ cd "$(git rev-parse --show-toplevel)"
 # what is beside them.
 w='A-Za-z0-9_'
 kinds=(
-  "\\.bt(?=[ {\\[]|:has)"                     # the CSS class: .cfm .bt, .bt:has(
+  "\\.bt(?=[ {\\[']|:has)"                    # the CSS class: .cfm .bt, .bt:has(, '.bt'
   'class="bt"'                                # the same in HTML
   'CLEANUP-BT-NAMES'                          # the rename's plan, by its file name
   "(?<![$w])bt:[a-z][a-z-]*"                  # an IPC channel bt:call

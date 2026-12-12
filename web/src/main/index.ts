@@ -1539,6 +1539,23 @@ void app.whenReady().then(async () => {
     cacheLinks: new CacheLinks(app.getPath('userData')),
     cacheRuns,
     engineUse,
+    halfBuilt: async (window, folder) => {
+      const host = hosts.get(window);
+      if (host?.status.state !== 'running') {
+        return null;
+      }
+      const { halfBuilt } = await host.call('sliding.halfBuilt', { folder });
+      return halfBuilt === null
+        ? null
+        : { folder: halfBuilt.folder, move: halfBuilt.move, bytes: halfBuilt.bytes };
+    },
+    dropHalfBuilt: async (window, folder) => {
+      const host = hosts.get(window);
+      if (host?.status.state !== 'running') {
+        throw new Error('The engine of this window is not running.');
+      }
+      await host.call('sliding.dropHalfBuilt', { folder });
+    },
     contents: (window) => {
       const c = windows.get(window)?.win.webContents;
       return c === undefined || c.isDestroyed() ? null : c;

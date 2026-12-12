@@ -51,6 +51,7 @@ const solve = (lostMs = 92 * MIN): MoveEndSolve => ({
     runningMs: lostMs,
     cut: true,
     lostMs,
+    kept: null,
     leftMs: 24 * MIN,
     leftFrom: 'progress',
     done: 500,

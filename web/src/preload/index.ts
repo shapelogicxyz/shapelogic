@@ -269,6 +269,9 @@ const slApp: SlApp = {
   async abortAndDeleteCacheItem(id) {
     return (await invoke('sl:cache-abort-delete', id)) ?? { ok: false, error: NOT_OURS };
   },
+  async dropHalfBuiltCacheItem(id) {
+    return (await invoke('sl:cache-drop-half-built', id)) ?? { ok: false, error: NOT_OURS };
+  },
   linkCacheFolders(link) {
     send('sl:cache-link', link);
   },

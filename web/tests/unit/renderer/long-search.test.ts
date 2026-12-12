@@ -269,6 +269,7 @@ const move = (m: Partial<SlideMove> = {}): SlideMove => ({
   runningMs: 92 * MIN,
   cut: true,
   lostMs: 92 * MIN,
+  kept: null,
   leftMs: 24 * MIN,
   leftFrom: 'progress',
   done: 500,
@@ -366,6 +367,15 @@ describe('a switch waiting for the end of the move', () => {
     expect(
       switchPendingQuestion('lessDisk', solve({ made: true, part: 0, cut: false })).paragraphs[1],
     ).toMatch(/^Pause Now pauses at once, with nothing thrown away/);
+    // a pause that keeps the move's work (D.8): it says so, the switch dropped all the same
+    expect(
+      switchPendingQuestion(
+        'lessDisk',
+        solve({ lostMs: 2000, kept: { workMs: 92 * MIN, bytes: 23e9 } }),
+      ).paragraphs[1],
+    ).toBe(
+      'Pause Now pauses at once instead, saving move 179’s work so far, 23.0 GB, for Continue, which goes on with it, and the switch to keeping only the newest moves is dropped: Continue carries the search on as it was. Keep Waiting goes on waiting for the switch.',
+    );
     expect(switchDroppedFlash('relaxed')).toBe(
       'Pausing now: the switch to the relaxed puzzle is dropped',
     );

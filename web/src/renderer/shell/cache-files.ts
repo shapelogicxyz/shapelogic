@@ -34,6 +34,10 @@
 // window running it brought forward at its Solver) and Abort and Delete…,
 // which asks first and then has the main process abort that solve in its
 // window and delete the files once it has ended. Refresh lists it again.
+// A paused search whose pause kept the move it cut short says that work's
+// size on a line under its own, with Drop Half-Built Move (asked first),
+// which has an engine drop it: the search is kept, and Continue makes the
+// move again (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, D.8).
 // The renderer deletes an item by its id; the main process finds its files.
 
 import './cache-files.css';
@@ -44,6 +48,7 @@ import {
   detailHtml,
   detailParts,
   detailTitle,
+  dropHalfQuestion,
   endedNote,
   followSelection,
   heldOf,
@@ -153,6 +158,8 @@ class CacheFilesView {
         void this.open();
       } else if (act === 'show') {
         this.showSolve();
+      } else if (act === 'dropHalf') {
+        void this.dropHalf();
       }
     });
   }
@@ -503,6 +510,51 @@ class CacheFilesView {
     ]);
     if (answer === 'delete') {
       await this.deleteItem(item);
+    }
+  }
+
+  /**
+   * Drop Half-Built Move, asked first: the paused search's half-built move
+   * dropped by an engine (the main process finds its folders by the item's
+   * id), the search kept; refused while a solve of it runs ("pause first").
+   */
+  private async dropHalf(): Promise<void> {
+    const item = this.items.find((i) => i.id === this.selected);
+    if (item === undefined || this.busy || (item.halfBuilt ?? []).length === 0) {
+      return;
+    }
+    const q = dropHalfQuestion(item);
+    const answer = await askChoice('cacheDropHalf', q.title, q.text, [
+      { key: 'cancel', label: 'Cancel', default: true },
+      { key: 'drop', label: 'Drop Half-Built Move', kind: 'danger' },
+    ]);
+    if (answer !== 'drop' || !this.idle()) {
+      return;
+    }
+    this.busy = true;
+    this.error(null);
+    this.el.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      b.disabled = true;
+    });
+    try {
+      const r = await this.app.dropHalfBuiltCacheItem(item.id);
+      // the Solver reads again what the cache holds of its paused solve
+      cacheDeleted();
+      if (r.ok) {
+        this.show(r.items);
+        const bytes = (item.halfBuilt ?? []).reduce((a, h) => a + h.bytes, 0);
+        flash(`Half-built move dropped: ${item.title} (${sizeText(bytes)} freed)`, 5000);
+      } else {
+        this.error(r.error);
+      }
+    } catch (e) {
+      reportError(e, 'Drop the half-built move');
+    } finally {
+      this.busy = false;
+      this.el.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+        b.disabled = false;
+      });
+      this.detail(true);
     }
   }
 

@@ -386,8 +386,10 @@ export class Files {
    * the moves at once), then about unsaved changes (Save, Don't Save,
    * Cancel: the close given up, those pauses taken back), then, after Close
    * at End of Move, the wait for the moves' ends, and the answer acted on
-   * after it; true when the puzzle may go. The engine's replacing of the
-   * document pauses the runs left (as its end does). A window closed during
+   * after it; true when the puzzle may go. The runs left are paused before
+   * it goes (`pauseBeforeClosing`, or the close's Save), the Saving dialog
+   * showing while their pauses write the work of their moves
+   * (SLIDE-PAUSE-KEEP-WORK-PLAN D.8). A window closed during
    * the wait closes in the puzzle's place (`takeover`): false then, whatever
    * was asked is dropped.
    */
@@ -442,7 +444,14 @@ export class Files {
     if (!go) {
       return false;
     }
-    return k !== 'save' || (await this.saveBeforeClosing(target, ending));
+    if (k === 'save') {
+      return this.saveBeforeClosing(target, ending);
+    }
+    // the runs left paused here, the Saving dialog showing while their
+    // pauses write the work of their moves, not by the engine's replacing
+    // of the document, which would hold its main thread with nothing told
+    await this.pauseBeforeClosing('replace');
+    return true;
   }
 
   /**
@@ -839,14 +848,17 @@ export class Files {
    * the window waits, the Saving dialog showing where that takes more than
    * about 2 s (Drop This Move and Quit Now lets the window go at once). The
    * window goes whatever happens: a refused pause, a run that hangs, an
-   * engine gone (its end pauses the runs, as it always did).
+   * engine gone (its end pauses the runs, as it always did). Before New or
+   * Open (`replace`, D.8) the same, the puzzle closing once the runs ended.
    */
   private async pauseBeforeClosing(verb: CloseVerb): Promise<void> {
     if (!this.store.running || !this.solver.runsUnderWay()) {
       return;
     }
     try {
-      await this.solver.pauseAll({ verb, leaves: true, ...this.savingShown(verb) });
+      // (the puzzle's close for New or Open waits for the runs' end: the
+      // engine would wait for it as the document is replaced)
+      await this.solver.pauseAll({ verb, leaves: verb !== 'replace', ...this.savingShown(verb) });
     } catch (e) {
       console.error('files: a pause before the window closes was refused', e);
     }

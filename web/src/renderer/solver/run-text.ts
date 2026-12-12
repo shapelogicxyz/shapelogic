@@ -46,6 +46,7 @@ import type { SlideHalf, SlidePhase, SlideStorage } from './performance.ts';
 import { moveEndSolve, slideStopLine, waitingLine } from './move-end-text.ts';
 import { switchWaitLine } from './long-search.ts';
 import type { LongSwitch } from './long-search.ts';
+import { bytesText } from './offload-offer.ts';
 import { savePointLine } from './save-text.ts';
 import { solverLabel } from './settings.ts';
 import type { Family, SearchOptions } from './settings.ts';
@@ -106,6 +107,8 @@ export interface RunView {
   readonly slideHalf: SlideHalf | null;
   /** How the sliding search shown is stored, where it keeps only its newest moves; null otherwise. */
   readonly slideStorage: SlideStorage | null;
+  /** The half-built move a pause kept of the shown sliding solve, while it is paused; null otherwise. */
+  readonly slideHalfBuilt: { readonly move: number; readonly bytes: number } | null;
   readonly previewShown: boolean;
   /** The solution selected (its place in the list), the list's length. */
   readonly sel: number;
@@ -447,16 +450,24 @@ export function details(v: RunView): string {
     return [what, steps].filter((x) => x !== '').join(' ');
   }
   const p = v.problem;
-  return p === null
-    ? ''
-    : savedDetails(
-        v.family,
-        p.searched,
-        p.searchDepth,
-        p.triedApart,
-        p.state === 'solving',
-        v.sliding ? v.slideStorage : null,
-      );
+  if (p === null) {
+    return '';
+  }
+  const saved = savedDetails(
+    v.family,
+    p.searched,
+    p.searchDepth,
+    p.triedApart,
+    p.state === 'solving',
+    v.sliding ? v.slideStorage : null,
+  );
+  const half = v.sliding && p.state === 'solving' ? v.slideHalfBuilt : null;
+  return half === null ? saved : [saved, halfBuiltNote(half)].filter((x) => x !== '').join(' ');
+}
+
+/** The paused note of a sliding solve whose pause kept the move it cut short: "Move 179’s work so far is kept: 23 GB." */
+export function halfBuiltNote(h: { move: number; bytes: number }): string {
+  return `Move ${h.move.toLocaleString('en-US')}’s work so far is kept: ${bytesText(h.bytes)}.`;
 }
 
 /** A count for the Details line: "999,999", then "125.3 million", "23.53 billion"… (mainwindow.cpp's shortCount). */
@@ -574,8 +585,9 @@ export function slidingDetails(
  * it waits to be merged into the arrangements already seen, finishes its
  * last merge, or stops at its end (by the phase its last slideMove told:
  * `last`, the solve record's lastMove, where the progress tells none, as
- * while it saves), then, for a pause, writes its levels to disk for
- * Continue, so much of so much; a Panex search saves itself; an abort
+ * while it saves; a cut move whose work the pause keeps is saved for
+ * Continue, slideMove.kept), then, for a pause, writes its levels to disk
+ * for Continue, so much of so much; a Panex search saves itself; an abort
  * keeps nothing. `carryOn`: the pause is a save's (the crash recovery
  * copy, File ▸ Save), which carries the solve on.
  */
@@ -596,12 +608,14 @@ export function stopDetails(
   }
   if (s?.saving === true) {
     const written = `${sizeText(s.doneBytes)} of ${sizeText(s.totalBytes)} written`;
+    const work =
+      s.move === null ? '' : ` with move ${s.move.toLocaleString('en-US')}’s work so far`;
     return carryOn
-      ? `Saving the search to disk, ${written}; then it carries on.`
-      : `Pausing: saving the search to disk for Continue, ${written}.`;
+      ? `Saving the search to disk${work}, ${written}; then it carries on.`
+      : `Pausing: saving the search to disk${work} for Continue, ${written}.`;
   }
   if (sliding) {
-    return slideStopLine(carryOn ? 'carryOn' : 'pause', moved);
+    return slideStopLine(carryOn ? 'carryOn' : 'pause', moved, s ?? null);
   }
   if (family === 'stacking' && g.panexSearch) {
     return carryOn

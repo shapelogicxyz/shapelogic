@@ -451,6 +451,22 @@ export interface CacheItem {
    * solve runs, nor by its Abort and Delete.
    */
   heldBy?: CacheItemRun;
+  /**
+   * The half-built moves of a paused sliding search, one per folder that
+   * has one (what a pause kept of the move it cut short: sliding.halfBuilt,
+   * asked of an engine); absent or empty with none, and never while a
+   * running solve uses or holds the item.
+   */
+  halfBuilt?: CacheHalfBuilt[];
+}
+
+/** A half-built move of a cache item's folder (sliding.halfBuilt's folder, move and bytes). */
+export interface CacheHalfBuilt {
+  folder: string;
+  /** The move (both ends' depths, and one). */
+  move: number;
+  /** What it takes on the disk, which dropping it frees. */
+  bytes: number;
 }
 
 /** What a window tells of the search folders its problem saved (solve.searchFolders). */
@@ -1107,6 +1123,11 @@ export interface AppChannels {
     args: [id: string];
     result: CacheDeleteResult | null;
   };
+  'sl:cache-drop-half-built': {
+    kind: 'invoke';
+    args: [id: string];
+    result: CacheDeleteResult | null;
+  };
   'sl:cache-show': { kind: 'send'; args: [window: number, problem: string] };
   'sl:cache-request': { kind: 'event'; args: [request: CacheRequest] };
   'sl:cache-aborted': { kind: 'send'; args: [token: number, outcome: CacheAbortOutcome] };
@@ -1210,6 +1231,7 @@ export const APP_CHANNELS = {
   'sl:cache-items-update': 'invoke',
   'sl:cache-runs': 'send',
   'sl:cache-abort-delete': 'invoke',
+  'sl:cache-drop-half-built': 'invoke',
   'sl:cache-show': 'send',
   'sl:cache-request': 'event',
   'sl:cache-aborted': 'send',
@@ -1375,6 +1397,13 @@ export interface SlApp {
    * then the item's files deleted; a solve that does not end leaves them.
    */
   abortAndDeleteCacheItem(id: string): Promise<CacheDeleteResult>;
+  /**
+   * Drop Half-Built Move: the paused search's half-built moves dropped
+   * (sliding.dropHalfBuilt, asked of this window's engine), the search
+   * kept, then the items listed again; refused while a solve of it runs
+   * ("Pause the solve first").
+   */
+  dropHalfBuiltCacheItem(id: string): Promise<CacheDeleteResult>;
   /** These search folders belong to this puzzle and problem: the cache manager names them so. */
   linkCacheFolders(link: CacheLink): void;
   /** The window's runs of sliding and stacking problems under way, all of them (none: an empty list). */

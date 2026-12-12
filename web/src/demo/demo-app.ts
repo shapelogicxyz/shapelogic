@@ -105,6 +105,7 @@ export function demoApp(version: string): DemoApp {
     cacheItemsUpdate: () => Promise.resolve(null),
     deleteCacheItem: () => Promise.resolve({ ok: false, error: NOT_HERE }),
     abortAndDeleteCacheItem: () => Promise.resolve({ ok: false, error: NOT_HERE }),
+    dropHalfBuiltCacheItem: () => Promise.resolve({ ok: false, error: NOT_HERE }),
     linkCacheFolders: nothing,
     // the demo refuses a search (engine-bridge.ts): no run uses a cache folder
     tellCacheRuns: nothing,

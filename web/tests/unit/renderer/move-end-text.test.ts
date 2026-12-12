@@ -53,6 +53,7 @@ const move = (m: Partial<SlideMove> = {}): SlideMove => ({
   runningMs: 92 * MIN,
   cut: true,
   lostMs: 92 * MIN,
+  kept: null,
   leftMs: 24 * MIN,
   leftFrom: 'progress',
   done: 500,
@@ -720,6 +721,111 @@ describe('a close given up after its Save failed', () => {
     );
     expect(closeGivenUpText('close', 0, [{ name: 'Problem 1', level: 12 }])).toBe(
       'The window stays open; move 12 was cut short and is searched again.',
+    );
+  });
+});
+
+describe('a pause that keeps the move’s work (SLIDE-PAUSE-KEEP-WORK-PLAN D.8)', () => {
+  /** Move 179, 1 h 32 min into its expansion, its work kept: 23 GB, a 2 s flush lost. */
+  const keeps = (m: Partial<SlideMove> = {}, s: Partial<MoveEndSolve> = {}): MoveEndSolve =>
+    sliding({ lostMs: 2000, kept: { workMs: 92 * MIN, bytes: 23e9 }, ...m }, s);
+  /** The visited wait: the expansion kept, the merge of 3 min done again. */
+  const visited = (): MoveEndSolve =>
+    keeps({ lostMs: 3 * MIN, leftFrom: 'phase', leftMs: 4 * MIN }, { phase: 'visited' });
+
+  it('asks nothing at Pause where only the flush is lost, whatever the move ran', () => {
+    expect(askWhen('pause', [keeps()])).toBe('none');
+    expect(pauseStep(keeps(), false)).toBe('now');
+    expect(moveEndQuestion('pause', [keeps()])).toBeNull();
+    // the closes ask their short form, which says the work is kept
+    expect(askWhen('close', [keeps()])).toBe('short');
+  });
+
+  it('says the work is kept in the short form, not searched again', () => {
+    const t = closingDoes(keeps());
+    expect(t).toBe(
+      'Closing pauses it on move 179, keeping that move’s work so far, 23.0 GB, for Continue; the 178 moves before it are kept in the cache folder.',
+    );
+    expect(t).not.toContain('searched again');
+    expect(text(shortQuestion('quit', [keeps()]))).toContain(
+      'Quitting pauses it on move 179, keeping',
+    );
+    // the visited wait: the merge done again, the expansion kept
+    expect(closingDoes(visited())).toBe(
+      'Closing pauses it on move 179, keeping that move’s expansion; its merge into the arrangements already seen (about 3 min) is done again at Continue; the 178 moves before it are kept in the cache folder.',
+    );
+  });
+
+  it('says Pause Now keeps the expansion where the visited wait is worth the question', () => {
+    const q = fullQuestion('pause', [visited()]);
+    const now = q.paragraphs.find((p) => p.startsWith('Pause Now')) ?? '';
+    expect(now).toBe(
+      'Pause Now pauses at once, keeping move 179’s expansion for Continue; its merge into the arrangements already seen (about 3 min) is done again then; the 178 moves before it are kept.',
+    );
+    expect(q.buttons.find((b) => b.key === 'now')?.tip).toContain('keeping the expansion');
+    // a flush worth the question (askAfter 0): the work so far saved
+    const flush = fullQuestion('pause', [keeps()], 0);
+    expect(flush.paragraphs.find((p) => p.startsWith('Pause Now'))).toBe(
+      'Pause Now pauses at once, saving move 179’s work so far, 23.0 GB, for Continue, which goes on with it; the 178 moves before it are kept.',
+    );
+  });
+
+  it('says what Pause Now keeps while a pause waits', () => {
+    expect(text(pendingQuestion('pause', keeps()))).toContain(
+      'Pause Now pauses at once, saving move 179’s work so far, 23.0 GB, for Continue, which goes on with it.',
+    );
+    expect(text(pendingQuestion('close', keeps()))).toContain(
+      'Close Now pauses at once and closes the window, saving move 179’s work so far, 23.0 GB, for Continue, which goes on with it.',
+    );
+  });
+
+  it('cuts no move a close given up would search again', () => {
+    expect(cutMove(keeps())).toBeNull();
+    expect(cutMove(visited())).toBeNull();
+  });
+
+  it('says the stop saves the move’s work, until the stop lets it go', () => {
+    expect(stopLine('pause', 'expansion', 179, 23e9)).toBe(
+      'Pausing: saving move 179’s work so far, 23.0 GB, for Continue.',
+    );
+    expect(stopLine('carryOn', 'visited', 179, 23e9)).toBe(
+      'Saving move 179’s work so far, 23.0 GB; then the search is saved to disk and carries on with it.',
+    );
+    // an abort keeps nothing, a last merge is whole
+    expect(stopLine('abort', 'expansion', 179, 23e9)).toBe(
+      'Aborting: move 179 is cut short; nothing is saved.',
+    );
+    expect(stopLine('pause', 'lastMerge', 179, 23e9)).toContain('last merge');
+    const last = { slideMove: keeps().move, slidePhase: null };
+    const stop = (s: Partial<NonNullable<SolveProgress['slideStop']>>) => ({
+      saving: false,
+      doneBytes: 0,
+      totalBytes: 0,
+      flushing: true,
+      flushDoneBytes: 0,
+      flushTotalBytes: 0,
+      move: 179,
+      dropped: false,
+      ...s,
+    });
+    expect(slideStopLine('pause', last)).toBe(
+      'Pausing: saving move 179’s work so far, 23.0 GB, for Continue.',
+    );
+    expect(slideStopLine('pause', last, stop({}))).toBe(
+      'Pausing: saving move 179’s work so far, 23.0 GB, for Continue.',
+    );
+    // dropped (Drop This Move), or written without it (the disk): searched again
+    for (const s of [
+      stop({ dropped: true, move: null }),
+      stop({ flushing: false, saving: true, move: null }),
+    ]) {
+      expect(slideStopLine('pause', last, s)).toBe(
+        'Pausing: move 179 is cut short (searched again at Continue); then the search is saved to disk for Continue.',
+      );
+    }
+    // winding down, nothing written yet: still kept
+    expect(slideStopLine('pause', last, stop({ flushing: false, move: null }))).toContain(
+      'saving move 179’s work so far',
     );
   });
 });

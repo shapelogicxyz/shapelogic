@@ -16,16 +16,37 @@
 // (or how the search was paused) and lists the buttons as rows, each with a
 // short, plain description and its longer words behind More info…. Each
 // switch's buttons go by its fields: the default where it helps, grayed
-// with the room it lacks where it does not. DOM-free, for the unit tests.
+// with the room it lacks where it does not. A search whose pause kept the
+// move it cut short (sliding.resumeAdvice's halfBuilt,
+// SLIDE-PAUSE-KEEP-WORK-PLAN D.6's "Dropping the half-built move"): the
+// words say a switch drops that work, and where Continue stopped before
+// the move for want of room, Drop the Half-Built Move and Continue makes
+// the move again from its start, the default where that makes the room.
+// DOM-free, for the unit tests.
 
-import type { SlideFreeDisk } from '../../engine/api.generated.ts';
+import type { Methods, SlideFreeDisk } from '../../engine/api.generated.ts';
+import { timeText } from './move-end-text.ts';
 import { bytesText, diskRoomText, offloadKeepText } from './offload-offer.ts';
 import type { OffloadPlace, SlideDiskStop } from './offload-offer.ts';
 import { LABEL } from './option-text.ts';
 
-/** What a button of the choice answers (`stop` is Pause: the solve left paused at its disk stop). */
+/**
+ * What a button of the choice answers (`stop` is Pause: the solve left
+ * paused at its disk stop; `dropHalfBuilt`, the half-built move dropped,
+ * then Continue).
+ */
 export type SwitchChoice =
-  'freeDisk' | 'freeDiskRelaxed' | 'offload' | 'stop' | 'cancel' | 'plain' | 'asItWas';
+  | 'freeDisk'
+  | 'freeDiskRelaxed'
+  | 'offload'
+  | 'stop'
+  | 'cancel'
+  | 'plain'
+  | 'asItWas'
+  | 'dropHalfBuilt';
+
+/** What a pause kept of the move it cut short (sliding.resumeAdvice's halfBuilt). */
+export type HalfBuiltAdvice = NonNullable<Methods['sliding.resumeAdvice']['result']['halfBuilt']>;
 
 /**
  * Where the choice is asked: at the disk stop's note (`note`), at Continue
@@ -70,6 +91,24 @@ export interface SwitchOffer {
    * of the stop); undefined where not read.
    */
   freeNow?: number;
+  /**
+   * The half-built move of the paused search (sliding.resumeAdvice's
+   * halfBuilt), which a switch drops; its room set where Continue stopped
+   * before it for the disk. Undefined or null with none.
+   */
+  halfBuilt?: HalfBuiltAdvice | null;
+}
+
+/** The half-built move's room, where Continue stopped before it and it does not fit: the drop is offered then. */
+function dropOffered(o: SwitchOffer): HalfBuiltAdvice | null {
+  const h = o.halfBuilt ?? null;
+  return o.at !== 'type' && h?.room != null && !h.room.fits ? h : null;
+}
+
+/** "move 179’s work so far (1 h 10 min, 23 GB)": the half-built move as the words name it. */
+function halfBuiltName(h: HalfBuiltAdvice): string {
+  const work = h.workMs === null ? '' : `${timeText(h.workMs)}, `;
+  return `move ${n(h.move)}’s work so far (${work}${bytesText(h.bytes)})`;
 }
 
 /**
@@ -206,6 +245,23 @@ function relaxedText(o: SwitchOffer, f: SlideFreeDisk, move: string): string {
  * paused and that the box is ticked now.
  */
 export function switchText(o: SwitchOffer): string {
+  const base = diskText(o);
+  const h = o.halfBuilt ?? null;
+  if (h === null) {
+    return base;
+  }
+  const drop = dropOffered(o);
+  const said =
+    drop?.room == null
+      ? `The pause kept ${halfBuiltName(h)}: Continue goes on with it, while a switch drops it and makes that move again.`
+      : drop.room.dropMakesRoom
+        ? `The pause kept ${halfBuiltName(h)}, but the rest of that move has not the room beside it: about ${bytesText(drop.room.needBytes)} needed, ${bytesText(drop.room.freeBytes)} there. Dropping it makes the room, the move made again from its start; a switch drops it too.`
+        : `The pause kept ${halfBuiltName(h)}, but the rest of that move has not the room beside it: about ${bytesText(drop.room.needBytes)} needed, ${bytesText(drop.room.freeBytes)} there. Dropping it does not make the room either${drop.room.byLimit ? ', as the moves before it take more than the search may use' : ''}; a switch drops it too.`;
+  return base === '' ? said : `${base} ${said}`;
+}
+
+/** The disk's line, or at `type` how the search was paused (switchText's first words). */
+function diskText(o: SwitchOffer): string {
   if (o.at === 'type') {
     const kept = o.from === 'window' ? 'keeping only its newest moves' : 'keeping every move';
     return `This solve was paused ${n(o.move)} moves deep as Optimized Paths, ${kept}, and the ${LABEL.relaxed} box is ticked now. How should it go on?`;
@@ -245,6 +301,8 @@ const DESCRIPTION = {
   cancel: 'Leaves the solve paused.',
   asItWas:
     'Carries the search on exactly as it was started, ignoring the Relaxed puzzle box (it is unticked again).',
+  dropHalfBuilt:
+    'Deletes the work the pause kept of the move it stopped in, then carries the search on, making that move again from its start. The moves before it are kept.',
 } as const;
 
 /** A switch's description, and where it has no room, how much more disk it needs. */
@@ -273,6 +331,9 @@ function relaxedDescription(o: SwitchOffer): string {
 export function switchDefault(o: SwitchOffer): SwitchChoice {
   if (o.at === 'type') {
     return o.relaxed?.helps === true ? 'freeDiskRelaxed' : 'asItWas';
+  }
+  if (dropOffered(o)?.room?.dropMakesRoom === true) {
+    return 'dropHalfBuilt';
   }
   if (nextFits(o) && o.keep?.helps !== false && o.relaxed?.helps !== false) {
     return 'plain';
@@ -363,6 +424,16 @@ export function switchButtons(o: SwitchOffer): SwitchButton[] {
       disabled: true,
       description: DESCRIPTION.refused,
       details: `Its saved search can’t be carried on as the relaxed puzzle${why === null ? ': it is not a search from both ends with every level it made, or a level of it is missing' : `: ${why}`}. To search as the relaxed puzzle instead, Abort, then Solve.`,
+    });
+  }
+  const drop = dropOffered(o);
+  if (drop !== null) {
+    buttons.push({
+      key: 'dropHalfBuilt',
+      label: `Drop the Half-Built Move (${bytesText(drop.bytes)}) and Continue`,
+      tip: `Delete ${halfBuiltName(drop)}, then go on, making move ${n(drop.move)} again`,
+      description: DESCRIPTION.dropHalfBuilt,
+      details: `The pause kept ${halfBuiltName(drop)} beside the saved search. Dropping it frees ${bytesText(drop.bytes)} and makes move ${n(drop.move)} again from its start, in as many parts as the disk needs; the moves before it are kept.${drop.room?.dropMakesRoom === true ? ' That move then fits.' : ' Even so, that move does not fit now.'}`,
     });
   }
   if (o.at === 'note') {

@@ -124,7 +124,11 @@ original GUI decides (section 7).
   a line a solve saying what closing does to it (an assembly solve "pauses
   it where it stands" and is kept only by a save, which the text asks for; a
   stacking search is kept in the cache folder; a sliding search keeps its
-  finished moves there, the move under way searched again): **Close** (Quit)
+  finished moves there, and "pauses it on move 179, keeping that move's
+  work so far, 23.0 GB, for Continue" where the engine keeps the move under
+  way (`slideMove.kept`, SLIDE-PAUSE-KEEP-WORK-PLAN D.8; in the visited
+  wait its expansion is kept and the merge done again), the move searched
+  again otherwise): **Close** (Quit)
   and **Cancel**, the default (Escape). A Save answered next pauses every
   run first, then saves, so the file holds each solve where it stopped. A
   close's Save that fails (or leaves something unsaved, the Play tab's last
@@ -182,6 +186,11 @@ original GUI decides (section 7).
     While it shows, a quit goes on to the next window, and the main
     process holds an engine still writing for 15 s past its last progress
     (its 10 s grace and the quit's 15 s cap).
+  - **Closing the puzzle for another** (New, Open, Open Recent, a drop,
+    Import; D.8) goes the same way: the runs are paused first, the
+    Saving dialog in a close's words while their work is written ("Drop
+    This Move" where a Save follows), and the new puzzle comes once they
+    have ended; the window stays.
 - **File ▸ Save and Save As during a solve** (decision 0060): save at once
   and pause no run; refused only while an analysis or fit runs ("wait for
   it to finish"). Each running problem is written from its save copy
@@ -916,7 +925,9 @@ where the problem's counts are.
   "no solution, proven", or the limit that stopped it) comes in a
   message box when the run ends, as `bt_message`.
 - **Pause** (decision 0059): with the move under way losing more than a
-  minute (`slideMove.lostMs`), a pause cutting it (`slideMove.cut`) and the
+  minute (`slideMove.lostMs`: since SLIDE-PAUSE-KEEP-WORK-PLAN D.8 only
+  what the pause truly loses, so a pause that keeps the move's work,
+  `slideMove.kept`, rarely asks), a pause cutting it (`slideMove.cut`) and the
   run able to wait (`slideCanWait`), Pause asks **Pause Now or at the End
   of the Move?** ("The search is on move 179, which has run for 1 h 32
   min. About 24 min of it is left, from how far it has got through the
@@ -942,11 +953,30 @@ where the problem's counts are.
   flash: "Paused at the end of move 179: nothing will be searched again".
   An Abort or the run's other ends end the wait with the run. While any
   pause stops, the Details line says what it does by the move's phase:
-  "Pausing: move 179 is cut short (searched again at Continue); then the
-  search is saved to disk for Continue.", or in the last merge "Pausing:
-  finishing move 179’s last merge, which can’t be cut short; then …". The
-  page parameter `pauseAskAfter` (seconds, default 60) sets the minute, for
-  the tests.
+  "Pausing: saving move 179's work so far, 23.0 GB, for Continue." where
+  the engine keeps it (`slideMove.kept`, while `slideStop` has not let the
+  move go), "Pausing: move 179 is cut short (searched again at Continue);
+  then the search is saved to disk for Continue." where it does not, or in
+  the last merge "Pausing: finishing move 179’s last merge, which can’t be
+  cut short; then …". The page parameter `pauseAskAfter` (seconds, default
+  60) sets the minute, for the tests.
+- **The half-built move** (D.8): a paused sliding search that kept the work
+  of the move it cut short (`sliding.halfBuilt`, asked per search folder)
+  adds "Move 179's work so far is kept: 23.0 GB." to the Details line, and
+  a plain Continue goes on with it, asking nothing. Where the move has not
+  the room to be finished (`sliding.resumeAdvice`'s `halfBuilt.room`, its
+  `fits` false), Cache Disk Full says what the half-built move holds and
+  gains **Drop the Half-Built Move (23.0 GB) and Continue**, the default
+  when dropping it makes the room (`dropMakesRoom`): `sliding.dropHalfBuilt`,
+  then Continue. The switch questions (Continue as Relaxed, Use Less Disk)
+  say that the switch drops the half-built move, with its size and work.
+  In View ▸ Manage Cache and Autosave Files a paused search's row has,
+  under its size, **Half-built move** "Move 179’s work so far, kept by its
+  pause: 23 GB of it" and **Drop Half-Built Move** (asks
+  `#cacheDropHalf`, Cancel the default; the flash says what was freed).
+  The main process asks the engine (`sliding.halfBuilt`; the app never
+  reads `partial.bin`); the line is never shown for a running search, and
+  the drop is refused while it runs ("Pause the solve first").
 - **The long search's switch** (Continue as Relaxed, Use Less Disk, from
   the notice This Search Is Taking a Long Time) waits for the end of the
   move where the run can wait (`solve.pauseAtLevelEnd`, then
@@ -973,7 +1003,9 @@ where the problem's counts are.
   run stops or a close takes the switch. Activity names the choice as its
   button: "Switching to Use Less Disk (keeping only the newest moves) at
   the end of move 179: …". Where it cannot wait the switch pauses at once
-  and its flash and tips say the move under way is searched again. A close
+  and its flash and tips say the move under way is searched again (a
+  switch drops the half-built move; where a pause keeps the move, Pause
+  Now's text in Switch Waiting says so). A close
   waiting meanwhile holds the switch (switched only on Don't Close); a
   close's Save holds it too (switched only if the save fails); the notice
   is not shown while a pause or a close waits. The page parameter

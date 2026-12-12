@@ -58,7 +58,7 @@ import {
   switchText,
   switchTitle,
 } from './switch-offer.ts';
-import type { SwitchOffer } from './switch-offer.ts';
+import type { HalfBuiltAdvice, SwitchOffer } from './switch-offer.ts';
 
 /** What the questions read of the workspace, and the runs an answer starts. */
 export interface RunQuestionsHost {
@@ -183,7 +183,10 @@ export class RunQuestions {
    * set, slideOffloadWhenFull turned on; at Continue only while the search
    * does not use it already), Free Disk and Continue where the stop offers
    * it (freeDisk, keeping the type) and as the relaxed puzzle
-   * (freeDiskRelaxed, which ticks the Relaxed puzzle box), or Pause (the
+   * (freeDiskRelaxed, which ticks the Relaxed puzzle box), Drop the
+   * Half-Built Move and Continue where the stop came before a move whose
+   * work a pause kept and it has not the room (resumeAdvice's halfBuilt:
+   * sliding.dropHalfBuilt, then Continue as it is), or Pause (the
    * solve left paused; key `stop`); each button a row with its description
    * beside it. At Continue the switches' room and the disk's free space are
    * read again (freshOffers): the stop's were of the stop. At the
@@ -218,6 +221,9 @@ export class RunQuestions {
       at === 'continue'
         ? await this.freshOffers(problem, run(), stop)
         : { base: run(), keep: stop.freeDisk, relaxed: stop.freeDiskRelaxed };
+    // what the pause kept of the move it cut short, and its room where
+    // Continue stopped before it: the drop is offered then
+    const halfBuilt = await this.halfBuiltOf(problem, fresh.base);
     if (gen !== this.host.store.generation) {
       return null;
     }
@@ -229,8 +235,10 @@ export class RunQuestions {
       relaxed: fresh.relaxed,
       move,
       ...(fresh.freeNow === undefined ? {} : { freeNow: fresh.freeNow }),
+      halfBuilt,
     };
-    if (!offloadOffered && offer.keep === null && offer.relaxed === null) {
+    const dropOffered = halfBuilt?.room != null && !halfBuilt.room.fits;
+    if (!offloadOffered && offer.keep === null && offer.relaxed === null && !dropOffered) {
       return false;
     }
     const byItself = prefs.slideWhenFull === 'Switch by itself' ? switchByItself(offer) : null;
@@ -264,6 +272,24 @@ export class RunQuestions {
       }
       return true;
     }
+    if (k === 'dropHalfBuilt' && halfBuilt !== null) {
+      try {
+        await this.host.store.engine.call('sliding.dropHalfBuilt', { folder: halfBuilt.folder });
+      } catch (e) {
+        reportError(e, 'The half-built move was not dropped');
+        return null;
+      }
+      if (gen !== this.host.store.generation) {
+        return null;
+      }
+      if (at === 'continue') {
+        return 'asIs';
+      }
+      if (!this.host.calling()) {
+        await this.host.carryOn(problem);
+      }
+      return true;
+    }
     if (k !== 'offload') {
       return at === 'note' ? true : k === 'plain' ? 'asIs' : null;
     }
@@ -280,6 +306,23 @@ export class RunQuestions {
       await this.host.carryOn(problem);
     }
     return true;
+  }
+
+  /**
+   * The half-built move of the problem's paused search that a Continue with
+   * these options carries on (sliding.resumeAdvice's halfBuilt); null with
+   * none, or where it cannot be read.
+   */
+  private async halfBuiltOf(
+    problem: string,
+    options: SolveOptions,
+  ): Promise<HalfBuiltAdvice | null> {
+    try {
+      return (await this.host.store.engine.call('sliding.resumeAdvice', { problem, options }))
+        .halfBuilt;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -426,7 +469,7 @@ export class RunQuestions {
         // since: as it was, or the later relaxed switch
         const r = asked
           ? await this.asItWas(problem, options, 'window')
-          : await this.askRelaxed(problem, options, 'window', move, advise);
+          : await this.askRelaxed(problem, options, 'window', move, advise, advice.halfBuilt);
         if (r === null) {
           return null;
         }
@@ -444,7 +487,7 @@ export class RunQuestions {
         } else if (own?.savedAs === 'full') {
           const r = asked
             ? await this.asItWas(problem, options, 'full')
-            : await this.askRelaxed(problem, options, 'full', move, advise);
+            : await this.askRelaxed(problem, options, 'full', move, advise, advice.halfBuilt);
           if (r === null) {
             return null;
           }
@@ -609,6 +652,7 @@ export class RunQuestions {
     from: 'full' | 'window',
     move: number,
     advise: (o: SolveOptions) => Promise<ResumeAdvice | null>,
+    halfBuilt: HalfBuiltAdvice | null,
   ): Promise<SolveOptions | null> {
     const gen = this.host.store.generation;
     const switched = withRelaxed(
@@ -629,6 +673,7 @@ export class RunQuestions {
       from,
       ...(made === null ? {} : { bytes: made.bytes }),
       why: advice.carryWhy,
+      halfBuilt,
     };
     const k = await askChoice(
       'switchRelaxed',

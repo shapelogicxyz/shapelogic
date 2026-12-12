@@ -25,7 +25,7 @@
 
 import type { SlidingOptions, SolveOptions } from '../../engine/api.generated.ts';
 import type { CloseWaitEnd } from './close-wait.ts';
-import { movePhase, pendingLeft, timeText, waitingTail } from './move-end-text.ts';
+import { keptNow, movePhase, pendingLeft, timeText, waitingTail } from './move-end-text.ts';
 import type { MoveEndQuestion, MoveEndSolve } from './move-end-text.ts';
 import { durationText } from './performance.ts';
 import { withSearchType } from './search-type.ts';
@@ -520,7 +520,9 @@ export function switchPendingQuestion(k: LongSwitch, s: MoveEndSolve): MoveEndQu
   const phase = m === null ? 'expansion' : movePhase(m, s.phase);
   const now =
     m?.cut === true
-      ? `Pause Now pauses at once instead: the ${timeText(m.lostMs)} of work on move ${n(level)} is thrown away and searched again at Continue`
+      ? m.kept !== null
+        ? `Pause Now pauses at once instead${keptNow(m, phase)}`
+        : `Pause Now pauses at once instead: the ${timeText(m.lostMs)} of work on move ${n(level)} is thrown away and searched again at Continue`
       : phase === 'lastMerge'
         ? 'Pause Now pauses as soon as that merge is done, with nothing thrown away'
         : 'Pause Now pauses at once, with nothing thrown away';

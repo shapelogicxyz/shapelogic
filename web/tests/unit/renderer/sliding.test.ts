@@ -429,6 +429,7 @@ describe('the sliding options', () => {
       runningMs: 90_000,
       cut: true,
       lostMs: 90_000,
+      kept: null,
       leftMs: 60_000,
       leftFrom: 'progress' as const,
       done: 10,

@@ -21,8 +21,10 @@ import {
   detailButtons,
   detailHtml,
   detailParts,
+  dropHalfQuestion,
   endedNote,
   followSelection,
+  halfBuiltText,
   heldOf,
   listHtml,
   rowHtml,
@@ -337,5 +339,36 @@ describe('the list as it is updated', () => {
     expect(endedNote(r, undefined)).toBe(
       'The solve of Fifteen.xmpuzzle, Main ended: no search of it is left on the disk.',
     );
+  });
+});
+
+describe('a paused search’s half-built move (D.8)', () => {
+  const half = { folder: '/c/sliding/slide-a', move: 179, bytes: 23e9 };
+
+  it('says its share on a line under the size, with Drop Half-Built Move beside it', () => {
+    const paused = item('a', { halfBuilt: [half] });
+    const parts = detailParts(paused, shown());
+    const keys = parts.map((p) => p.key);
+    expect(keys.indexOf('half')).toBe(keys.indexOf('size') + 1);
+    const line = parts.find((p) => p.key === 'half')?.html ?? '';
+    expect(line).toContain('<dt>Half-built move</dt>');
+    expect(line).toContain('Move 179’s work so far, kept by its pause: 23 GB of it');
+    expect(line).toContain('data-act="dropHalf"');
+    expect(line).toContain('>Drop Half-Built Move</button>');
+    expect(halfBuiltText([half, { ...half, move: 1204, bytes: 1e9 }])).toBe(
+      'Moves 179 and 1,204’s work so far, kept by its pause: 24 GB of it',
+    );
+    // none kept, or a running search's (its window's engine is not asked): no line
+    expect(detailParts(item('b'), shown()).some((p) => p.key === 'half')).toBe(false);
+    expect(
+      detailParts(running({}, { halfBuilt: [half] }), shown()).some((p) => p.key === 'half'),
+    ).toBe(false);
+  });
+
+  it('asks before the drop, saying the search is kept and the move made again', () => {
+    expect(dropHalfQuestion(item('a', { halfBuilt: [half] }))).toEqual({
+      title: 'Drop the Half-Built Move?',
+      text: 'The pause kept the work of move 179 done so far, 23 GB, beside “Paused sliding solve of Fifteen.xmpuzzle, Main”. Dropping it deletes that work from the disk, which cannot be undone: the search is kept, and Continue makes move 179 again from its start.',
+    });
   });
 });

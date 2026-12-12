@@ -12,7 +12,11 @@
 // the search at its last whole move, with no partial.bin. An OS shutdown
 // (powerMonitor's, as macOS and Linux tell it) asks nothing, pauses the
 // same way with the dialog in a quit's words, and the app quits once the
-// work is written. The apps run the fifteen with two tiles swapped, two
+// work is written. File ▸ New during the move (D.8) asks the close
+// question's short form (a pause keeps the move's work: nothing is lost),
+// then pauses the run before the puzzle goes, the dialog in the puzzle's
+// words (Continue to Wait, Drop This Move), and New's grid choice comes
+// once the work is written. The apps run the fifteen with two tiles swapped, two
 // threads (its moves take seconds from about move 49), with the engine's
 // test switch SHAPELOGIC_TEST_SLIDE_FLUSH_MS holding each pause's flush 8
 // s (unless a drop or an abort ends it), so that the dialog has seconds to
@@ -33,6 +37,7 @@ import {
   ENGINE,
   engineCall,
   launch,
+  menu,
   openFixture,
   readCallLog,
   tmpLog,
@@ -67,14 +72,14 @@ interface Run {
 /**
  * The fifteen solving in an app of its own, its pauses' flushes held
  * FLUSH_MS: two threads and 2 GB of search memory, the crash recovery
- * journal an hour away, every move that loses work asked about.
+ * journal an hour away. (A pause keeps the move's work, so the closes ask
+ * their short form: the full question is for work a pause throws away.)
  */
 async function solveFifteen(): Promise<Run> {
   const { dir, log } = tmpLog();
   const a = await launch({
     callLog: log,
     autosave: 3600,
-    pauseAskAfter: 0,
     env: { SHAPELOGIC_TEST_SLIDE_FLUSH_MS: String(FLUSH_MS) },
   });
   const page = a.page;
@@ -154,23 +159,46 @@ async function countNativeAsks(page: Page): Promise<() => Promise<number>> {
 }
 
 /**
- * The window closed as its close button closes it, Close Now answered on
- * move `level` and Don't Save after it (a solve makes the puzzle unsaved).
+ * The close question's short form, asked on move `level` (or one after it),
+ * saying the pause keeps the move's work, answered with its Close (`now`),
+ * and Don't Save after it (a solve makes the puzzle unsaved; New asks it
+ * in its own dialog).
  */
+async function closeShort(
+  page: Page,
+  level: number,
+  does: 'Closing' | 'Closing the puzzle',
+): Promise<void> {
+  const q = page.locator('#moveEndClose');
+  await expect(q).toBeVisible();
+  await expect(q.locator('h3')).toHaveText('A Solve Is Running');
+  const text = (await q.locator('.cb').textContent()) ?? '';
+  const on = /is solving, on move (\d+)\./.exec(text);
+  expect(Number(on?.[1])).toBeGreaterThanOrEqual(level);
+  expect(text).toContain(
+    `${does} pauses it on move ${on?.[1] ?? ''}, keeping that move’s work so far`,
+  );
+  expect(text).not.toContain('searched again');
+  await expect(q.locator('[data-x="cancel"]')).toBeFocused();
+  await q.locator('[data-x="now"]').click();
+  await page.locator(`${does === 'Closing' ? '#closeAsk' : '#discard'} [data-x="drop"]`).click();
+}
+
+/** The window closed as its close button closes it, the short form's Close answered on move `level`. */
 async function closeNow(page: Page, level: number): Promise<void> {
   const win = await appOf(page).browserWindow(page);
   await win.evaluate((w: Electron.BrowserWindow) => {
     w.close();
   });
-  const q = page.locator('#moveEndClose');
-  await expect(q).toBeVisible();
-  await expect(q).toContainText(`is solving, on move ${String(level)}, which has run for`);
-  await q.locator('[data-x="now"]').click();
-  await page.locator('#closeAsk [data-x="drop"]').click();
+  await closeShort(page, level, 'Closing');
 }
 
-/** The Saving dialog shown, in a close's or a quit's words: the move it names (from `from` on). */
-async function savingShown(page: Page, verb: 'Close' | 'Quit', from: number): Promise<number> {
+/** The Saving dialog shown, in a close's or a quit's words (none: a puzzle's close, which waits): the move it names (from `from` on). */
+async function savingShown(
+  page: Page,
+  verb: 'Close' | 'Quit' | null,
+  from: number,
+): Promise<number> {
   const d = page.locator(SAVING);
   await expect(d).toBeVisible({ timeout: 30_000 });
   const title = (await d.locator('h3').textContent()) ?? '';
@@ -180,7 +208,7 @@ async function savingShown(page: Page, verb: 'Close' | 'Quit', from: number): Pr
   expect(move).toBeGreaterThanOrEqual(from);
   await expect(d.locator('[data-x]')).toHaveText([
     'Continue to Wait',
-    `Drop This Move and ${verb} Now`,
+    verb === null ? 'Drop This Move' : `Drop This Move and ${verb} Now`,
   ]);
   await expect(d.locator('[data-x="wait"]')).toBeFocused();
   await expect(d.locator('[data-saving-left]')).toHaveText(
@@ -264,6 +292,35 @@ test('an OS shutdown during a sliding move asks nothing: the Saving dialog shows
     expect(existsSync(join(folder, 'state.bin'))).toBe(true);
     expect(existsSync(join(folder, 'partial.bin'))).toBe(true);
     expect(readCallLog(r.log).filter((c) => c.method === 'solve.pause')).toHaveLength(1);
+  } finally {
+    await finish(r);
+  }
+});
+
+test('File ▸ New during a sliding move: the short form’s Close, then the Saving dialog while the move’s work is written, and New’s grid choice once it is saved, the work kept', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen();
+  const page = r.page;
+  try {
+    const folder = await searchFolder(r);
+    const cut = await longMove(page);
+    await menu(page, 'new');
+    await closeShort(page, cut.level, 'Closing the puzzle');
+    // the run paused before the puzzle goes, not by the engine's replacing
+    // of the document: the dialog says so while the work is written
+    await savingShown(page, null, cut.level);
+    await expect(page.locator('#newPuzzle')).toHaveCount(0);
+    await expect(page.locator('#fname')).toContainText('slide_swapped_fifteen');
+    // once it is written: the dialog gone, New's grid choice, the work kept
+    await expect(page.locator('#newPuzzle')).toBeVisible({ timeout: 120_000 });
+    await expect(page.locator(SAVING)).toHaveCount(0);
+    expect(existsSync(join(folder, 'state.bin'))).toBe(true);
+    expect(existsSync(join(folder, 'partial.bin'))).toBe(true);
+    expect(readCallLog(r.log).filter((c) => c.method === 'solve.pause')).toHaveLength(1);
+    await page.click('#newPuzzle [data-grid="bricks"]');
+    await page.click('#newPuzzle [data-x="ok"]');
+    await expect(page.locator('#fname')).not.toContainText('slide_swapped_fifteen');
+    expect(await windowCount(appOf(page))).toBe(1);
   } finally {
     await finish(r);
   }

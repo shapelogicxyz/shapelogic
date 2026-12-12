@@ -25,13 +25,18 @@
 // `CacheRuns.ask`), then lists again and deletes what the abort left of
 // the run's folders but the saved searches the abort kept, as the Solver's
 // Abort keeps them, the engines asked once more just before the files go
-// (cache-files.ts's deleteItem). Free of Electron, for the unit tests.
+// (cache-files.ts's deleteItem). A paused sliding search's half-built move
+// (what a pause kept of the move it cut short) is asked of an engine
+// (`HalfBuiltCache`: sliding.halfBuilt per folder, never read here), and
+// Drop Half-Built Move (`dropHalfBuilt`) asks the engine to drop it, the
+// search kept. Free of Electron, for the unit tests.
 
 import { resolve } from 'node:path';
 
 import type {
   CacheAbortOutcome,
   CacheDeleteResult,
+  CacheHalfBuilt,
   CacheItem,
   CacheItemRun,
   CacheItemState,
@@ -606,4 +611,113 @@ export async function abortAndDelete(id: string, h: AbortDelete): Promise<CacheD
     items = r.items;
   }
   return { ok: true, items };
+}
+
+// ---- the half-built move of a paused search (SLIDE-PAUSE-KEEP-WORK-PLAN D.8) ----
+
+/** Whether an item is a sliding search no running solve uses or holds: the one whose half-built move is asked for. */
+export function halfBuiltAsked(i: CacheItem): boolean {
+  return (
+    i.kind === 'sliding' &&
+    i.run === null &&
+    i.heldBy === undefined &&
+    i.state !== 'pausing' &&
+    i.state !== 'deleting'
+  );
+}
+
+/** A search's folder in the cache folder (slide-…): the folders sliding.halfBuilt takes. */
+const isSearchFolder = (folder: string): boolean => fileName(folder).startsWith('slide-');
+
+/**
+ * The half-built moves of the paused sliding searches listed, asked of an
+ * engine (sliding.halfBuilt, `ask`: the app never reads partial.bin), and
+ * kept by folder while the item's size and last write are as they were,
+ * so the update every few seconds asks again only what changed. A folder
+ * the engine does not answer for is taken to have none.
+ */
+export class HalfBuiltCache {
+  private kept = new Map<string, { stamp: string; h: CacheHalfBuilt | null }>();
+
+  /** Forgets what was kept of these folders (a drop changed them). */
+  forget(folders: readonly string[]): void {
+    for (const f of folders) {
+      this.kept.delete(resolve(f));
+    }
+  }
+
+  /** The items with their half-built moves (`halfBuilt` set where there is one). */
+  async with(
+    items: readonly CacheItem[],
+    ask: (folder: string) => Promise<CacheHalfBuilt | null>,
+  ): Promise<CacheItem[]> {
+    const next = new Map<string, { stamp: string; h: CacheHalfBuilt | null }>();
+    const out = await Promise.all(
+      items.map(async (i): Promise<CacheItem> => {
+        if (!halfBuiltAsked(i)) {
+          return i;
+        }
+        const stamp = `${String(i.modified)}/${String(i.bytes)}`;
+        const found: CacheHalfBuilt[] = [];
+        for (const folder of i.folders.filter(isSearchFolder)) {
+          const key = resolve(folder);
+          const was = this.kept.get(key);
+          let h: CacheHalfBuilt | null;
+          if (was?.stamp === stamp) {
+            h = was.h;
+          } else {
+            h = await ask(folder).catch(() => null);
+          }
+          next.set(key, { stamp, h });
+          if (h !== null) {
+            found.push(h);
+          }
+        }
+        return found.length === 0 ? i : { ...i, halfBuilt: found };
+      }),
+    );
+    this.kept = next;
+    return out;
+  }
+}
+
+/** What Drop Half-Built Move needs: the items listed, a folder's move dropped by an engine, the items listed again with those folders walked again. */
+export interface DropHalfBuilt {
+  list(): Promise<CacheItem[]>;
+  /** sliding.dropHalfBuilt of a folder (its errors thrown, an EngineError's errc kept). */
+  drop(folder: string): Promise<void>;
+  relist(folders: readonly string[]): Promise<CacheItem[]>;
+}
+
+/** Drop Half-Built Move refused while a solve runs: as the Solver says it (decision 0011). */
+export const PAUSE_FIRST = 'Pause the solve first: its search is running.';
+
+/**
+ * Drop Half-Built Move of an item: each of its folders' half-built moves
+ * dropped by an engine (sliding.dropHalfBuilt), the search kept, then the
+ * items listed again. Refused for an item a running solve uses or holds,
+ * and where the engine refuses it (invalid_state: a solve of that problem
+ * runs, in any window or engine): "Pause the solve first".
+ */
+export async function dropHalfBuilt(id: string, h: DropHalfBuilt): Promise<CacheDeleteResult> {
+  const item = (await h.list()).find((i) => i.id === id);
+  if (item === undefined) {
+    return { ok: false, error: GONE };
+  }
+  if (!halfBuiltAsked(item)) {
+    return { ok: false, error: PAUSE_FIRST };
+  }
+  const folders = (item.halfBuilt ?? []).map((x) => x.folder);
+  for (const folder of folders) {
+    try {
+      await h.drop(folder);
+    } catch (e) {
+      const errc = (e as { errc?: unknown }).errc;
+      return {
+        ok: false,
+        error: errc === 'invalid_state' ? PAUSE_FIRST : e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+  return { ok: true, items: await h.relist(folders) };
 }

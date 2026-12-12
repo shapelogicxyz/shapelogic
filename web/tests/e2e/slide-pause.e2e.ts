@@ -57,6 +57,18 @@
 // arrangements already seen) cannot be landed here: no fixture's merge
 // outlasts its expansion by itself (the C++ case holds the merge to land
 // it); its words are move-end-text.test.ts'.
+//
+// A pause keeps the work of the move it cuts short
+// (SLIDE-PAUSE-KEEP-WORK-PLAN group D), losing only its flush's moment, so
+// the questions above, which are about work a pause throws away, run with
+// the engine's test switch SHAPELOGIC_TEST_SLIDE_KEEP_NOTHING (a pause
+// keeps nothing, as before group D). Without it (D.8): Pause mid-move asks
+// nothing whatever the move has run, the paused Details and the Cache and
+// Autosave Files window say what is kept, Continue goes on with the move's
+// count where it was, and Drop Half-Built Move there makes the move again;
+// a Continue whose half-built move has not the room (the disk the search
+// may take lowered) asks Cache Disk Full with Drop the Half-Built Move and
+// Continue, which drops it and carries the search on.
 
 import { chmodSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -142,12 +154,15 @@ async function solveFifteen(
     fixture?: string;
     /** The answer to Choose Search Type, on a board that fits a grid. */
     searchType?: 'full' | 'optimized';
+    /** A pause keeps the work of the move it cuts short (without: the engine's KEEP_NOTHING switch). */
+    keepWork?: boolean;
   } = {},
 ): Promise<Run> {
   const { dir, log } = tmpLog();
   const a = await launch({
     callLog: log,
     autosave: 3600,
+    ...(more.keepWork === true ? {} : { env: { SHAPELOGIC_TEST_SLIDE_KEEP_NOTHING: '1' } }),
     ...(pauseAskAfter === undefined ? {} : { pauseAskAfter }),
     ...(more.longSearchAfter === undefined ? {} : { longSearchAfter: more.longSearchAfter }),
   });
@@ -1369,6 +1384,129 @@ test('Change Choice, then Start Over with Optimized Paths: the switch dropped, t
     await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
     await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '0');
     await expect(page.locator('#slvSwitch')).toHaveCount(0);
+  } finally {
+    await finish(r);
+  }
+});
+
+/** The half-built move of the run's search (sliding.halfBuilt of its folder), and the folder. */
+async function halfBuiltOf(
+  r: Run,
+): Promise<{ folder: string; half: { move: number; blockKeys: number; bytes: number } | null }> {
+  const { folders } = await engineCall<{ folders: string[] }>(r.page, 'solve.searchFolders', {
+    problem: r.problem,
+  });
+  const folder = folders[0] ?? '';
+  const { halfBuilt } = await engineCall<{
+    halfBuilt: { move: number; blockKeys: number; bytes: number } | null;
+  }>(r.page, 'sliding.halfBuilt', { folder });
+  return { folder, half: halfBuilt };
+}
+
+/**
+ * Pause pressed early in a long move whose work it keeps, the move having
+ * run longer than the question's threshold (2 s): no question, the run
+ * paused with the move half-built; that move and what was kept.
+ */
+async function pauseKeeping(r: Run): Promise<{ move: number; blockKeys: number }> {
+  const page = r.page;
+  const m = await moveWhere(
+    page,
+    'a long move a pause keeps the work of, past the question’s threshold',
+    (x) => cutting(LONG_MOVE, 0.5)(x) && x.kept !== null && x.runningMs > 2500 && x.lostMs < 2000,
+  );
+  await runButton(page, 'pause');
+  await runEnded(page, 'paused');
+  await expect(page.locator(QUESTION)).toHaveCount(0);
+  const { half } = await halfBuiltOf(r);
+  expect(half).not.toBeNull();
+  const move = half?.move ?? 0;
+  expect(move).toBeGreaterThanOrEqual(m.level);
+  expect((await searched(r)).depth).toBe(move - 1);
+  expect(half?.blockKeys).toBeGreaterThan(0);
+  return { move, blockKeys: half?.blockKeys ?? 0 };
+}
+
+test('a pause mid-move keeps its work: Pause asks nothing, the paused Details and the cache window say so, Continue goes on with the move’s count; Drop Half-Built Move makes the move again', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(2, undefined, { keepWork: true });
+  const page = r.page;
+  try {
+    const first = await pauseKeeping(r);
+    await expect(page.locator('#slvDetails')).toContainText(
+      `Move ${String(first.move)}’s work so far is kept: `,
+    );
+    // the Cache and Autosave Files window: its share on a line under the size
+    await menu(page, 'cacheFiles');
+    const files = page.locator('#cacheFiles');
+    await files.locator('.cf-row', { hasText: 'sliding' }).click();
+    const line = files.locator('[data-part="half"]');
+    await expect(line).toContainText(
+      `Move ${String(first.move)}’s work so far, kept by its pause:`,
+    );
+    await expect(line.locator('[data-act="dropHalf"]')).toHaveText('Drop Half-Built Move');
+    await files.locator('[data-x="close"]').click();
+    await expect(files).toHaveCount(0);
+
+    // Continue goes on with the move's count where the pause left it
+    await runButton(page, 'continue');
+    const on = await moveWhere(
+      page,
+      `move ${String(first.move)} carried on`,
+      (x) => x.level >= first.move,
+    );
+    expect(on.level).toBe(first.move);
+    expect(on.done).toBeGreaterThanOrEqual(first.blockKeys);
+
+    // paused again, then Drop Half-Built Move (asked first): the search
+    // kept, the line and the note gone, the move made again at Continue
+    const second = await pauseKeeping(r);
+    await menu(page, 'cacheFiles');
+    await files.locator('.cf-row', { hasText: 'sliding' }).click();
+    await files.locator('[data-act="dropHalf"]').click();
+    const ask = page.locator('#cacheDropHalf');
+    await expect(ask.locator('h3')).toHaveText('Drop the Half-Built Move?');
+    await expect(ask.locator('[data-x="cancel"]')).toBeFocused();
+    await ask.locator('[data-x="drop"]').click();
+    await expect(files.locator('[data-part="half"]')).toHaveCount(0);
+    await expect(files.locator('.cf-row', { hasText: 'sliding' })).toHaveCount(1);
+    expect((await halfBuiltOf(r)).half).toBeNull();
+    await files.locator('[data-x="close"]').click();
+    await expect(page.locator('#slvDetails')).not.toContainText('work so far is kept');
+    expect((await searched(r)).depth).toBe(second.move - 1);
+    await runButton(page, 'continue');
+    await moveWhere(page, `move ${String(second.move)} made again`, (x) => x.level >= second.move);
+  } finally {
+    await finish(r);
+  }
+});
+
+test('a Continue whose half-built move has not the room: Cache Disk Full offers Drop the Half-Built Move and Continue, which drops it and carries the search on', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(2, undefined, { keepWork: true });
+  const page = r.page;
+  try {
+    const { move } = await pauseKeeping(r);
+    // the disk the search may take lowered below what its moves take: the
+    // Continue stops for the disk before the move, the work kept
+    await engineCall(page, 'settings.set', { slideDiskGB: 1e-6 });
+    await runButton(page, 'continue');
+    const full = page.locator('#diskFull');
+    await expect(full.locator('h3')).toHaveText('Cache Disk Full', { timeout: 120_000 });
+    await expect(full).toContainText(`The pause kept move ${String(move)}’s work so far (`);
+    const drop = full.locator('[data-x="dropHalfBuilt"]');
+    await expect(drop).toHaveText(/^Drop the Half-Built Move \(.+\) and Continue$/);
+    await expect(drop).toBeEnabled();
+    expect((await halfBuiltOf(r)).half?.move).toBe(move);
+    // the room back, then the drop: the move made again from its start
+    await engineCall(page, 'settings.set', { slideDiskGB: 0 });
+    await drop.click();
+    await expect(full).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    expect((await halfBuiltOf(r)).half).toBeNull();
+    await moveWhere(page, `move ${String(move)} made again`, (x) => x.level >= move);
+    const dropped = readCallLog(r.log).filter((c) => c.method === 'sliding.dropHalfBuilt');
+    expect(dropped).toHaveLength(1);
   } finally {
     await finish(r);
   }

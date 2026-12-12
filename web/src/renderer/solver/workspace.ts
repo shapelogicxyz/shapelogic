@@ -343,6 +343,12 @@ export class SolverWorkspace {
    * at; null until it is read.
    */
   private relaxedRead: { problem: string; revision: number; relaxed: boolean } | null = null;
+  /**
+   * The half-built move of the shown problem's paused sliding search (what
+   * its pause kept of the move it cut short: sliding.halfBuilt of its
+   * folders), by problem; null with none, or not read.
+   */
+  private halfBuiltRead: { problem: string; move: number; bytes: number } | null = null;
   /** The progress that last told the saved search is taken up, and when it came (`pickingUpMs`). */
   private pickSeen: { progress: SolveProgress; at: number } | null = null;
   private pickTimer: number | null = null;
@@ -1328,6 +1334,16 @@ export class SolverWorkspace {
   }
 
   /**
+   * The shown sliding problem's half-built move while its solve is paused
+   * (the paused note: "Move 179's work so far is kept: 23 GB"); null with
+   * none.
+   */
+  get slideHalfBuilt(): { move: number; bytes: number } | null {
+    const h = this.halfBuiltRead;
+    return h !== null && h.problem === this.current && this.sliding ? h : null;
+  }
+
+  /**
    * How the shown sliding problem's search is stored, as the Details line
    * and the Performance Analysis say it (SlideStorage): only its newest
    * moves, from which move (the switch this page launched, or the engine's
@@ -1537,6 +1553,7 @@ export class SolverWorkspace {
       this.continueStartsOver = false;
       this.inseparables.clear();
       this.analysisRun = null;
+      this.halfBuiltRead = null;
       this.launched.clear();
       this.aborted.clear();
       this.tiltTab = null;
@@ -1615,6 +1632,9 @@ export class SolverWorkspace {
           this.continueStartsOver = st.continueStartsOver;
           if (changed) {
             this.render();
+          }
+          if (this.sliding) {
+            this.readHalfBuilt(id);
           }
         },
         (err: unknown) => {
@@ -1718,6 +1738,7 @@ export class SolverWorkspace {
     }
     if (d !== null && this.sliding) {
       this.readRelaxed(d.id, revision);
+      this.readHalfBuilt(d.id);
     }
     const left = byId('leftS');
     left.dataset.problem = this.current ?? '';
@@ -2096,6 +2117,46 @@ export class SolverWorkspace {
         // (not read: the box stays as it is, the engine refuses what does not apply)
       },
     );
+  }
+
+  /**
+   * Reads the half-built move of a sliding problem's paused search (its
+   * folders, solve.searchFolders, each asked sliding.halfBuilt: the first
+   * that has one), for the paused note; not while a run of it is under way
+   * or with no solve paused (none then). The card is drawn again when it
+   * changed.
+   */
+  private readHalfBuilt(problem: string): void {
+    const paused =
+      this.store.snapshot?.problems.find((q) => q.id === problem)?.state === 'solving' &&
+      !isActive(this.stateOf(problem));
+    const show = (h: { move: number; bytes: number } | null): void => {
+      if (problem !== this.current) {
+        return;
+      }
+      const was = this.slideHalfBuilt;
+      this.halfBuiltRead = h === null ? null : { problem, move: h.move, bytes: h.bytes };
+      if (was?.move !== h?.move || was?.bytes !== h?.bytes) {
+        this.render();
+      }
+    };
+    if (!paused) {
+      show(null);
+      return;
+    }
+    const engine = this.store.engine;
+    void (async () => {
+      const { folders } = await engine.call('solve.searchFolders', { problem });
+      for (const folder of folders) {
+        const { halfBuilt } = await engine.call('sliding.halfBuilt', { folder });
+        if (halfBuilt !== null) {
+          return halfBuilt;
+        }
+      }
+      return null;
+    })().then(show, () => {
+      // (not read: no note; Continue tells the engine's own word)
+    });
   }
 
   /** Keep at most / keep every n-th (not stored, as the original's). */

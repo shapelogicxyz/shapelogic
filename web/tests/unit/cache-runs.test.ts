@@ -22,11 +22,21 @@ import {
   abortAndDelete,
   askEngines,
   CacheRuns,
+  dropHalfBuilt,
+  HalfBuiltCache,
+  halfBuiltAsked,
   inUseOf,
+  PAUSE_FIRST,
   runId,
   withRuns,
 } from '../../src/main/cache-runs.ts';
-import type { AbortDelete, AskOutcome, EngineAsk, RunUse } from '../../src/main/cache-runs.ts';
+import type {
+  AbortDelete,
+  AskOutcome,
+  DropHalfBuilt,
+  EngineAsk,
+  RunUse,
+} from '../../src/main/cache-runs.ts';
 import { CLOSING, IN_USE, UNANSWERED } from '../../src/main/search-folders.ts';
 
 afterEach(() => {
@@ -640,5 +650,127 @@ describe('Abort and Delete', () => {
     const res = await abortAndDelete('sliding:slide-z', t.h);
     expect(t.calls).toEqual(['remove sliding:slide-z']);
     expect(res.ok).toBe(true);
+  });
+});
+
+describe('the half-built move of a paused search (D.8)', () => {
+  const half = (folder: string, move = 179, bytes = 23e9) => ({ folder, move, bytes });
+
+  it('asks an engine per search folder of the paused sliding searches, and asks again only what changed', async () => {
+    const asked: string[] = [];
+    const ask = (folder: string) => {
+      asked.push(folder);
+      return Promise.resolve(folder.endsWith('slide-a') ? half(folder) : null);
+    };
+    const cache = new HalfBuiltCache();
+    const items = [
+      item('a', ['/c/sliding/slide-a', '/c/other/levels-a']),
+      item('b', ['/c/sliding/slide-b']),
+      // a running search, one a run holds, a stacking search, the rescue copy: never asked
+      item('r', ['/c/sliding/slide-r'], {
+        state: 'solving',
+        run: {
+          window: 1,
+          here: true,
+          problem: 'p1',
+          puzzle: 'F',
+          problemName: 'Main',
+          starting: false,
+          since: 1,
+          usedMs: 0,
+          moves: 0,
+          doing: '',
+        },
+      }),
+      item('h', ['/c/sliding/slide-h'], {
+        state: 'kept',
+        heldBy: {
+          window: 1,
+          here: true,
+          problem: 'p1',
+          puzzle: 'F',
+          problemName: 'Main',
+          starting: false,
+          since: 1,
+          usedMs: 0,
+          moves: 0,
+          doing: '',
+        },
+      }),
+      item('s', ['/c/stacking/x'], { kind: 'stacking' }),
+    ];
+    const out = await cache.with(items, ask);
+    // (a folder not named as a search's is not asked: the engine takes only those)
+    expect(asked).toEqual(['/c/sliding/slide-a', '/c/sliding/slide-b']);
+    expect(out.find((i) => i.id === 'a')?.halfBuilt).toEqual([half('/c/sliding/slide-a')]);
+    expect(out.find((i) => i.id === 'b')?.halfBuilt).toBeUndefined();
+    expect(out.find((i) => i.id === 'r')?.halfBuilt).toBeUndefined();
+    expect(items.filter(halfBuiltAsked).map((i) => i.id)).toEqual(['a', 'b']);
+    // the next update: nothing changed, nothing asked
+    asked.length = 0;
+    const again = await cache.with(items, ask);
+    expect(asked).toEqual([]);
+    expect(again.find((i) => i.id === 'a')?.halfBuilt).toEqual([half('/c/sliding/slide-a')]);
+    // the item written since, or its folder forgotten after a drop: asked again
+    await cache.with([item('a', ['/c/sliding/slide-a'], { modified: 99 })], ask);
+    expect(asked).toEqual(['/c/sliding/slide-a']);
+    cache.forget(['/c/sliding/slide-a']);
+    await cache.with([item('a', ['/c/sliding/slide-a'], { modified: 99 })], ask);
+    expect(asked).toEqual(['/c/sliding/slide-a', '/c/sliding/slide-a']);
+    // an engine that does not answer: none
+    const failed = await new HalfBuiltCache().with([item('a', ['/c/sliding/slide-a'])], () =>
+      Promise.reject(new Error('no engine')),
+    );
+    expect(failed[0]?.halfBuilt).toBeUndefined();
+  });
+
+  it('drops it by an engine, the search kept, refused while a solve runs', async () => {
+    const paused = item('a', ['/c/sliding/slide-a'], { halfBuilt: [half('/c/sliding/slide-a')] });
+    const dropped: string[] = [];
+    const relisted: (readonly string[])[] = [];
+    const h = (items: CacheItem[], drop?: (f: string) => Promise<void>): DropHalfBuilt => ({
+      list: () => Promise.resolve(items),
+      drop:
+        drop ??
+        ((f) => {
+          dropped.push(f);
+          return Promise.resolve();
+        }),
+      relist: (folders) => {
+        relisted.push(folders);
+        return Promise.resolve([{ ...paused, halfBuilt: undefined }] as CacheItem[]);
+      },
+    });
+    const r = await dropHalfBuilt('a', h([paused]));
+    expect(dropped).toEqual(['/c/sliding/slide-a']);
+    expect(relisted).toEqual([['/c/sliding/slide-a']]);
+    expect(r).toMatchObject({ ok: true });
+    // gone meanwhile
+    expect(await dropHalfBuilt('x', h([paused]))).toMatchObject({ ok: false });
+    // a running search's item: pause first, nothing asked
+    dropped.length = 0;
+    const solving = { ...paused, state: 'solving' as const, run: null };
+    expect(await dropHalfBuilt('a', h([{ ...solving, state: 'pausing' }]))).toEqual({
+      ok: false,
+      error: PAUSE_FIRST,
+    });
+    expect(dropped).toEqual([]);
+    // the engine refuses (a solve of the problem runs elsewhere): pause first
+    const refused = Object.assign(new Error('busy'), { errc: 'invalid_state' });
+    expect(
+      await dropHalfBuilt(
+        'a',
+        h([paused], () => Promise.reject(refused)),
+      ),
+    ).toEqual({
+      ok: false,
+      error: PAUSE_FIRST,
+    });
+    expect(
+      await dropHalfBuilt(
+        'a',
+        h([paused], () => Promise.reject(new Error('disk on fire'))),
+      ),
+    ).toEqual({ ok: false, error: 'disk on fire' });
   });
 });

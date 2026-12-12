@@ -21,7 +21,7 @@ import {
   switchText,
   switchTitle,
 } from '../../../src/renderer/solver/switch-offer.ts';
-import type { SwitchOffer } from '../../../src/renderer/solver/switch-offer.ts';
+import type { HalfBuiltAdvice, SwitchOffer } from '../../../src/renderer/solver/switch-offer.ts';
 
 /** Free Disk and Continue with room beside the saved search (nothing cut). */
 const room = (o: Partial<SlideFreeDisk> = {}): SlideFreeDisk => ({
@@ -351,6 +351,90 @@ describe('Continue as the Relaxed Puzzle?', () => {
     );
     expect(details(o, 'freeDiskRelaxed')).toBe(
       `Its saved search can’t be carried on as the relaxed puzzle: ${why}. To search as the relaxed puzzle instead, Abort, then Solve.`,
+    );
+  });
+});
+
+describe('the half-built move at Continue (SLIDE-PAUSE-KEEP-WORK-PLAN D.8)', () => {
+  /** Move 179's work a pause kept: 23 GB, 1 h 10 min; `room` where Continue stopped before it. */
+  const half = (
+    r: Partial<NonNullable<HalfBuiltAdvice['room']>> | null = null,
+  ): HalfBuiltAdvice => ({
+    folder: '/cache/slide-1',
+    move: 179,
+    end: 'start',
+    bytes: 23e9,
+    passes: 1,
+    passesDone: 0,
+    blockKeys: 5,
+    levelKeys: 10,
+    share: 0.5,
+    workMs: 70 * 60_000,
+    room:
+      r === null
+        ? null
+        : {
+            fits: false,
+            byLimit: false,
+            dropMakesRoom: true,
+            needBytes: 40e9,
+            freeBytes: 30e9,
+            ...r,
+          },
+  });
+  const atContinue = (h: HalfBuiltAdvice, o: Partial<SwitchOffer> = {}): SwitchOffer => ({
+    ...atNote(stop(), { at: 'continue', halfBuilt: h }),
+    ...o,
+  });
+
+  it('offers Drop the Half-Built Move and Continue where it does not fit, the default where dropping makes the room', () => {
+    const o = atContinue(half({}));
+    expect(keys(o)).toEqual(['freeDisk', 'freeDiskRelaxed', 'dropHalfBuilt', 'plain', 'cancel']);
+    expect(switchDefault(o)).toBe('dropHalfBuilt');
+    expect(button(o, 'dropHalfBuilt')).toMatchObject({
+      label: 'Drop the Half-Built Move (23.0 GB) and Continue',
+      kind: 'pri',
+      default: true,
+    });
+    expect(details(o, 'dropHalfBuilt')).toContain('That move then fits.');
+    expect(switchText(o)).toContain(
+      'The pause kept move 179’s work so far (1 h 10 min, 23.0 GB), but the rest of that move has not the room beside it: about 40.0 GB needed, 30.0 GB there. Dropping it makes the room',
+    );
+    // at the note too
+    expect(keys({ ...o, at: 'note' })).toContain('dropHalfBuilt');
+    // dropping does not make the room: offered, not the default
+    const no = atContinue(half({ dropMakesRoom: false, byLimit: true }));
+    expect(keys(no)).toContain('dropHalfBuilt');
+    expect(switchDefault(no)).toBe('freeDisk');
+    expect(switchText(no)).toContain('Dropping it does not make the room either, as the moves');
+    // offered with nothing else to offer
+    const alone = atContinue(half({}), { keep: null, relaxed: null });
+    expect(keys(alone)).toEqual(['dropHalfBuilt', 'plain', 'cancel']);
+  });
+
+  it('offers no drop where the move fits or no stop came before it, and says a switch drops it', () => {
+    const fits = atContinue(half({ fits: true }));
+    expect(keys(fits)).not.toContain('dropHalfBuilt');
+    const none = atContinue(half(null));
+    expect(keys(none)).not.toContain('dropHalfBuilt');
+    expect(switchText(none)).toContain(
+      'The pause kept move 179’s work so far (1 h 10 min, 23.0 GB): Continue goes on with it, while a switch drops it and makes that move again.',
+    );
+    // at Continue as the relaxed puzzle, the same words; never a drop button
+    const type: SwitchOffer = {
+      at: 'type',
+      stop: null,
+      keep: null,
+      relaxed: room(),
+      move: 140,
+      from: 'full',
+      halfBuilt: half({}),
+    };
+    expect(switchText(type)).toContain('while a switch drops it and makes that move again');
+    expect(keys(type)).not.toContain('dropHalfBuilt');
+    // the work's time not known (a file saved by an earlier version)
+    expect(switchText(atContinue({ ...half(null), workMs: null }))).toContain(
+      'The pause kept move 179’s work so far (23.0 GB)',
     );
   });
 });

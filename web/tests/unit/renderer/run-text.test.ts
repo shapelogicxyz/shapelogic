@@ -14,8 +14,10 @@ import {
   counts,
   details,
   emptyText,
+  halfBuiltNote,
   savingFor,
   statusLine,
+  stopDetails,
   tagHtml,
 } from '../../../src/renderer/solver/run-text.ts';
 import type { RunView } from '../../../src/renderer/solver/run-text.ts';
@@ -62,6 +64,7 @@ function view(o: Partial<Mutable<RunView>> = {}): RunView {
     slidePhase: null,
     slideHalf: null,
     slideStorage: null,
+    slideHalfBuilt: null,
     previewShown: false,
     sel: -1,
     pager: null,
@@ -339,6 +342,7 @@ describe('run-text', () => {
       runningMs: 94 * MIN,
       cut: true,
       lostMs: 94 * MIN,
+      kept: null,
       leftMs: 24 * MIN,
       leftFrom: 'progress' as const,
       done: 500,
@@ -402,6 +406,7 @@ describe('run-text', () => {
       runningMs: 60_000,
       cut: true,
       lostMs: 60_000,
+      kept: null,
       leftMs: null,
       leftFrom: null,
       done: 0,
@@ -489,6 +494,81 @@ describe('run-text', () => {
         }),
       ),
     ).toContain('Aborting: move 179 is cut short; nothing is saved.');
+  });
+
+  it('says a stop saves the work of the move it cuts where the pause keeps it (D.8)', () => {
+    const move = {
+      level: 179,
+      made: false,
+      runningMs: 92 * 60_000,
+      cut: true,
+      lostMs: 2000,
+      kept: { workMs: 92 * 60_000, bytes: 23e9 },
+      leftMs: null,
+      leftFrom: null,
+      done: 0,
+      total: 0,
+      part: 1,
+      parts: 1,
+    };
+    const stop: NonNullable<SolveProgress['slideStop']> = {
+      saving: false,
+      doneBytes: 0,
+      totalBytes: 0,
+      flushing: true,
+      flushDoneBytes: 1e9,
+      flushTotalBytes: 23e9,
+      move: 179,
+      dropped: false,
+    };
+    const g = (s: Partial<typeof stop>) =>
+      ({ stopKind: 'pause' as const, slideStop: { ...stop, ...s }, panexSearch: false }) as const;
+    const last = { slideMove: move, slidePhase: null };
+    expect(stopDetails(g({}), 'sliding', false, last)).toBe(
+      'Pausing: saving move 179’s work so far, 23.0 GB, for Continue.',
+    );
+    expect(stopDetails(g({}), 'sliding', true, last)).toBe(
+      'Saving move 179’s work so far, 23.0 GB; then the search is saved to disk and carries on with it.',
+    );
+    // the save, with the move's work named beside it
+    expect(
+      stopDetails(
+        g({ flushing: false, saving: true, doneBytes: 1e9, totalBytes: 2e9 }),
+        'sliding',
+        false,
+        last,
+      ),
+    ).toBe(
+      'Pausing: saving the search to disk with move 179’s work so far for Continue, 1.0 GB of 2.0 GB written.',
+    );
+    // Drop This Move: searched again
+    expect(stopDetails(g({ dropped: true, move: null }), 'sliding', false, last)).toBe(
+      'Pausing: move 179 is cut short (searched again at Continue); then the search is saved to disk for Continue.',
+    );
+  });
+
+  it('says what a paused sliding solve’s pause kept of the move it cut short (D.8)', () => {
+    const paused = summary({ state: 'solving', searched: 5_000, searchDepth: 178 });
+    const v = (h: { move: number; bytes: number } | null): RunView =>
+      view({ sliding: true, family: 'sliding', problem: paused, slideHalfBuilt: h });
+    expect(details(v({ move: 179, bytes: 23e9 }))).toBe(
+      '178 moves deep. Scanned 5,000 arrangements. Move 179’s work so far is kept: 23.0 GB.',
+    );
+    expect(details(v(null))).toBe('178 moves deep. Scanned 5,000 arrangements.');
+    expect(halfBuiltNote({ move: 1204, bytes: 320e6 })).toBe(
+      'Move 1,204’s work so far is kept: 320 MB.',
+    );
+    // a solve that is through says nothing of it
+    expect(
+      details(
+        view({
+          sliding: true,
+          family: 'sliding',
+          problem: summary({ state: 'solved', searched: 5_000, searchDepth: 178 }),
+          slideHalfBuilt: { move: 179, bytes: 23e9 },
+        }),
+      ),
+    ).not.toContain('kept');
   });
 
   it('draws the tag and the empty scene', () => {

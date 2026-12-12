@@ -17,7 +17,9 @@
 // they write (cache-files.ts's WalkCache). An item a running solve uses is
 // deleted by Abort and Delete: its window asked to abort that very run,
 // its end waited for within the engine's grace; and before any search's
-// files go, the engines are asked again what their runs use.
+// files go, the engines are asked again what their runs use. A paused
+// sliding search's half-built move is asked of the asking window's engine
+// (sliding.halfBuilt) and dropped by it (Drop Half-Built Move).
 
 import { resolve } from 'node:path';
 
@@ -30,13 +32,13 @@ import {
   isCacheLink,
   isCacheRuns,
 } from '../../engine/app-bridge.ts';
-import type { CacheDeleteResult, CacheItem } from '../../engine/app-bridge.ts';
+import type { CacheDeleteResult, CacheHalfBuilt, CacheItem } from '../../engine/app-bridge.ts';
 import type { CacheFolderManager } from '../cache-folder.ts';
 import type { OffloadFolderManager } from '../offload-folder.ts';
 import { diskUse } from '../offload-folder.ts';
 import { deleteItem, listItems, WalkCache } from '../cache-files.ts';
 import type { CacheLinks } from '../cache-files.ts';
-import { abortAndDelete, inUseOf, withRuns } from '../cache-runs.ts';
+import { abortAndDelete, dropHalfBuilt, HalfBuiltCache, inUseOf, withRuns } from '../cache-runs.ts';
 import type { CacheRuns, RunUse } from '../cache-runs.ts';
 import { STOP_GRACE_MS } from '../engine-host.ts';
 import type { PathGrants } from '../path-grants.ts';
@@ -60,6 +62,14 @@ export interface CacheIpc {
   cacheRuns: CacheRuns;
   /** What the windows' running solves use now, asked of their engines (cache-runs.ts's askEngines): each listing's, and a delete's last check. */
   engineUse(): Promise<RunUse>;
+  /**
+   * A window's engine's answers of a saved search's folder in the cache
+   * folder: its half-built move (sliding.halfBuilt; null with none, or no
+   * engine running), and the drop (sliding.dropHalfBuilt, its errors
+   * thrown).
+   */
+  halfBuilt(window: number, folder: string): Promise<CacheHalfBuilt | null>;
+  dropHalfBuilt(window: number, folder: string): Promise<void>;
   /** A window's renderer by its id (its web contents' id), or null when it is gone. */
   contents(window: number): Pick<WebContents, 'send'> | null;
   /** Show Solve: a window brought forward (not in the tests' background mode). */
@@ -124,6 +134,7 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
 
   // the cache manager: the renderer names an item by its id, never a path
   const walks = new WalkCache();
+  const halves = new HalfBuiltCache();
   /** The folders the engines named in use at the last listing: walked again at the next. */
   let named = new Set<string>();
   const hot = (): Set<string> => new Set([...h.cacheRuns.folders(), ...named]);
@@ -140,9 +151,13 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
    * The engines are asked once the folders were read, so a folder a run
    * made before then is named by its engine.
    */
-  const listFor = async (asker: number, fresh: boolean): Promise<CacheItem[]> => {
+  const listFor = async (
+    asker: number,
+    fresh: boolean,
+    also: readonly string[] = [],
+  ): Promise<CacheItem[]> => {
     await h.cache.start();
-    const w = walks.walks(fresh, hot());
+    const w = walks.walks(fresh, new Set([...hot(), ...also.map((f) => resolve(f))]));
     const items = await listItems(
       h.cache.folders,
       h.rescue.all(),
@@ -153,7 +168,7 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
     w.done();
     const use = await h.engineUse();
     remember(use);
-    return shown(items, asker, use);
+    return halves.with(shown(items, asker, use), (folder) => h.halfBuilt(asker, folder));
   };
   /** Deletes an item no running solve uses, the engines asked just before (the list after it marked by that answer). */
   const removeFor = async (asker: number, id: string): Promise<CacheDeleteResult> => {
@@ -174,7 +189,8 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
       return r;
     }
     // (the rescue copy's delete asks no engine: they are asked for the list)
-    return { ok: true, items: shown(r.items, asker, asked.use ?? (await h.engineUse())) };
+    const items = shown(r.items, asker, asked.use ?? (await h.engineUse()));
+    return { ok: true, items: await halves.with(items, (folder) => h.halfBuilt(asker, folder)) };
   };
   let startListed = false;
   r.handle('sl:cache-items', null, (e) => listFor(e.sender.id, true));
@@ -191,6 +207,20 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
   r.handle('sl:cache-delete', null, (e, _win, id) =>
     typeof id === 'string' ? removeFor(e.sender.id, id) : { ok: false, error: 'unknown item' },
   );
+  r.handle('sl:cache-drop-half-built', null, (e, _win, id) => {
+    if (typeof id !== 'string') {
+      return { ok: false, error: 'unknown item' };
+    }
+    const asker = e.sender.id;
+    return dropHalfBuilt(id, {
+      list: () => listFor(asker, false),
+      drop: (folder) => h.dropHalfBuilt(asker, folder),
+      relist: (folders) => {
+        halves.forget(folders);
+        return listFor(asker, false, folders);
+      },
+    });
+  });
   r.handle('sl:cache-abort-delete', null, (e, _win, id) => {
     if (typeof id !== 'string') {
       return { ok: false, error: 'unknown item' };

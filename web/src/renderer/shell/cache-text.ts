@@ -5,13 +5,15 @@
 // an item's kind, size and last change, and the notice's list and tip; the
 // window's rows and details, every item's state in words (a running
 // search's apart at a glance: docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
-// F.2), its buttons and the question before a delete, which item stays
+// F.2), its buttons and the question before a delete, a paused search's
+// half-built move (D.8: its line under the size, Drop Half-Built Move and
+// its question), which item stays
 // selected as the list is updated, what is said when a run ends, and what
 // a run does now (its window tells it, solver/cache-links.ts). Free of the
 // DOM (its own escape, as log-rows.ts), so the unit tests drive it.
 
 import type { SolveProgress } from '../../engine/api.generated.ts';
-import type { CacheItem, CacheItemState } from '../../engine/app-bridge.ts';
+import type { CacheHalfBuilt, CacheItem, CacheItemState } from '../../engine/app-bridge.ts';
 import { durationText } from '../solver/performance.ts';
 
 /** Text as HTML: dom.ts's `esc`, which needs the DOM's types. */
@@ -288,7 +290,7 @@ export function totalHtml(items: readonly CacheItem[]): string {
 
 /** A button of the details: what it does, its name and tip, and whether it is off. */
 export interface DetailButton {
-  act: 'open' | 'show' | 'delete';
+  act: 'open' | 'show' | 'delete' | 'dropHalf';
   label: string;
   tip: string;
   disabled: boolean;
@@ -379,7 +381,7 @@ export function detailButtons(item: CacheItem): DetailButton[] {
 }
 
 function buttonHtml(b: DetailButton): string {
-  return `<button class="btn ${b.act === 'delete' ? 'danger ' : ''}sm" data-act="${b.act}" title="${esc(b.tip)}"${b.disabled ? ' disabled' : ''}>${esc(b.label)}</button>`;
+  return `<button class="btn ${b.act === 'delete' || b.act === 'dropHalf' ? 'danger ' : ''}sm" data-act="${b.act}" title="${esc(b.tip)}"${b.disabled ? ' disabled' : ''}>${esc(b.label)}</button>`;
 }
 
 function puzzleHtml(item: CacheItem): string {
@@ -399,6 +401,40 @@ export function detailTitle(item: CacheItem): string {
   return item.run === null
     ? item.title
     : `${STATE_WORDS.solving.label}: ${item.run.puzzle}, ${item.run.problemName}`;
+}
+
+/**
+ * A paused search's half-built moves as the details' line under its size
+ * says them: "Move 179’s work so far, kept by its pause: 23 GB of it".
+ */
+export function halfBuiltText(half: readonly CacheHalfBuilt[]): string {
+  const bytes = half.reduce((a, h) => a + h.bytes, 0);
+  const moves = half.map((h) => h.move.toLocaleString('en-US'));
+  const which =
+    moves.length === 1
+      ? `Move ${moves[0] ?? ''}’s`
+      : `Moves ${moves.slice(0, -1).join(', ')} and ${moves.at(-1) ?? ''}’s`;
+  return `${which} work so far, kept by its pause: ${sizeText(bytes)} of it`;
+}
+
+/** Drop Half-Built Move: the paused search kept, the move made again at Continue. */
+const DROP_HALF: DetailButton = {
+  act: 'dropHalf',
+  label: 'Drop Half-Built Move',
+  tip: 'Delete the work the pause kept of the move it stopped in; the search is kept, and Continue makes that move again',
+  disabled: false,
+};
+
+/** Drop Half-Built Move's question: what goes and what stays. */
+export function dropHalfQuestion(item: CacheItem): { title: string; text: string } {
+  const half = item.halfBuilt ?? [];
+  const bytes = half.reduce((a, h) => a + h.bytes, 0);
+  const moves = half.map((h) => `move ${h.move.toLocaleString('en-US')}`);
+  const named = moves.length === 1 ? (moves[0] ?? '') : moves.join(' and ');
+  return {
+    title: 'Drop the Half-Built Move?',
+    text: `The pause kept the work of ${named} done so far, ${sizeText(bytes)}, beside “${item.title}”. Dropping it deletes that work from the disk, which cannot be undone: the search is kept, and Continue makes ${named} again from its start.`,
+  };
 }
 
 /** One row of the details' list, as a part. */
@@ -464,6 +500,12 @@ export function detailParts(
         : `${esc(run === null ? sizeText(item.bytes) : runSizeText(item, shown))}${bytes}`,
     ),
   );
+  const half = item.halfBuilt ?? [];
+  if (run === null && half.length > 0) {
+    rows.push(
+      row('half', 'Half-built move', `${esc(halfBuiltText(half))} ${buttonHtml(DROP_HALF)}`),
+    );
+  }
   rows.push(row('puzzle', 'Puzzle file', puzzleHtml(item)));
   if (item.kind === 'sliding' || item.kind === 'stacking') {
     rows.push(
