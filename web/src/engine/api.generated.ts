@@ -531,6 +531,66 @@ export interface CellsChanged {
 
 // ---- sliding.json: Sliding puzzles ----
 
+export interface FolderParam {
+  /**
+   * A saved search's folder right in the engine's slideFolder (slide-…), its full path, as
+   * solve.searchFolders gives it; another is refused (invalid_argument).
+   * @minLength 1
+   */
+  folder: string;
+}
+
+/**
+ * What a pause kept of the move it cut short (SLIDE-PAUSE-KEEP-WORK-PLAN, group D): the passes
+ * done of a move made in parts and the blocks done of the pass it halted, beside the saved state.
+ */
+export interface HalfBuilt {
+  /** The saved search's folder, as given. */
+  folder: string;
+  /**
+   * The move: the saved search's two ends' depths, and one (as SolveProgress.slideMove numbers
+   * it).
+   * @minimum 1
+   */
+  move: number;
+  /** The end whose newest level the move expands. */
+  end: 'start' | 'goal';
+  /**
+   * What it takes on the disk and dropping it frees: partial.bin and the files it names that no
+   * other name holds.
+   * @minimum 0
+   */
+  bytes: number;
+  /**
+   * The passes the move is made in (SlidingOptions.parts; 1: at once).
+   * @minimum 1
+   */
+  passes: number;
+  /**
+   * The finished passes kept.
+   * @minimum 0
+   */
+  passesDone: number;
+  /**
+   * Of the pass the pause halted, the arrangements of the level it had expanded (0: only finished
+   * passes kept).
+   * @minimum 0
+   */
+  blockKeys: number;
+  /**
+   * The arrangements of the level the move expands; each pass expands them all.
+   * @minimum 0
+   */
+  levelKeys: number;
+  /**
+   * The share of the move's expansion kept: (passesDone × levelKeys + blockKeys) / (passes ×
+   * levelKeys).
+   * @minimum 0
+   * @maximum 1
+   */
+  share: number;
+}
+
 /**
  * A position of a problem's pieces: for each piece of sliding.playStart's list, the lowest corner
  * of its cells on the board.
@@ -5747,8 +5807,104 @@ export interface Methods {
         /** @minItems 1 */
         differ: string[];
       } | null;
+      /**
+       * The half-built move of the saved search that solve.continue with these options carries on
+       * (savedAs other than none: the first of its starts' folders that has one): what a pause
+       * kept of the move it cut short, which Continue goes on from rather than making the move
+       * again (sliding.halfBuilt's fields, its folder among them). A switch at Continue (carryOn,
+       * Free Disk and Continue) drops it and makes the move again, as sliding.dropHalfBuilt does.
+       * workMs: the time the problem's runs spent on that move so far, the pause's save left out
+       * (null where the problem does not keep it, as a file saved by an earlier version). room:
+       * where the problem's last run stopped for the disk as it took the search up, before that
+       * move went on from what was kept (solve.status's slideDiskStop then: the folder and every
+       * file left as they were found), the move's room as the disk and the disk settings are now:
+       * fits, it goes on from what was kept; byLimit, held by the disk the search may take
+       * (slideDiskGB, slideDiskPercent: its levels take more than that without what is kept, so
+       * dropping it does not help); dropMakesRoom, it has not the room, but made again from its
+       * start, what is kept dropped, in the most passes it may be made in (SlidingOptions.parts,
+       * else up to 8 where parts are left to the disk), it has (never with parts asked for that
+       * are those it was cut in, nor byLimit); needBytes and freeBytes: what the rest of the move
+       * needs (with the free space, the reserve and what memory holds besides) and the room there
+       * is, as slideDiskStop has them. Null where no such stop came: nothing reckoned yet, and
+       * solve.continue reckons it before the move goes on, stopping for the disk where it does not
+       * fit. Null with nothing kept, savedAs none, and while the problem's run is active.
+       */
+      halfBuilt: {
+        folder: string;
+        /** @minimum 1 */
+        move: number;
+        end: 'start' | 'goal';
+        /** @minimum 0 */
+        bytes: number;
+        /** @minimum 1 */
+        passes: number;
+        /** @minimum 0 */
+        passesDone: number;
+        /** @minimum 0 */
+        blockKeys: number;
+        /** @minimum 0 */
+        levelKeys: number;
+        /**
+         * @minimum 0
+         * @maximum 1
+         */
+        share: number;
+        /** @minimum 0 */
+        workMs: number | null;
+        room: {
+          fits: boolean;
+          byLimit: boolean;
+          dropMakesRoom: boolean;
+          /** @minimum 0 */
+          needBytes: number;
+          /** @minimum 0 */
+          freeBytes: number;
+        } | null;
+      } | null;
     };
     errors: 'not_found' | 'unsupported' | 'invalid_argument';
+  };
+  /**
+   * The half-built move of the saved search in a folder of slideFolder (a folder
+   * solve.searchFolders names, or any search's folder there, as View ▸ Manage Cache and Autosave
+   * Files lists them): what a pause kept of the move it cut short beside the saved state
+   * (partial.bin and the runs and parts it names), which solve.continue goes on from rather than
+   * making the move again, as a run would take it up (of the state beside it, every file it names
+   * there; what a run would drop is not told). The engine reads the folder for the app, which
+   * never reads partial.bin itself. Changes nothing.
+   * (sliding.json)
+   */
+  'sliding.halfBuilt': {
+    params: FolderParam;
+    result: {
+      /** Null where nothing is kept there. */
+      halfBuilt: HalfBuilt | null;
+    };
+    errors: 'invalid_argument';
+  };
+  /**
+   * Drops the half-built move of the saved search in a folder of slideFolder (sliding.halfBuilt):
+   * partial.bin, then the runs and parts it names that the state does not. The saved search stays
+   * as it is, and solve.continue makes the move again from its start. For a paused solve of the
+   * open document and for a search only in the cache folder alike. Refused (invalid_state, pause
+   * first) while a solve of the search's problem runs, in this engine or another: it holds the
+   * problem's lock (decision 0035), which the call takes while it drops. Nothing kept there:
+   * dropped false, nothing changed.
+   * (sliding.json)
+   */
+  'sliding.dropHalfBuilt': {
+    params: FolderParam;
+    result: {
+      /** A half-built move was there and is gone. */
+      dropped: boolean;
+      /**
+       * What it freed on the disk (its bytes, as sliding.halfBuilt told them); 0 when nothing was
+       * dropped.
+       * @minimum 0
+       */
+      freedBytes: number;
+    };
+    errors: 'invalid_argument' | 'invalid_state' | 'io_error';
   };
   /**
    * How a game of a problem played by hand starts (decision 0039): its board, its pieces where its
@@ -7446,7 +7602,9 @@ export const METHOD_NAMES = [
   'sliding.clear',
   'sliding.clearAt',
   'sliding.clone',
+  'sliding.dropHalfBuilt',
   'sliding.gridAdvice',
+  'sliding.halfBuilt',
   'sliding.place',
   'sliding.playPush',
   'sliding.playReach',

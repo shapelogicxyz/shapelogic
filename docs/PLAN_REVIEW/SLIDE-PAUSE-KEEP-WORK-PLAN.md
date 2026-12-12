@@ -245,7 +245,7 @@ nothing overall).
 
 ## Status
 
-Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P, C, D.1.
+Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P, C, D.1 to D.6.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
@@ -255,7 +255,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
 - [x] Group P: picking up beside the first expansion — Fable 5.2, high. Done 2026-12-11: `restoreVisited` hands the level that waited back as the end's `pending`, merged beside the first move; a Continue of Board 1 at 130 moves to the end of move 131 took 37.9 s where it took 45.2 s (the pickup 0.1 s, was 7.8 s)
 - [x] Group C: a checkpoint per part — Opus 5.5, high. Done 2026-12-11: a pause in pass k > 0 of a move made in parts keeps the passes done beside `state.bin` (the parts and `partial.bin`, signature `BTSLPT01`), and Continue goes on from pass k in the saved cuts; a sidecar that does not fit is dropped and the move made again; a move in 3 parts to 94 moves of Board 1 took 55.8 s before and after
-- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4. D.3 done 2026-12-11: the stop's save keeps those runs as files and names them, with the first arrangement not expanded, in `partial.bin` (version 02, signature `BTSLPT02`; version 01 still read), written after `state.bin`; Continue reads and checks it, keeps its files from the leftover sweep, and until D.4 lets the blocks go and makes the pass again (C's parts are taken up as before); a sidecar that does not fit is dropped with its runs and a Warning, and an older build sweeps both and makes the move again. D.4 done 2026-12-11: Continue goes on from the first arrangement the pause had not expanded, what the ones before it reached going to the pass's merges and counted once; `partial.bin` stays until that expansion has ended, so a run killed in the move that goes on loses nothing more, and a pause in the same pass again keeps both; on Board 1 a move paused 15 s in was finished in 15.1 s where making it again took 31.3 s, and one paused 25 s in in 6.5 s for 32.2 s, a search never paused no slower. D.5 done 2026-12-11: every switch at Continue drops the sidecar and its runs once it has its room and makes the move again, its room checks counting them as freed (a switch that keeps the saved search leaves them to it, one refused changes nothing); a level file that is not the same, an earlier version's files and a sidecar that does not fit drop it; another `--slide-parts`, storage or compression goes on from it
+- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4. D.3 done 2026-12-11: the stop's save keeps those runs as files and names them, with the first arrangement not expanded, in `partial.bin` (version 02, signature `BTSLPT02`; version 01 still read), written after `state.bin`; Continue reads and checks it, keeps its files from the leftover sweep, and until D.4 lets the blocks go and makes the pass again (C's parts are taken up as before); a sidecar that does not fit is dropped with its runs and a Warning, and an older build sweeps both and makes the move again. D.4 done 2026-12-11: Continue goes on from the first arrangement the pause had not expanded, what the ones before it reached going to the pass's merges and counted once; `partial.bin` stays until that expansion has ended, so a run killed in the move that goes on loses nothing more, and a pause in the same pass again keeps both; on Board 1 a move paused 15 s in was finished in 15.1 s where making it again took 31.3 s, and one paused 25 s in in 6.5 s for 32.2 s, a search never paused no slower. D.5 done 2026-12-11: every switch at Continue drops the sidecar and its runs once it has its room and makes the move again, its room checks counting them as freed (a switch that keeps the saved search leaves them to it, one refused changes nothing); a level file that is not the same, an earlier version's files and a sidecar that does not fit drop it; another `--slide-parts`, storage or compression goes on from it. D.6 done 2026-12-11: a Continue whose half-built move has not the room (the free disk, or the budget without its kept runs) stops for the disk before the move, the folder as it was found, and says whether dropping the move makes the room (`SlideDiskStop::halfBuilt`); the move is told (`sliding.resumeAdvice`'s `halfBuilt`, `sliding.halfBuilt` by folder) and dropped (`sliding.dropHalfBuilt`, refused while a solve of it runs); the save's fallback without the kept work and a write failure in the move are tested; a search never paused no slower
 - [ ] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage E: decision record, docs, guide — Opus 5.5, medium
 
@@ -1771,6 +1771,148 @@ Decided:
 - The engine gives both through `sliding.resumeAdvice` (the half-built
   move: bytes, move, the work's time) and one method that drops it (its
   schema, contract call, API docs).
+
+**D.6 done (2026-12-11).** *What was built* (core and engine; the app's
+buttons and words are D.8's).
+- *The stop's save.* It already tried with the kept runs first and fell
+  back to the save without them (C's and D.3's `run`), and a write that
+  fails in a move already kept nothing of it; both are tested now. The
+  fallback is told to the tests (`SlideKeptStep::Unsaved`, before the
+  work goes): a folder in the way of the state's temporary file makes the
+  first save fail, the second writes the state alone, and the next run
+  makes the move again to the end a search never paused comes to. A write
+  that fails in a move carried on (`failWriteAt`) leaves no sidecar and no
+  runs, and the move is made again.
+- *The room at Continue.* `LevelSearch::halfBuiltHasRoom`, once the saved
+  search's disk is chosen (`setDiskBudget`) and before the move goes on:
+  the move's need as the disk check before it reckoned it
+  (`nextLevelNeed`, in the passes it was cut in), less the kept runs,
+  which are on the disk and in the search's count already
+  (`store_.adopt`). The budget holds the levels without the runs, as it
+  held them before the move began (over it: a stop by the limit); the
+  free disk must hold the reserve, the memory and the move's rest. Without
+  the room the run stops for the disk before the move
+  (`Resumed::NoRoom`): nothing is written, `state.bin`, `partial.bin` and
+  every file they name are as they were found, the outcome `Disk`, saved,
+  not resumed, the Warning "The disk is nearly full: move N, whose work
+  so far takes …, needs about … more in … to go on, and the disk has …
+  free. [Made again from its start, its work so far dropped, the move has
+  the room.] The search is saved in …, 8 + 8 moves deep, …, with the work
+  of move N so far." (by the limit: "…without the … of move N's work so
+  far: it cannot go on with that move."). The lines
+  that tell what was taken up are told once the move has the room, so a
+  run that stops before it never says it went on.
+  `SlideDiskStop::halfBuilt` has the folder, the move, the room
+  (`SlideHalfBuiltRoom`: kept, used, own, memory, reserve, passes, rest,
+  and the passes and need of the move made again) and the fit
+  (`SlideHalfBuiltFit`: `fits`, `byLimit`, `dropMakesRoom`, `needBytes`,
+  `freeBytes`); `SlideSearch::halfBuiltRoom` the figures, for the tests.
+  `dropMakesRoom`: free + kept ≥ reserve + memory + the move's need made
+  again in the most passes it may be (`--slide-parts` as asked, or the
+  automatic parts' 8); never by the limit.
+- *Told and dropped.* `halfBuiltIn(folder)` reads a folder as a run would
+  take it up (`SlideHalfBuilt`: the move, its end, the bytes dropping
+  frees, passes, passes done, the arrangements expanded of the pass
+  halted, the level's, the share); `pendingHalfBuilt` of the search
+  Continue carries on; `halfBuiltFitNow` the room again as the disk is
+  now, after such a stop; `dropHalfBuilt(folder, workDir)` under the
+  problem's lock (refused while a solve of it runs, in this engine or
+  another), the sidecar first, then the runs and parts the state does not
+  name. `Document::slideHalfBuilt` (`SlideHalfBuiltInfo`) adds the work's
+  time (the problem's cut time where it is of that move) and the room
+  after a stop at Continue.
+- *The engine.* `sliding.resumeAdvice` gains `halfBuilt`: null, or the
+  move with `workMs` and `room` (null until a Continue stopped for the
+  disk before the move; then `{fits, byLimit, dropMakesRoom, needBytes,
+  freeBytes}`, reckoned again on each call). `sliding.halfBuilt({folder})`
+  tells it for any search's folder in `slideFolder` (the Cache window's
+  reader: the app never reads `partial.bin`), `sliding.dropHalfBuilt
+  ({folder})` drops it (`{dropped, freedBytes}`; `invalid_state` while a
+  solve of it runs, `invalid_argument` for a folder that is not a search's
+  folder in `slideFolder`). `solve.status`'s `slideDiskStop` is unchanged:
+  its `byLimit`, `needBytes` and `freeBytes` are those of the stop at
+  Continue.
+
+*Tests.* Four `[keepwork][parallel]` cases in `test_sliding_keepwork.cpp`:
+the save without the kept work (0.3 s), a write failure in a move
+carried on (1.1 s), the stop before the move (`[slow]`, 4.4 s: a pretend
+disk one byte short of the rest, where dropping makes the room, and one
+byte short of the move made again, where it does not; one pass asked, so
+dropping cannot help; a budget one byte under the levels, by the limit;
+each folder byte for byte as it was, and a clone carried on with the room
+to the end a search never paused comes to), and the move told and
+dropped (0.5 s: what `halfBuiltIn` says, and nothing for no sidecar, a
+run gone or a level not the same; refused under the lock; dropped, the
+bytes freed those of the sidecar and its runs, the folder the state's
+alone, the move made again). One engine case in
+`tests/unit/engine/test_engine.cpp` (0.2 s): a paused solve's
+`sliding.halfBuilt` and `resumeAdvice.halfBuilt`, a Continue on a
+pretend full disk that pauses with `slideDiskStop` and the room told,
+the sidecar byte for byte, the refusals, the drop. The case of a search
+carried on past its disk budget (`test_sliding_saved.cpp`) meets the
+stop before the move every time (runs 4 and 16) and now accepts it.
+
+*Checks.* `just build`, `just build release`; `just test` three times back
+to back, 31 of 31 each, 188, 195 and 198 s; the sliding quick filter in 8
+shards, 394 cases, 116 s; `[keepwork]`, 64 cases, 201 s in three shards;
+every `[slow]` sliding case side by side (`ctest --preset dev -R "^slow:
+sliding" -j 10`), 68 of 68, 258 s; `[pause]`, 47 cases, 63 s; the
+engine's quick cases (`[engine]`, `[api]`), 48, 15 s; ASan and TSan on
+the five new cases and the disk-budget case, 25 s each, no finding and no
+race; `ctest --preset dev -R "^(contract|cli|api-docs)"`, 3 of 3, 55 s;
+`just regress --tier sliding`, 25 of 25, 80 s (beside other sessions'
+builds); `just check-names`; `just check` on the eight sources the change
+touches, 184 s, no finding; `just app-gen` (current), `just app-check`
+23 s, `just app-test` 1454 of 1454, 92 s. On the way there: the first
+`just test` failed the disk-budget case, whose runs 4 and 16 now stop
+before the move a pause cut short (it said "Carried on" of every run
+after the first); the case now accepts that stop, and the take-up's lines
+moved after the room check. No flaky case was seen. *Speed*, Board 1 of
+"1 to 8 Heart" as stage M ran it (`--high-memory`, release CLI) to 108
+moves, a search never paused, against a2e20799 built in a scratch folder,
+one solve at a time, each begun with the 1-minute load under 4 (before,
+this, this, before): 79.3 and 78.9 s against 78.8 and 79.5 s, the output
+the same but for its time.
+
+*Where the plan was off.* (1) "Falls back to dropping when the disk or
+the budget has not the room for `state.bin`": the fallback was there
+already (C, D.3) for any write that fails, and the budget holds no write
+(a stop's save writes what it must), so only the disk can refuse one.
+(2) "The budget counts the kept runs": it did since D.5 (`store_.adopt`);
+the disk check between levels stops by the limit only once the search is
+over it, and a move's runs were never held to it, so the check at
+Continue holds the levels without them to the budget, and dropping never
+helps there. (3) Dropping makes the room only where the move made again
+may be cut in more passes than it was (parts left to the disk, or more
+asked); in the same passes it needs at least the kept bytes again. (4)
+"The Cache window's size … on a line of its own": the window reads the
+folders in Node; the engine tells the share by folder
+(`sliding.halfBuilt`), so the window asks an engine for it (D.8).
+
+*For D.7, D.8 and Audit D.* D.7: "Drop This Move and Quit Now" drops
+while the stop runs, which `sliding.dropHalfBuilt` refuses (the run
+holds the lock): it needs the stop's save told to save without the work,
+as its fallback does (`tellKeptSave(Unsaved)`, `dropKept`, the save
+again). D.8: `resumeAdvice.halfBuilt` for the paused note and the
+Continue questions (`bytes`, `move`, `workMs`; `share` for "58% of move
+179"); Cache Disk Full's drop button where `room` is there and `fits` is
+false, the default where `dropMakesRoom`; then `sliding.dropHalfBuilt`
+with its `folder` and `solve.continue`. The run stopped before the move
+reaches the session as any disk stop (outcome `Disk`, saved), so its
+note says "The search is saved: press Continue to carry it on." and the
+words of the half-built move are D.8's. The Cache window asks an engine
+whose `slideFolder` is the cache folder for `sliding.halfBuilt` of each
+sliding folder; Drop Half-Built Move is `sliding.dropHalfBuilt`,
+`invalid_state` shown as "pause first". After a drop the problem's cut
+time (A.3) stays and is added once when the move is made, which is now
+right: the work is lost. Audit D: the check at Continue never moves
+levels to an offload folder to make room (`offloadHelps` is said, as at
+any stop); `halfBuiltIn` checks the level file's size, not its keys
+(`takeUpKept` does, as it opens it), so it may tell a move a run then
+drops; mutations worth running: the limit on `used` rather than `used −
+kept` (the case whose budget is the levels goes on), the `NoRoom` path
+writing the state (the folders compared byte for byte), the drop without
+the lock, the take-up's lines told before the check.
 
 **D.7 Close Now, quit and the OS shutdown: the Saving dialog (Opus 5.5,
 xhigh).** The user's answer to open point 5 (2026-12-11). Close at End of

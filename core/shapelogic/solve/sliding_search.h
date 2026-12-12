@@ -29,6 +29,7 @@
 /// SHAPELOGIC_SLIDE_DIR and SHAPELOGIC_SLIDE_DISK_GB (workDir, diskBudget,
 /// which the CLI and the engine set).
 
+#include "shapelogic/base/error.h"
 #include "shapelogic/base/log_line.h"
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/search_memory.h"
@@ -1117,6 +1118,73 @@ struct SlideFreeDisk {
   unsigned int window = 0;
 };
 
+/// The disk of a move a pause cut short (its half-built move: the passes
+/// and blocks the pause kept beside the state, kPartsFile;
+/// SLIDE-PAUSE-KEEP-WORK-PLAN, D.6) as a search carried on takes it up,
+/// before the move goes on (LevelSearch::resume): what halfBuiltFit
+/// reckons its room from, as it was then.
+struct SlideHalfBuiltRoom {
+  /// The files the kept work takes on the search's disk.
+  std::uint64_t keptBytes = 0;
+  /// The search's files there, the kept ones among them, and of those its
+  /// own (no links to another search's files): what the disk the search
+  /// may take counts as free space it may take again (diskBudgetFor).
+  std::uint64_t usedBytes = 0;
+  std::uint64_t ownBytes = 0;
+  /// What memory holds, which a save writes, and the free space the
+  /// search leaves on its disk (its reserve, or SlideSettings::diskMinFree).
+  std::uint64_t memoryBytes = 0;
+  std::uint64_t reserveBytes = 0;
+  /// The passes the move goes on in, and what the rest of it may take
+  /// beyond the kept files (what the whole move takes in those passes, as
+  /// the disk check between two levels reckons it, less what is kept).
+  unsigned int passes = 1;
+  std::uint64_t restBytes = 0;
+  /// The move made again from its first pass, the kept work dropped: in
+  /// the most passes it may be made in (the parts asked for, else
+  /// kSlideAutoParts), and what it takes then.
+  unsigned int anewPasses = 1;
+  std::uint64_t anewBytes = 0;
+};
+
+/// Whether a half-built move has its room (halfBuiltFit).
+struct SlideHalfBuiltFit {
+  /// The move goes on from the kept work.
+  bool fits = true;
+  /// Held by the disk the search may take: its levels take more than that
+  /// without the kept work (a smaller budget since the pause), which
+  /// dropping the kept work does not change. Else held by the free space.
+  bool byLimit = false;
+  /// Not `fits`, but the move made again from its first pass, the kept
+  /// work dropped, has the room (in more passes than the move was cut in:
+  /// in as many it needs the same room).
+  bool dropMakesRoom = false;
+  /// As SlideDiskStop has them: the room the rest of the move needs (with
+  /// the free space, the reserve and what memory holds besides), and the
+  /// room there is (0 when byLimit).
+  std::uint64_t needBytes = 0;
+  std::uint64_t freeBytes = 0;
+};
+
+/// The room of a half-built move whose figures are `room` where the search
+/// may take `budget` bytes of its disk and the disk has `free` bytes free
+/// (none: not known, and nothing held by it): as the disk checks between
+/// two levels have it, at that point of the move (the levels over the
+/// budget without the kept work, or less free than the reserve, memory
+/// and the rest of the move need).
+[[nodiscard]] SlideHalfBuiltFit halfBuiltFit(const SlideHalfBuiltRoom& room, std::uint64_t budget,
+                                             std::optional<std::uint64_t> free);
+
+/// A disk stop before a half-built move went on (SlideDiskStop::halfBuilt):
+/// the saved search's folder, the move (the two ends' depths and one), and
+/// its room as it was then.
+struct SlideHalfBuiltStop {
+  std::string folder;
+  std::uint64_t move = 0;
+  SlideHalfBuiltRoom room;
+  SlideHalfBuiltFit fit;
+};
+
 /// Why a level search stopped for the disk before a level (SlideOutcome::
 /// Disk, saved), told so that the offload folder can be offered (decision
 /// 0054): what the next level needs, the room there was, and what moving
@@ -1157,6 +1225,12 @@ struct SlideDiskStop {
   /// None where the board has no relaxed puzzle, where the search is of the
   /// relaxed puzzle already, or where it cannot be made.
   std::optional<SlideFreeDisk> freeDiskRelaxed;
+  /// A stop as a saved search was carried on, before the move a pause cut
+  /// short went on from what it kept (D.6): that move's room. The folder
+  /// is left as it was found, the kept work with it, for the next Continue
+  /// (or the work dropped first: dropHalfBuilt). needBytes and freeBytes
+  /// are its fit's. None for a stop between two levels.
+  std::optional<SlideHalfBuiltStop> halfBuilt;
 };
 
 /// For the tests, never set by the app or the CLI: the point inside the
@@ -1245,6 +1319,9 @@ enum class SlideKeptStep : std::uint8_t {
   /// The sidecar is written (not told where there was nothing to keep, or
   /// it could not be written).
   Written,
+  /// The state could not be written with the kept work beside it: the
+  /// kept work goes next, and the state is written without it (D.6).
+  Unsaved,
 };
 
 /// For the tests: a step of a search carried on that goes on from what a
@@ -1824,6 +1901,12 @@ struct SlideSearch : SlideSettings {
   /// go on (decision 0054), and, saved, what Free Disk and Continue would do
   /// (freeDiskOffers). None otherwise.
   std::optional<SlideDiskStop> diskStop;
+  /// Out, for the level search: of a saved search carried on with a move
+  /// a pause cut short, the room that move had as it was taken up, before
+  /// it went on (D.6; diskStop's halfBuilt where it had none). None where
+  /// no kept work was taken up for the move made next, or no disk was
+  /// chosen (no folder).
+  std::optional<SlideHalfBuiltRoom> halfBuiltRoom;
   /// Out: what went wrong, for Disk.
   std::string error;
   /// Out, for Disk: the budget was held to the disk's free space, or a
@@ -2894,6 +2977,76 @@ void discardSaved(const Puzzle& puzzle, const Problem& problem, const std::strin
 /// Empty without a work folder or a result.
 [[nodiscard]] std::string solveLockPath(const Puzzle& puzzle, const Problem& problem,
                                         const std::string& workDir);
+
+/// The half-built move of a saved search (SLIDE-PAUSE-KEEP-WORK-PLAN, D.6):
+/// what a pause kept of the move it cut short, beside the state (kPartsFile
+/// and the runs and parts it names), which Continue goes on from instead of
+/// making the move again.
+struct SlideHalfBuilt {
+  /// The saved search's folder, as given.
+  std::string folder;
+  /// The move: the two ends' depths in the state, and one.
+  std::uint64_t move = 0;
+  /// The end whose newest level it expands (0 the start's, 1 the goal's).
+  unsigned int end = 0;
+  /// What dropping it frees on the disk (savedPartsBytes: the sidecar and
+  /// the files it names that no other name holds), and how many files go.
+  std::uint64_t bytes = 0;
+  std::uint64_t files = 0;
+  /// The passes the move is made in (SlideSettings::parts; 1: at once), the
+  /// finished ones kept, and of the pass the pause halted the arrangements
+  /// of the level it had expanded (none: only finished passes kept).
+  unsigned int passes = 1;
+  unsigned int passesDone = 0;
+  std::uint64_t blockKeys = 0;
+  /// The arrangements of the level the move expands; each pass expands
+  /// them all.
+  std::uint64_t levelKeys = 0;
+  /// The share of the move's expansion kept, 0 to 1: the finished passes
+  /// and the halted one's arrangements, of every pass's.
+  double share = 0;
+};
+
+/// The half-built move kept in the saved search's folder `folder`, as a
+/// search carried on would take it up: a sidecar that reads, of the state
+/// beside it (its search, the level it expands, the other end as deep),
+/// whose files are all there. None otherwise (nothing kept; or what is
+/// there is dropped by the next run, which makes the move again). Nothing
+/// is changed.
+[[nodiscard]] std::optional<SlideHalfBuilt> halfBuiltIn(const std::string& folder);
+
+/// The half-built move of the saved search that Continue with `options`
+/// carries on (pendingSavedAs's folders, the first that has one); none
+/// where it carries none on, or nothing is kept there. Nothing is changed.
+[[nodiscard]] std::optional<SlideHalfBuilt> pendingHalfBuilt(const Puzzle& puzzle,
+                                                             const Problem& problem,
+                                                             const SlidingOptions& options);
+
+/// The room of a half-built move whose disk stop is `stop` (SlideDiskStop::
+/// halfBuilt) as the disk is now, with the disk settings of `options` (the
+/// disk the search may take, its least free space; pretendDiskBytes): its
+/// files as they were then, which the stop left as they were. Nothing is
+/// changed.
+[[nodiscard]] SlideHalfBuiltFit halfBuiltFitNow(const SlidingOptions& options,
+                                                const SlideHalfBuiltStop& stop);
+
+/// What dropHalfBuilt did.
+struct SlideDropped {
+  /// A half-built move was there (halfBuiltIn) and is gone.
+  bool dropped = false;
+  /// The bytes it freed (SlideHalfBuilt::bytes).
+  std::uint64_t freed = 0;
+};
+
+/// Drops the half-built move of the saved search in `folder`, in workDir
+/// (the sidecar first, then the files it names that the state does not:
+/// dropSavedParts); the saved search stays, and Continue makes the move
+/// again. Done holding the lock of the search's problem (solveLockPath), so
+/// never while a solve of it runs, in this program or another: refused then
+/// (InvalidState). Nothing kept there: nothing is done. IoError where a file
+/// stays.
+[[nodiscard]] Result<SlideDropped> dropHalfBuilt(const std::string& folder,
+                                                 const std::string& workDir);
 
 /// The corner points, as shifts from the start, of the route the moving
 /// pieces take on step `step` of path, start and end included, with the

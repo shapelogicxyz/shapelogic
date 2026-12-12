@@ -2253,6 +2253,35 @@ Result<sliding::SlideCarryPlan> Document::slideCarryPlan(
   return sliding::pendingCarryPlan(*puzzle_, puzzle_->getProblem(*p), options);
 }
 
+Result<std::optional<SlideHalfBuiltInfo>> Document::slideHalfBuilt(
+    Id problem, const sliding::SlidingOptions& options) const {
+  const Result<unsigned int> p = problemIndex(problem);
+  if (!p) {
+    return std::unexpected(p.error());
+  }
+  // a run writes the starts it keeps for the next one, and its search's files
+  if (!sliding::isSliding(*puzzle_) || isActive(solveState(problem))) {
+    return std::nullopt;
+  }
+  const Problem& pr = puzzle_->getProblem(*p);
+  std::optional<sliding::SlideHalfBuilt> move = sliding::pendingHalfBuilt(*puzzle_, pr, options);
+  if (!move) {
+    return std::nullopt;
+  }
+  SlideHalfBuiltInfo info;
+  if (const SlideCutTime cut = pr.getSlideCut(); cut.move == move->move && cut.ms != 0) {
+    info.workMs = cut.ms;
+  }
+  if (const std::optional<sliding::SlideDiskStop> stop = solveSlideDiskStop(problem);
+      stop && stop->halfBuilt && stop->halfBuilt->move == move->move &&
+      std::filesystem::path(stop->halfBuilt->folder).lexically_normal() ==
+          std::filesystem::path(move->folder).lexically_normal()) {
+    info.room = sliding::halfBuiltFitNow(options, *stop->halfBuilt);
+  }
+  info.move = std::move(*move);
+  return info;
+}
+
 Result<bool> Document::continueStartsOver(Id problem, const std::string& slideDir) const {
   const Result<unsigned int> p = problemIndex(problem);
   if (!p) {

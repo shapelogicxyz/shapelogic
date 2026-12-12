@@ -487,6 +487,9 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       // slideSavedAsName)
       "sliding.json#/methods/sliding.resumeAdvice/result/properties/found/oneOf/0/properties/type",
       "sliding.json#/methods/sliding.resumeAdvice/result/properties/found/oneOf/0/properties/storage",
+      // a half-built move's end, from a number (methods_sliding.cpp's halfBuiltJson)
+      "sliding.json#/$defs/HalfBuilt/properties/end",
+      "sliding.json#/methods/sliding.resumeAdvice/result/properties/halfBuilt/oneOf/0/properties/end",
       // progressJson's slideRewrite: an end, from a number (convert_solve.cpp)
       "types.json#/$defs/SolveProgress/properties/slideRewrite/oneOf/0/properties/end",
       // progressJson's slideParts: an end, from a number (convert_solve.cpp)
@@ -650,6 +653,10 @@ TEST_CASE("api tables: the schema's maxima are the engine's and the core's bound
       "tray.json#/$defs/FitEvent/properties/current",
       "tray.json#/$defs/TiltsProgress/properties/current",
       "tray.json#/$defs/TiltsEvent/properties/current",
+      // a half-built move's share of its expansion, 0 to 1 (written, never
+      // read: methods_sliding.cpp's halfBuiltJson)
+      "sliding.json#/$defs/HalfBuilt/properties/share",
+      "sliding.json#/methods/sliding.resumeAdvice/result/properties/halfBuilt/oneOf/0/properties/share",
       // one of the eight ways a picture lies (written, never read: it
       // turns and flips with its shape's cells)
       "types.json#/$defs/ShapeImage/properties/turn",

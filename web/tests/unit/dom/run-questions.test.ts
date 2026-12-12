@@ -96,6 +96,7 @@ const advice = (o: Partial<ResumeAdvice>): ResumeAdvice =>
     carry: { from: [70, 70], bytes: 1e9, freeDisk: room, window: 3 },
     carryWhy: null,
     found: null,
+    halfBuilt: null,
     ...o,
   }) as unknown as ResumeAdvice;
 

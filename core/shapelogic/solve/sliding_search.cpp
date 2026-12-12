@@ -10,9 +10,12 @@
 // and the relaxed puzzle's path replayed on the board (replayPath).
 #include "shapelogic/solve/sliding_search.h"
 
+#include "shapelogic/base/error.h"
+#include "shapelogic/base/file_lock.h"
 #include "shapelogic/base/int_cast.h"
 #include "shapelogic/base/system.h"
 #include "shapelogic/grid/voxel.h"
+#include "shapelogic/io/gzip_file.h"
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
@@ -2046,15 +2049,23 @@ bool pausedWithNothingSaved(const Puzzle& puzzle, const Problem& problem,
          savedFolders(puzzle, problem, workDir).empty();
 }
 
+namespace {
+
+// solveLockPath of the problem whose saved searches carry the key `key`.
+std::filesystem::path lockPathOfKey(std::uint64_t key, const std::string& workDir) {
+  char name[40];
+  std::snprintf(name, sizeof(name), "solve-%016llx.lock", static_cast<unsigned long long>(key));
+  return std::filesystem::path(workDir) / name;
+}
+
+}  // namespace
+
 std::string solveLockPath(const Puzzle& puzzle, const Problem& problem,
                           const std::string& workDir) {
   if (workDir.empty() || !problem.resultValid()) {
     return "";
   }
-  char name[40];
-  std::snprintf(name, sizeof(name), "solve-%016llx.lock",
-                static_cast<unsigned long long>(problemKeyOf(puzzle, problem)));
-  return (std::filesystem::path(workDir) / name).string();
+  return lockPathOfKey(problemKeyOf(puzzle, problem), workDir).string();
 }
 
 void discardSaved(const Puzzle& puzzle, const Problem& problem, const std::string& workDir) {
@@ -2791,6 +2802,143 @@ bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
   return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
     return savedSearchOf(puzzle, problem, p.assembly, search);
   });
+}
+
+SlideHalfBuiltFit halfBuiltFit(const SlideHalfBuiltRoom& room, std::uint64_t budget,
+                               std::optional<std::uint64_t> free) {
+  SlideHalfBuiltFit fit;
+  // the levels as they were before the move began: its runs are never held
+  // to the budget (the disk check between two levels counts the files there)
+  const std::uint64_t levels = room.usedBytes - std::min(room.usedBytes, room.keptBytes);
+  if (levels > budget) {
+    fit.fits = false;
+    fit.byLimit = true;
+    fit.needBytes = room.restBytes;
+    return fit;
+  }
+  if (!free) {
+    return fit;
+  }
+  const std::uint64_t held = room.reserveBytes + room.memoryBytes;
+  fit.needBytes = held + room.restBytes;
+  fit.freeBytes = *free;
+  if (*free >= fit.needBytes) {
+    return fit;
+  }
+  fit.fits = false;
+  // dropped, the kept files are free space again, and the move needs what
+  // it needs made in the most passes it may be
+  fit.dropMakesRoom = *free + room.keptBytes >= held + room.anewBytes;
+  return fit;
+}
+
+std::optional<SlideHalfBuilt> halfBuiltIn(const std::string& folder) {
+  if (folder.empty()) {
+    return std::nullopt;
+  }
+  const std::filesystem::path dir(folder);
+  SavedParts p;
+  SavedSearch st;
+  if (!readSavedParts(dir, p) || !readState(dir, st, true) || st.met || st.cutForSwitch) {
+    return std::nullopt;
+  }
+  // of the state beside it, as LevelSearch::takeUpKept checks it (but for
+  // the sets themselves, which it opens)
+  if (p.problemKey != st.problemKey || p.searchKey != st.searchKey || p.end > 1 ||
+      (p.end == 1 && !st.bidirectional) || p.passes == 0) {
+    return std::nullopt;
+  }
+  const SavedSide& side = st.side[p.end];
+  std::error_code ec;
+  const std::uintmax_t curBytes = std::filesystem::file_size(dir / p.cur, ec);
+  if (p.depth != side.depth || p.cur != side.cur || side.curAt != 0 || ec ||
+      curBytes != p.curBytes ||
+      (side.carriedFrom != 0 && side.depth == side.carriedFrom && p.nextPass != 0) ||
+      (p.otherDepth && *p.otherDepth != st.side[1 - p.end].depth)) {
+    return std::nullopt;
+  }
+  std::vector<const std::vector<std::pair<std::string, std::uint64_t>>*> lists = {&p.parts};
+  if (p.blocks) {
+    lists.push_back(&p.blocks->runs);
+    lists.push_back(&p.blocks->oneWay);
+  }
+  for (const auto* list : lists) {
+    for (const auto& [name, keys] : *list) {
+      const std::filesystem::path file(name);
+      if (name.empty() || file.filename() != file || !std::filesystem::is_regular_file(dir / file, ec)) {
+        return std::nullopt;
+      }
+    }
+  }
+  SlideHalfBuilt h;
+  h.folder = folder;
+  h.move = std::uint64_t{st.side[0].depth} + st.side[1].depth + 1;
+  h.end = p.end;
+  h.bytes = savedPartsBytes(dir);
+  h.passes = p.passes;
+  h.passesDone = p.nextPass;
+  h.blockKeys = p.blocks ? p.blocks->keys : 0;
+  h.levelKeys = p.curKeys;
+  if (p.curKeys != 0) {
+    h.share = std::min(1.0, (static_cast<double>(p.nextPass) * static_cast<double>(p.curKeys) +
+                             static_cast<double>(h.blockKeys)) /
+                                (static_cast<double>(p.passes) * static_cast<double>(p.curKeys)));
+  }
+  return h;
+}
+
+std::optional<SlideHalfBuilt> pendingHalfBuilt(const Puzzle& puzzle, const Problem& problem,
+                                               const SlidingOptions& options) {
+  std::vector<std::string> folders;
+  if (pendingSaved(puzzle, problem, options, &folders) == SlideSavedAs::None) {
+    return std::nullopt;
+  }
+  for (const std::string& folder : folders) {
+    if (std::optional<SlideHalfBuilt> h = halfBuiltIn(folder)) {
+      return h;
+    }
+  }
+  return std::nullopt;
+}
+
+SlideHalfBuiltFit halfBuiltFitNow(const SlidingOptions& options, const SlideHalfBuiltStop& stop) {
+  const std::filesystem::path parent = std::filesystem::path(stop.folder).parent_path();
+  // the disk settings as LevelSearch::setDiskBudget and reserve take them
+  SlideSearch search = slideSearchFor(options, 1);
+  SlideHalfBuiltRoom room = stop.room;
+  room.reserveBytes = std::max(search.diskReserve, search.diskMinFree);
+  const std::uint64_t budget = searchDiskFor(search, parent, room.ownBytes).disk.bytes;
+  std::optional<std::uint64_t> free = availableDiskBytes(parent);
+  if (free && options.pretendDiskBytes != 0) {
+    free = std::min(*free, options.pretendDiskBytes -
+                               std::min(options.pretendDiskBytes, room.usedBytes));
+  }
+  return halfBuiltFit(room, budget, free);
+}
+
+Result<SlideDropped> dropHalfBuilt(const std::string& folder, const std::string& workDir) {
+  SavedSearch st;
+  if (folder.empty() || workDir.empty() || !readState(folder, st, false)) {
+    return SlideDropped{};
+  }
+  // the lock a solve of the search's problem holds while it runs (solveLockPath)
+  FileLock lock;
+  if (lock.tryAcquire(lockPathOfKey(st.problemKey, workDir)) == FileLock::Outcome::Busy) {
+    return fail(Errc::InvalidState,
+                "the search in " + folder + " is running: pause it first, then drop its "
+                "half-built move");
+  }
+  const std::optional<SlideHalfBuilt> h = halfBuiltIn(folder);
+  if (!h) {
+    return SlideDropped{};
+  }
+  dropSavedParts(folder);
+  std::error_code ec;
+  if (std::filesystem::exists(std::filesystem::path(folder) / kPartsFile, ec)) {
+    return fail(Errc::IoError, "the half-built move in " + folder + " could not be deleted");
+  }
+  io::syncFolder(folder);
+  return SlideDropped{true, h->bytes};
 }
 
 namespace {

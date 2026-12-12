@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -2488,5 +2489,147 @@ TEST_CASE("engine: solve.searchFolders names a running stacking search",
   CHECK(std::filesystem::is_directory(folder));
   h.result("solve.abort", {{"problem", p}});
   CHECK(searchFoldersOf(h, p)["searches"].empty());
+  CHECK_FALSE(h.engine.busy());
+}
+
+// The half-built move of a paused sliding search (SLIDE-PAUSE-KEEP-WORK-PLAN,
+// D.6): what a pause kept of the move it cut short is told by the folder
+// (sliding.halfBuilt) and at Continue (sliding.resumeAdvice's halfBuilt,
+// with the time spent on it); a Continue on a disk without the room for the
+// rest of the move stops for the disk with the folder as it was, and the
+// advice then reckons the room again, on the disk as it is; the move is
+// dropped (sliding.dropHalfBuilt), but never while a solve of the search's
+// problem holds its lock, nor in a folder outside slideFolder.
+TEST_CASE("engine: a paused search's half-built move is told, and dropped",
+          "[engine][resume][keepwork][parallel]") {
+  const ScratchDir scratch("engine_half_built");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+
+  // One thread, paused 50 ms into a move from 8 moves deep or more at a
+  // grab that leaves blocks to take (no other thread takes the rest
+  // meanwhile); from the second run on, with `tight`, on a disk with no
+  // room for the rest of it.
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  std::atomic<bool> tight{false};
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    if (tight.load()) {
+      search.pretendDiskBytes = 1;
+      search.diskReserve = 0;
+    }
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      // (two grabs of blocks to spare: a grab is 8 blocks)
+      if (at.load() >= 8 && end + 16 < blocks &&
+          !claimed.exchange(true)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        (void)s.pause();
+      }
+    };
+  });
+  const Json plain = {{"disassemble", true}, {"threads", 1}};
+  h.result("solve.start", {{"problem", p}, {"options", plain}});
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  REQUIRE(claimed.load());
+  const std::uint64_t move = at.load() + 1;
+  const Json folders = searchFoldersOf(h, p)["folders"];
+  REQUIRE(folders.size() == 1);
+  const std::string folder = folders[0];
+  // (what a pause keeps of the move it cut short is named in partial.bin)
+  const std::filesystem::path sidecar = std::filesystem::path(folder) / "partial.bin";
+  REQUIRE(std::filesystem::exists(sidecar));
+
+  // told by the folder, and at Continue with the solve's options
+  const Json told = h.result("sliding.halfBuilt", {{"folder", folder}})["halfBuilt"];
+  INFO(told.dump());
+  REQUIRE(told.is_object());
+  CHECK(told["folder"] == folder);
+  CHECK(told["move"] == move);
+  CHECK(told["bytes"].get<std::uint64_t>() > 0);
+  CHECK(told["passes"] == 1);
+  CHECK(told["passesDone"] == 0);
+  CHECK(told["blockKeys"].get<std::uint64_t>() > 0);
+  CHECK(told["blockKeys"].get<std::uint64_t>() < told["levelKeys"].get<std::uint64_t>());
+  CHECK(told["share"].get<double>() > 0);
+  CHECK(told["share"].get<double>() < 1);
+  const auto advised = [&]() {
+    return h.result("sliding.resumeAdvice", {{"problem", p}, {"options", plain}})["halfBuilt"];
+  };
+  Json advice = advised();
+  INFO(advice.dump());
+  REQUIRE(advice.is_object());
+  for (const char* key : {"folder", "move", "end", "bytes", "passes", "passesDone", "blockKeys",
+                          "levelKeys", "share"}) {
+    CHECK(advice[key] == told[key]);
+  }
+  CHECK(advice["workMs"].get<std::uint64_t>() >= 50);
+  CHECK(advice["room"].is_null());
+
+  // A Continue on a disk without the room: stopped for the disk before the
+  // move went on, the folder as it was; the room reckoned again on the
+  // disk as it is (which has it)
+  std::ifstream was(sidecar, std::ios::binary);
+  const std::string sidecarWas{std::istreambuf_iterator<char>(was), {}};
+  tight.store(true);
+  h.result("solve.continue", {{"problem", p}});
+  settled(h, id);
+  const Json st = h.result("solve.status", {{"problem", p}});
+  INFO(st.dump());
+  REQUIRE(st["state"] == "paused");
+  REQUIRE(st["slideDiskStop"].is_object());
+  CHECK(st["slideDiskStop"]["byLimit"] == false);
+  CHECK(st["slideDiskStop"]["freeBytes"] == 0);
+  CHECK(st["slideDiskStop"]["needBytes"].get<std::uint64_t>() > 0);
+  std::ifstream now(sidecar, std::ios::binary);
+  CHECK(std::string{std::istreambuf_iterator<char>(now), {}} == sidecarWas);
+  CHECK(h.result("sliding.halfBuilt", {{"folder", folder}})["halfBuilt"] == told);
+  advice = advised();
+  REQUIRE(advice.is_object());
+  CHECK(advice["move"] == move);
+  CHECK(advice["workMs"].get<std::uint64_t>() >= 50);
+  REQUIRE(advice["room"].is_object());
+  CHECK(advice["room"]["fits"] == true);
+  CHECK(advice["room"]["byLimit"] == false);
+  CHECK(advice["room"]["dropMakesRoom"] == false);
+  CHECK(advice["room"]["freeBytes"].get<std::uint64_t>() >=
+        advice["room"]["needBytes"].get<std::uint64_t>());
+  tight.store(false);
+
+  // only a saved search's folder in slideFolder
+  CHECK(h.errc("sliding.halfBuilt", {{"folder", (scratch.path() / "elsewhere").string()}}) ==
+        "invalid_argument");
+  CHECK(h.errc("sliding.dropHalfBuilt", {{"folder", work.string()}}) == "invalid_argument");
+  {
+    // refused while a solve of the search's problem holds its lock
+    FileLock lock;
+    REQUIRE(lock.tryAcquire(sliding::solveLockPath(d.puzzle(), d.puzzle().getProblem(0),
+                                                   work.string())) == FileLock::Outcome::Held);
+    CHECK(h.errc("sliding.dropHalfBuilt", {{"folder", folder}}) == "invalid_state");
+    CHECK(std::filesystem::exists(sidecar));
+  }
+  // dropped: the saved search kept, nothing more told
+  const Json dropped = h.result("sliding.dropHalfBuilt", {{"folder", folder}});
+  CHECK(dropped == Json{{"dropped", true}, {"freedBytes", told["bytes"]}});
+  CHECK_FALSE(std::filesystem::exists(sidecar));
+  CHECK(std::filesystem::exists(std::filesystem::path(folder) / "state.bin"));
+  CHECK(h.result("sliding.halfBuilt", {{"folder", folder}})["halfBuilt"].is_null());
+  CHECK(advised().is_null());
+  CHECK(h.result("sliding.dropHalfBuilt", {{"folder", folder}}) ==
+        Json{{"dropped", false}, {"freedBytes", 0}});
+  CHECK(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  h.result("solve.abort", {{"problem", p}});
   CHECK_FALSE(h.engine.busy());
 }

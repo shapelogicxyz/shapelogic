@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // sliding.* (api/sliding.json): start/goal shapes and their stamps
-// (decision 0014), and a puzzle played by hand.
+// (decision 0014), what Continue would do with a paused search and the
+// half-built move a pause kept, and a puzzle played by hand.
 #include "convert.h"
 #include "engine.h"
 
+#include "shapelogic/app/document.h"
 #include "shapelogic/app/sliding_edits.h"
+#include "shapelogic/base/error.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/solve/sliding_play.h"
@@ -12,9 +15,11 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -316,6 +321,70 @@ Json slideFoundJson(const std::optional<sliding::SlideFound>& found) {
               {"differ", std::move(differ)}};
 }
 
+// A half-built move (sliding.halfBuilt, sliding.resumeAdvice's halfBuilt).
+Json halfBuiltJson(const sliding::SlideHalfBuilt& h) {
+  return Json{{"folder", h.folder},
+              {"move", h.move},
+              {"end", h.end == 0 ? "start" : "goal"},
+              {"bytes", h.bytes},
+              {"passes", h.passes},
+              {"passesDone", h.passesDone},
+              {"blockKeys", h.blockKeys},
+              {"levelKeys", h.levelKeys},
+              {"share", h.share}};
+}
+
+// sliding.resumeAdvice's halfBuilt: the move, the time spent on it, its room.
+Json halfBuiltAdviceJson(const std::optional<app::SlideHalfBuiltInfo>& info) {
+  if (!info) {
+    return nullptr;
+  }
+  Json out = halfBuiltJson(info->move);
+  out["workMs"] = info->workMs ? Json(*info->workMs) : Json(nullptr);
+  out["room"] = info->room ? Json{{"fits", info->room->fits},
+                                  {"byLimit", info->room->byLimit},
+                                  {"dropMakesRoom", info->room->dropMakesRoom},
+                                  {"needBytes", info->room->needBytes},
+                                  {"freeBytes", info->room->freeBytes}}
+                           : Json(nullptr);
+  return out;
+}
+
+// A saved search's folder that a call names ('folder'): one right in the
+// engine's slideFolder, named as a search's folder is (slide-…), as
+// solve.searchFolders gives it. Nothing else is touched by the calls that
+// take one: the app's folders are the main process's to set.
+Result<std::string> slideSearchFolderOf(const State& s, const std::string& folder) {
+  const std::filesystem::path dir = std::filesystem::path(folder).lexically_normal();
+  std::error_code ec;
+  const bool inSlideFolder =
+      dir.filename().string().starts_with("slide-") && std::filesystem::is_directory(dir, ec) &&
+      std::filesystem::equivalent(dir.parent_path(), s.settings.slideFolder, ec) && !ec;
+  if (!inSlideFolder) {
+    return fail(Errc::InvalidArgument,
+                "'folder' must be a saved search's folder in the slide folder (" +
+                    s.settings.slideFolder + ")");
+  }
+  return dir.string();
+}
+
+Reply slidingHalfBuilt(State& s, Params& p) {
+  const std::string folder = p.string("folder");
+  SLE_CHECK(p.finish());
+  SLE_TRY(const std::string dir, slideSearchFolderOf(s, folder));
+  const std::optional<sliding::SlideHalfBuilt> h = sliding::halfBuiltIn(dir);
+  return Json{{"halfBuilt", h ? halfBuiltJson(*h) : Json(nullptr)}};
+}
+
+Reply slidingDropHalfBuilt(State& s, Params& p) {
+  const std::string folder = p.string("folder");
+  SLE_CHECK(p.finish());
+  SLE_TRY(const std::string dir, slideSearchFolderOf(s, folder));
+  SLE_TRY(const sliding::SlideDropped dropped,
+          sliding::dropHalfBuilt(dir, s.settings.slideFolder));
+  return Json{{"dropped", dropped.dropped}, {"freedBytes", dropped.freed}};
+}
+
 Reply slidingResumeAdvice(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   const Json given = p.has("options") ? p.value("options") : Json(nullptr);
@@ -332,6 +401,8 @@ Reply slidingResumeAdvice(State& s, Params& p) {
   SLE_TRY(const bool full, s.document().slideFullSaved(problem, options.sliding));
   SLE_TRY(const std::optional<sliding::SlideFound> found,
           s.document().slideFound(problem, options.sliding));
+  SLE_TRY(const std::optional<app::SlideHalfBuiltInfo> halfBuilt,
+          s.document().slideHalfBuilt(problem, options.sliding));
   return Json{{"fromStartAlone", alone},
               {"savedAs", slideSavedAsName(as)},
               {"fullSaved", full},
@@ -340,7 +411,8 @@ Reply slidingResumeAdvice(State& s, Params& p) {
               {"carryWhy", carry.carryOn != sliding::SlideCarryOn::None || carry.why.empty()
                                ? Json(nullptr)
                                : Json(carry.why)},
-              {"found", slideFoundJson(found)}};
+              {"found", slideFoundJson(found)},
+              {"halfBuilt", halfBuiltAdviceJson(halfBuilt)}};
 }
 
 // The play calls (sliding.play*, sliding.setLayout): a sliding puzzle
@@ -619,6 +691,8 @@ void addSlidingMethods(MethodTable& t) {
   t["sliding.preview"] = slidingPreview;
   t["sliding.gridAdvice"] = slidingGridAdvice;
   t["sliding.resumeAdvice"] = slidingResumeAdvice;
+  t["sliding.halfBuilt"] = slidingHalfBuilt;
+  t["sliding.dropHalfBuilt"] = slidingDropHalfBuilt;
   t["sliding.playStart"] = slidingPlayStart;
   t["sliding.playReach"] = slidingPlayReach;
   t["sliding.playReplay"] = slidingPlayReplay;

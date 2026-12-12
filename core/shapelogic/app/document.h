@@ -252,6 +252,22 @@ struct SearchFolderUse {
   std::vector<std::string> offloaded;
 };
 
+/// The half-built move of a sliding problem's paused search
+/// (Document::slideHalfBuilt; sliding.resumeAdvice's halfBuilt): what a
+/// pause kept of the move it cut short, which Continue goes on from.
+struct SlideHalfBuiltInfo {
+  /// What is kept, and where (sliding::halfBuiltIn).
+  sliding::SlideHalfBuilt move;
+  /// The time the problem's runs spent on that move (Problem::getSlideCut,
+  /// where it is of that move); none where the problem does not keep it.
+  std::optional<std::uint64_t> workMs;
+  /// Where the problem's last run stopped for the disk before the move went
+  /// on from it (SlideDiskStop::halfBuilt, of the same folder and move): its
+  /// room as the disk is now (sliding::halfBuiltFitNow). None otherwise:
+  /// nothing reckoned yet, and Continue reckons it before the move goes on.
+  std::optional<sliding::SlideHalfBuiltFit> room;
+};
+
 /// The other programs' files File ▸ Import reads (shapelogic/io/imports.h).
 enum class ImportFormat : std::uint8_t {
   PuzzleSolver3D,  ///< a PuzzleSolver3D file (.puz)
@@ -998,6 +1014,14 @@ class Document {
   /// `options` are the solve's. Nothing (SlideCarryOn::None) while the
   /// problem's run is active, and on the other grids.
   [[nodiscard]] Result<sliding::SlideCarryPlan> slideCarryPlan(
+      Id problem, const sliding::SlidingOptions& options) const;
+
+  /// The half-built move of the sliding problem's paused search that
+  /// Continue with `options` (the solve's) carries on (sliding::
+  /// pendingHalfBuilt), with the time spent on it and its room where the
+  /// last run reckoned it (SlideHalfBuiltInfo). None while the problem's
+  /// run is active, and on the other grids.
+  [[nodiscard]] Result<std::optional<SlideHalfBuiltInfo>> slideHalfBuilt(
       Id problem, const sliding::SlidingOptions& options) const;
 
   /// Whether Continue would search a sliding problem all over again, as

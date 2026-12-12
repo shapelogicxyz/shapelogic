@@ -2359,7 +2359,20 @@ TEST_CASE("sliding: a search from both ends with nested slides is carried on pas
       if (watcher.joinable()) {
         watcher.join();
       }
-      if (runs > 1) {
+      // a run that takes up a move a pause cut short stops for the disk
+      // before the move goes on where the move's rest has not the room
+      // (SLIDE-PAUSE-KEEP-WORK-PLAN, D.6): the folder as it was found, and
+      // nothing said of carrying it on
+      const bool stoppedBefore = s.diskStop.has_value() && s.diskStop->halfBuilt.has_value();
+      if (stoppedBefore) {
+        CHECK(runs > 1);
+        CHECK_FALSE(s.resumed);
+        CHECK(s.outcome == SlideOutcome::Disk);
+        CHECK(std::none_of(told.begin(), told.end(), [](const LogLine& l) {
+          return l.text.starts_with("Carried on the saved search in ") ||
+                 l.text.find(" goes on ") != std::string::npos;
+        }));
+      } else if (runs > 1) {
         CHECK(s.resumed);
         // the log tells how deep each end was carried on from: its first
         // line but for what a pause kept of the level it cut short, told

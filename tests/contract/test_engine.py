@@ -1916,7 +1916,7 @@ def sliding_grid_advice(e):
     # no paused solve, so no saved search to carry on from the start alone
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
     nothing = {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-               "carry": None, "carryWhy": None, "found": None}
+               "carry": None, "carryWhy": None, "found": None, "halfBuilt": None}
     check(e.call("sliding.resumeAdvice", {"problem": p}) == nothing, "nothing paused")
     check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) == nothing,
           "nothing paused, with nested slides on the grid")
@@ -1992,8 +1992,20 @@ def sliding_resume_advice(e):
             advice = e.call("sliding.resumeAdvice", {"problem": p, "options": nested})
             check(advice ==
                   {"fromStartAlone": True, "savedAs": "full", "fullSaved": True, "carryOn": "none",
-                   "carry": None, "carryWhy": alone_why, "found": None},
+                   "carry": None, "carryWhy": alone_why, "found": None,
+                   "halfBuilt": None},
                   f"saved from the start alone {advice}")
+            # no move half built in it (a pause at a move's end): nothing told,
+            # nothing to drop; a folder not in slideFolder is refused
+            folder = os.path.join(tmp, name)
+            check(e.call("sliding.halfBuilt", {"folder": folder}) == {"halfBuilt": None},
+                  "no half-built move")
+            check(e.call("sliding.dropHalfBuilt", {"folder": folder}) ==
+                  {"dropped": False, "freedBytes": 0}, "nothing dropped")
+            check(sorted(os.listdir(folder)) == sorted(os.listdir(paused / name)) and
+                  os.listdir(tmp) == [name], "the saved search as it was")
+            e.fails("sliding.halfBuilt", {"folder": str(paused / name)}, "invalid_argument")
+            e.fails("sliding.dropHalfBuilt", {"folder": tmp}, "invalid_argument")
             # not the search a solve without the grid looks for: the saved one is
             # found under the boxes that name it (found), nearest first
             plain = {"disassemble": True}
@@ -2006,7 +2018,7 @@ def sliding_resume_advice(e):
             advice = e.call("sliding.resumeAdvice", {"problem": p, "options": plain})
             check({k: v for k, v in advice.items() if k != "found"} ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-                   "carry": None, "carryWhy": None},
+                   "carry": None, "carryWhy": None, "halfBuilt": None},
                   f"another search without optimized paths {advice}")
             got = advice["found"]
             check(got is not None and {k: got[k] for k in found} == found and
@@ -2050,7 +2062,8 @@ def sliding_resume_advice(e):
             for options in (efficient, from_saved):
                 check(e.call("sliding.resumeAdvice", {"problem": p, "options": options}) ==
                       {"fromStartAlone": False, "savedAs": "full", "fullSaved": True,
-                       "carryOn": "none", "carry": None, "carryWhy": alone_why, "found": None},
+                       "carryOn": "none", "carry": None, "carryWhy": alone_why, "found": None,
+                   "halfBuilt": None},
                       f"saved with it off {options}")
             if not again:
                 start = len(e.events)
@@ -2071,7 +2084,7 @@ def sliding_resume_advice(e):
             check(not os.listdir(tmp), "no saved search left")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-                   "carry": None, "carryWhy": None, "found": None},
+                   "carry": None, "carryWhy": None, "found": None, "halfBuilt": None},
                   "nothing paused any more")
             if again:
                 # solved again in Efficiency mode: the same moves, its halves told

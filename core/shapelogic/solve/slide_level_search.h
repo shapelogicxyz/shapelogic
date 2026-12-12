@@ -389,6 +389,7 @@ class LevelSearch {
     search_.offloadWaitMs = 0;
     search_.offloadStoppedWhy.clear();
     search_.diskStop.reset();
+    search_.halfBuiltRoom.reset();
     search_.wallRepeats.clear();
     goal_ = s_.singleGoal();
     // A window of levels, where the search goes from both ends from its
@@ -426,8 +427,11 @@ class LevelSearch {
 
     if (!start()) {
       // not even its first file written: more room is what helps (not for
-      // a saved search that could not be read back)
-      search_.diskHeldToFree = search_.outcome == SlideOutcome::Disk && !search_.savedUnread;
+      // a saved search that could not be read back); a stop before a move a
+      // pause cut short went on (halfBuiltHasRoom) has said which
+      if (!search_.diskStop) {
+        search_.diskHeldToFree = search_.outcome == SlideOutcome::Disk && !search_.savedUnread;
+      }
       return;
     }
     const SlideOutcome end = loop(chain);
@@ -485,6 +489,7 @@ class LevelSearch {
     if (!savedNow && save && levelKept_) {
       tellLog(LogLevel::Debug, "The search could not be saved with the work kept of the level "
                                "it was making: it is saved without it.");
+      tellKeptSave(SlideKeptStep::Unsaved);
       dropKept();
       savedNow = saveState(stopped ? search_.stopProgress : nullptr);
     }
@@ -1053,6 +1058,30 @@ class LevelSearch {
         search_.meeting = std::move(meeting);
         return false;
       }
+      if (resumed == Resumed::NoRoom) {
+        // The move a pause cut short has not the room to go on from what
+        // it kept (halfBuiltHasRoom): the search stops for the disk before
+        // it, as one stops between two levels, and nothing is written:
+        // state.bin, the sidecar and every file they name are as they were
+        // found, so the next Continue takes the same work up once there is
+        // room (or makes the move again, the work dropped: dropHalfBuilt).
+        search_.visited = visited_;
+        search_.depth = std::uint64_t{fwd_.depth} + bwd_.depth;
+        if (search_.depthProgress != nullptr) {
+          search_.depthProgress->store(search_.depth, std::memory_order_relaxed);
+        }
+        if (search_.onDepth) {
+          search_.onDepth(search_.depth);
+        }
+        folder_.keep = true;
+        search_.saved = true;
+        search_.outcome = SlideOutcome::Disk;
+        tellLog(LogLevel::Warning,
+                search_.error + " The search is saved in " + folder_.place().string() + ", " +
+                    deepText() + ", with the work of move " +
+                    std::to_string(search_.depth + 1) + " so far.");
+        return false;
+      }
       // Nothing of what resume took up stays: an end's depth and levels,
       // the visited sets (their files are kept: resume saw to that).
       fwd_ = Side{};
@@ -1132,6 +1161,7 @@ class LevelSearch {
     No,       // a saved search that cannot be carried on; resumeWhy_ says why
     Stopped,  // a saved search, left as it was: a stop came while it was taken up
     Met,      // a saved search whose two ends had met: metAt_ and the depths
+    NoRoom,   // a saved search, left as it was: no room for the move a pause cut short
   };
 
   // How a merge into the visited sets ended (insertVisited).
@@ -1523,6 +1553,18 @@ class LevelSearch {
                                  secondsText(restoreVisitedTime_) + ".");
     // chosen once the saved sets are open, so that they count as its own
     setDiskBudget();
+    if (!halfBuiltHasRoom()) {
+      // (left as it was found: the state's files and what was taken up of
+      // the move, with its sidecar)
+      for (auto& [name, set] : opened) {
+        set->keepFile();
+      }
+      keepKeptFiles();
+      return Resumed::NoRoom;
+    }
+    for (const std::string& line : std::exchange(keptTold_, {})) {
+      tellLog(LogLevel::Info, line);
+    }
     // what the state names stays whole until the first save of this run
     // (a search that only saves when it stops lets its levels go as ever)
     if (search_.autosave) {
@@ -2307,8 +2349,10 @@ class LevelSearch {
     search_.partsTakenUp = p.nextPass;
     const std::string level = "The " + std::string(p.end == 1 ? "goal" : "start") +
                               " end's level " + std::to_string(p.depth + 1);
+    // (told once the move has the room to go on: halfBuiltHasRoom)
+    keptTold_.clear();
     if (p.nextPass != 0) {
-      tellLog(LogLevel::Info,
+      keptTold_.push_back(
               level + ", made in " + std::to_string(p.passes) + " parts, goes on with its pass " +
                   std::to_string(p.nextPass + 1) + ": the parts its first " +
                   std::to_string(p.nextPass) + (p.nextPass == 1 ? " pass" : " passes") +
@@ -2319,7 +2363,7 @@ class LevelSearch {
     // the passes done alone: told above)
     if (kept.blocks && kept.blocks->keys != 0) {
       const std::size_t runs = kept.blocks->runs.size() + kept.blocks->oneWay.size();
-      tellLog(LogLevel::Info,
+      keptTold_.push_back(
               level + " goes on where the pause left its expansion: " +
                   std::to_string(kept.blocks->keys) + " of its " + std::to_string(p.curKeys) +
                   " arrangements" +
@@ -2657,6 +2701,122 @@ class LevelSearch {
                   "; free there " + (disk_.free ? bytesText(*disk_.free) : "unknown") +
                   ", counting its own files " + bytesText(own) + ".");
     }
+  }
+
+  // The bytes of the files of what was taken up of a level a pause cut
+  // short (levelKept_): its parts and runs.
+  [[nodiscard]] std::uint64_t keptBytes() const {
+    std::uint64_t bytes = 0;
+    if (!levelKept_) {
+      return bytes;
+    }
+    for (const SetPtr<Key>& set : levelKept_->parts) {
+      bytes += set->bytes();
+    }
+    if (levelKept_->blocks) {
+      for (const std::vector<SetPtr<Key>>* list :
+           {&levelKept_->blocks->runs, &levelKept_->blocks->oneWay}) {
+        for (const SetPtr<Key>& set : *list) {
+          bytes += set->bytes();
+        }
+      }
+    }
+    return bytes;
+  }
+
+  // The disk the move a pause cut short still needs, reckoned again as the
+  // saved search is taken up, once its disk is chosen and before the move
+  // goes on from what was kept (D.6): the disk checks run between two
+  // levels, and the disk may have filled, or the budget have been lowered,
+  // since the pause. The move needs what the disk check before it reckoned
+  // (nextLevelNeed, in the passes it was cut in), less the kept files,
+  // which are on the disk already and count in what the search takes
+  // (store_.adopt); the budget holds the levels without them, as it held
+  // them before the move began (a move's runs are never held to it).
+  // SlideSearch::halfBuiltRoom has the figures. False where the move has
+  // not the room: the disk stop is told (diskStop's halfBuilt, error,
+  // diskHeldToFree), and the caller leaves the folder as it was found.
+  // Nothing is checked of work the loop drops (another end's level, a
+  // later pass of an end's first level after a carry) or of a search at
+  // its depth limit, which stops before the move.
+  bool halfBuiltHasRoom() {
+    if (!levelKept_ || !diskChosen_ || !fwd_.cur || (bidirectional_ && !bwd_.cur)) {
+      return true;
+    }
+    // the end the loop expands next, as it picks it
+    const Side& side = (bidirectional_ && bwd_.cur->size() < fwd_.cur->size()) ? bwd_ : fwd_;
+    const std::uint64_t depth = std::uint64_t{fwd_.depth} + bwd_.depth;
+    if (levelKept_->goalEnd != (&side == &bwd_) || levelKept_->depth != side.depth ||
+        (atCut(side) && levelKept_->nextPass != 0) ||
+        (search_.maxDepth != 0 && depth >= search_.maxDepth)) {
+      return true;
+    }
+    SlideHalfBuiltRoom room;
+    room.keptBytes = keptBytes();
+    const std::pair<std::uint64_t, std::uint64_t> used = store_.used();
+    room.usedBytes = used.second;
+    room.ownBytes = used.second - std::min(used.second, sharedFileBytes(folder_.dir));
+    room.memoryBytes = used.first;
+    room.reserveBytes = reserve();
+    room.passes = std::max(levelKept_->passes, 1U);
+    const std::uint64_t whole = nextLevelNeed(side, *side.cur, room.passes);
+    room.restBytes = whole > room.keptBytes ? whole - room.keptBytes : 0;
+    room.anewPasses =
+        search_.parts != 0 ? std::min(search_.parts, kSlideMaxParts) : kSlideAutoParts;
+    room.anewBytes = nextLevelNeed(side, *side.cur, room.anewPasses);
+    search_.halfBuiltRoom = room;
+    const std::optional<std::uint64_t> free = freeDisk();
+    const SlideHalfBuiltFit fit = halfBuiltFit(room, disk_.bytes, free);
+    tellLog(LogLevel::Debug,
+            "Move " + std::to_string(depth + 1) + ", which a pause cut short, keeps " +
+                bytesText(room.keptBytes) + " on the disk and may take " +
+                bytesText(room.restBytes) + " more in " + std::to_string(room.passes) +
+                (room.passes == 1 ? " pass" : " passes") + " (made again, " +
+                bytesText(room.anewBytes) + " in " + std::to_string(room.anewPasses) +
+                "); the search takes " + bytesText(room.usedBytes) + " of the " +
+                bytesText(disk_.bytes) + " it may, memory " + bytesText(room.memoryBytes) +
+                ", a reserve of " + bytesText(room.reserveBytes) + ", free " +
+                (free ? bytesText(*free) : std::string("unknown")) + ": " +
+                (fit.fits            ? "it goes on."
+                 : fit.dropMakesRoom ? "no room, but made again in more passes it has room."
+                                     : "no room."));
+    if (fit.fits) {
+      return true;
+    }
+    SlideDiskStop d;
+    d.byLimit = fit.byLimit;
+    d.needBytes = fit.needBytes;
+    d.freeBytes = fit.freeBytes;
+    d.movableBytes = window_ != 0 ? windowMovableBytes() : keptMovableBytes();
+    const std::uint64_t levels = room.usedBytes - std::min(room.usedBytes, room.keptBytes);
+    const std::uint64_t lack =
+        fit.byLimit ? levels - std::min(levels, disk_.bytes)
+                    : fit.needBytes - std::min(fit.needBytes, fit.freeBytes);
+    d.offloadHelps = !offloadOn_ && search_.offloadStoppedWhy.empty() && d.movableBytes > 0 &&
+                     d.movableBytes >= lack;
+    d.halfBuilt = SlideHalfBuiltStop{folder_.dir.string(), depth + 1, room, fit};
+    search_.diskStop = std::move(d);
+    const std::string parent = folder_.dir.parent_path().string();
+    if (fit.byLimit) {
+      char gb[32];
+      std::snprintf(gb, sizeof(gb), "%.1f GB", static_cast<double>(disk_.bytes) / 1e9);
+      const std::string reason = diskBudgetReason(disk_);
+      search_.diskHeldToFree = disk_.heldToFree;
+      search_.error = "The search takes more than the disk space it may use (" + std::string(gb) +
+                      " in " + parent + (reason.empty() ? "" : ", " + reason) +
+                      "), without the " + bytesText(room.keptBytes) + " of move " +
+                      std::to_string(depth + 1) + "'s work so far: it cannot go on with that move.";
+    } else {
+      search_.diskHeldToFree = true;
+      search_.error = "The disk is nearly full: move " + std::to_string(depth + 1) +
+                      ", whose work so far takes " + bytesText(room.keptBytes) +
+                      ", needs about " + bytesText(fit.needBytes) + " more in " + parent +
+                      " to go on, and the disk has " + bytesText(fit.freeBytes) + " free." +
+                      (fit.dropMakesRoom ? " Made again from its start, its work so far "
+                                           "dropped, the move has the room."
+                                         : "");
+    }
+    return false;
   }
 
   // A save asked for the next level's end (SlideSearch::saveSoon) is taken:
@@ -6211,6 +6371,10 @@ class LevelSearch {
   // state (takeUpKept), every file it names as it was: until the level goes
   // on and its merges take them, or they are dropped (forgetSidecar).
   bool sidecarThere_ = false;
+  // What takeUpKept tells of the work it took up, told once the move has
+  // the room to go on from it (resume, halfBuiltHasRoom): a run that stops
+  // for the disk before the move never says it went on.
+  std::vector<std::string> keptTold_;
   // The tests' stop inside a move (SlideSearch::stopAtGrab): the run's
   // stop source it asks for a pause, the pass and the block it stops at in
   // the move under way (armGrabStop), and whether it did (set by the thread
