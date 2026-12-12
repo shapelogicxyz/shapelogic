@@ -122,10 +122,10 @@ xhigh, and the Status says so.
 
 ## Status
 
-Not built.
+Stages 0 and 1 built.
 
-- [ ] Stage 0: worktree, branch, builds — Opus 5.5, low
-- [ ] Stage 1: timing tool and baseline — Opus 5.5, medium
+- [x] Stage 0: worktree, branch, builds — Opus 5.5, low (the dev and release builds took 3.4 min)
+- [x] Stage 1: timing tool and baseline — Opus 5.5, medium
 - [ ] Stage 2: faster vertex merging — Opus 5.5, high
 - [ ] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
 - [ ] Stage 4: engine mesh cache — Opus 5.5, high
@@ -484,3 +484,73 @@ finished`
 
 (Each stage writes its paragraph here: what it changed, the timing
 tool's numbers beside the baseline, the suites run and their results.)
+
+**Stage 1 (2026-12-12): the timing tool and the baseline.** Added
+`web/tools/time-select.ts` (`node web/tools/time-select.ts <engine>
+<puzzle> [--json FILE] [--turns N]`; the engine's search folders in a
+scratch folder) and the fixture
+`tests/data/puzzles/perf/square-dissection-plates.xmpuzzle` (the main
+checkout's `tmp/SquareDissection-bevel1-unique.xmpuzzle`, 895 bytes;
+only the recursive fixture sweeps see the new folder: the open-report
+case and the web tests' saved copies). ARCHITECTURE.md names both in the
+`web/` and `tests/data/` rows. The baseline, on the fixture's 11 saved
+solutions of 9 placed pieces (ms; median / worst over the 11 choices;
+1-minute load 2.2 before the release run, 2.1 before the Debug one):
+
+| Engine | `solution.get` | `shape.mesh` x 9 | `playback.open` | `playback.mesh` x 9 | A choice | 24 x 25 alone, 50 turns |
+|---|---|---|---|---|---|---|
+| `build/release` | 0.1 / 0.2 | 108 / 114 | 41 / 43 | 109 / 111 | 258 / 263 | 15.4 / 17.1 |
+| `build/dev` (Debug) | 0.2 / 0.2 | 874 / 1080 | 248 / 287 | 872 / 987 | 1995 / 2259 | 131 / 192 |
+
+These are well below the Context's numbers (0.6 to 1.3 s release, 5.5 to
+9 s Debug), which were taken on a busy machine (the load was 10 to 28
+minutes before these runs). So on this quiet machine the release
+engine's choice already meets the 0.3 s target (0.26 s); the Debug
+engine's 2.0 s does not meet 1.5 s. The drawing meshes, untransformed
+(triangles, vertices, the frame's bytes):
+
+| Shape | Triangles | Vertices | Bytes |
+|---|---|---|---|
+| S1 22 x 24 | 19,048 | 42,288 | 1.57 MB |
+| S2 18 x 25 | 16,228 | 36,024 | 1.34 MB |
+| S3 18 x 20 | 12,968 | 28,784 | 1.07 MB |
+| S4 21 x 23 | 17,420 | 38,672 | 1.43 MB |
+| S5 24 x 25 | 21,652 | 48,072 | 1.78 MB |
+| S6 17 x 20 | 12,244 | 27,176 | 1.01 MB |
+| S7 22 x 25 | 19,844 | 44,056 | 1.63 MB |
+| S8 20 x 25 | 18,036 | 40,040 | 1.48 MB |
+| S9 18 x 23 | 14,924 | 33,128 | 1.23 MB |
+| S10 Tray | 152,620 | 339,040 | 12.56 MB (122 ms release, 1.17 s Debug) |
+
+IPC: a choice moves 25.07 MB of meshes from the engine, 12.5 MB for the
+assembled view and the same again for the playback. The 99 placed pieces
+of the 11 solutions are only 15 different (shape, turn) meshes (the
+plates lie flat in few turns), so the renderer's `MeshCache` (48 entries)
+already serves most assembled views. The renderer's share, measured with
+a scratch build of the app (`tmp/select-timing/marks.patch`:
+`performance.mark` in `loadAssembled`, around each `buildMesh`, in
+`openPlayback` and `showPlayback`, and two `requestAnimationFrame`s after
+each `setSolution` for "drawn"; built to `web/out-timing`, run hidden with
+the release engine by `tmp/select-timing/renderer-select.ts`, two passes
+over the 11 rows, the window closed after), ms from the click, median
+(worst, a choice whose meshes missed the cache):
+
+| From the click to | ms |
+|---|---|
+| `solution.get` answered | 4 (5) |
+| the assembled meshes in (cache hit / miss) | 4 / 68 to 76 |
+| the 9 `buildMesh`es of the assembled view (sum) | 25 (11 when the meshes came new) |
+| the assembled view drawn | 35 (98) |
+| `playback.open` asked (the 120 ms `OPEN_AFTER_MS` rest included) | 151 (208) |
+| `playback.open` answered | 218 (263) |
+| the playback's meshes in and built (`buildMesh` sum 11) | 332 (376) |
+| the playback drawn | 344 to 352 (385) |
+
+So in the app a choice shows its assembled view in 35 to 100 ms and its
+playback in about 0.35 s, of which 120 ms is the rest before the
+playback is asked, about 70 ms `playback.open` and about 115 ms the
+nine `playback.mesh` calls (the playback's meshes are never cached in the
+renderer). Suites: `just app-check` passed; `just app-test` passed (114
+files, 1,519 tests); ctest `architecture-map` passed; the `[slow]` case
+"open report: a file this version wrote has nothing to repair", which
+opens every file under `tests/data/puzzles` recursively, passed.
