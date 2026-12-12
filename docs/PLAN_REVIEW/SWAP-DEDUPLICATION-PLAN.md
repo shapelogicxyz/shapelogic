@@ -1,5 +1,16 @@
 # Plan: remove swaps of similar pieces (aggressive de-duplication)
 
+**To be built (2026-12-12), after SOLUTION-SELECT-SPEED-PLAN.** The plan
+is committed on main. Its worktree `feature_swap-dedupe` (branch
+`feature/swap-dedupe`) is made from main once the select-speed branch has
+been merged into it. **No commit is made on the main branch** while the
+plan is built: every stage's commit goes on `feature/swap-dedupe`. The
+user asked (2026-12-12) that, once every stage is clean and passing, the
+guide's screenshots are retaken (`just docs-screenshots`), the
+documentation updated and the site's demo rebuilt (`just site-demo`), and
+then the branch is merged into main (not pushed); after the merge the
+worktree and branch are removed and the main checkout's builds rebuilt.
+
 ## Context
 
 Written on 2026-12-12 on `main` at 47f6484, for the user's request:
@@ -271,7 +282,9 @@ solution as its own group. A limit other than 2 or 3 is an
 ## Stages
 
 **Commits:** commit after every finished stage, on the plan's branch
-only. Never push or merge to main until the user says so. The stage agent
+only; no commit is made on main. Never push. The merge into main comes
+after stage 5, the audit, the screenshots and the demo, when everything
+is clean and passing (the user asked for it on 2026-12-12). The stage agent
 writes its commit message to `build/commit-msg-<stage>.txt`; the
 coordinator stages everything and commits with it.
 

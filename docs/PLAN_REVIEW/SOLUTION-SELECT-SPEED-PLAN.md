@@ -1,7 +1,12 @@
 # Plan: choosing a solution without the wait (faster piece meshes)
 
-**Not built (2026-12-12).** Nothing of this plan is built, and no worktree
-or branch exists yet: stage 0 makes them.
+**Being built (2026-12-12).** The plan was committed on main (43d43fba)
+and the worktree `/Users/colin/git/shapelogic/feature_select-speed`
+(branch `feature/select-speed`) made from it. **No commit is made on the
+main branch** while the plan is built: every stage's commit goes on
+`feature/select-speed`. The user asked (2026-12-12) that, once every
+stage is done, clean and passing, the branch is merged into main (not
+pushed); after the merge the worktree and branch are removed.
 
 ## Context
 
@@ -110,7 +115,9 @@ xhigh, and the Status says so.
    coordinator on the plan's branch, with the message the stage's agent
    writes to a file in its scratchpad (one commit per stage; stage 6 makes
    two, `Engine: shape.meshes` first). Agents never commit, stage or `git
-   stash`. Nothing is pushed or merged into main until the user says.
+   stash`. No commit is made on main; nothing is pushed. The merge into
+   main comes after stage 9, when everything is clean and passing (the
+   user asked for it on 2026-12-12).
 7. A stage that turns out much bigger than written stops and says so.
 
 ## Status
@@ -152,20 +159,18 @@ Not built.
 
 **Agent:** Opus 5.5, low.
 
-1. This plan is uncommitted in the main checkout's `docs/PLAN_REVIEW/`.
-   Check that main is at 2e2596d7 or later (leave other sessions'
-   uncommitted files in the main checkout alone).
+1. This plan is committed on main (43d43fba); nothing is copied or
+   deleted in the main checkout, and no commit is made there.
 2. `git worktree add -b feature/select-speed
    /Users/colin/git/shapelogic/feature_select-speed main`.
-3. Copy this plan into the new worktree's `docs/PLAN_REVIEW/`, then
-   delete the uncommitted copy in the main checkout. The coordinator
-   commits it on the new branch.
+3. The coordinator commits this note (no commit on main) on the new
+   branch.
 4. `just build dev`, `just build release`, `just app-install`, then `node
    web/node_modules/electron/install.js` (a new worktree's install skips
    Electron's download).
 
-**Commit message.** `Plan: choosing a solution without the wait (faster
-piece meshes)`
+**Commit message.** `Plan: choosing a solution without the wait, built on
+feature/select-speed; no commit on main`
 
 ## Stage 1: the timing tool and the baseline (Opus 5.5, medium)
 
@@ -468,8 +473,9 @@ the Done paragraph.
 3. The Status and Done lines complete, with the final numbers beside
    the baseline. Move this plan to `docs/PLAN_FINISHED/` and fix links
    to it.
-4. The work stays on `feature/select-speed`; merging into main is the
-   user's to ask for.
+4. The coordinator merges `feature/select-speed` into main once every
+   suite of the stages is clean and passing (the user asked for this on
+   2026-12-12; not pushed), then removes the worktree and the branch.
 
 **Commit message.** `Docs: choosing a solution without the wait, the plan
 finished`
