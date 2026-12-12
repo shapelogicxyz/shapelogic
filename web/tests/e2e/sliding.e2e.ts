@@ -1183,9 +1183,10 @@ test('the crash recovery journal writes a sliding search as it runs, never pausi
     await runEnded(page, 'paused');
     await expect(page.locator('#slvActivity')).toHaveText('Search paused');
     await expect(page.locator('#slvPct')).toHaveText('0.0%');
-    // paused, the Details line says it as it did while the search ran
+    // paused, the Details line says it as it did while the search ran, and
+    // the note of the move's work the pause kept when it cut one short
     await expect(page.locator('#slvDetails')).toContainText(
-      /^\S+ moves deep\. Scanned .+ arrangements\.$/,
+      /^\S+ moves deep\. Scanned .+ arrangements\.( Move \S+’s work so far is kept: .+\.)?$/,
     );
     const sp = await shownProblem(page);
     await expect(page.locator(`#slvProbs .row[data-id="${sp}"] .st`)).toHaveText('paused');
