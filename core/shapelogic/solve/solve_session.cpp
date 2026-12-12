@@ -245,6 +245,16 @@ void SolveSession::pause(PauseReason why) {
   requestStop(s, StopKind::Pause);
 }
 
+void SolveSession::dropMove() {
+  StopSource s;
+  {
+    const std::lock_guard<std::mutex> lock(runMutex_);
+    s = runDrop_;
+  }
+  // (any kind: the search only asks whether it is requested)
+  requestStop(s, StopKind::Pause);
+}
+
 // The wish is kept here and nowhere else until the level ends: the search
 // has no flag of its own, and its save point's token, once asked for, is
 // never reset (decision 0004), so it is asked for only by the search's own
@@ -590,6 +600,7 @@ void SolveSession::resetRun(const SolveOptions& o, Plan& plan) {
     const std::lock_guard<std::mutex> lock(runMutex_);
     runStop_ = StopSource();
     assemblyStop_ = runStop_.child();
+    runDrop_ = StopSource();
     runOptions_ = o;
     plan.assemblyToken = assemblyStop_.token();
     // the take-aparts there are now are the last run's (startWorkers)
@@ -1232,6 +1243,8 @@ void SolveSession::failRun(const std::exception_ptr& error) {
 
 StopToken SolveSession::runToken() const { return runStop_.token(); }
 
+StopToken SolveSession::dropToken() const { return runDrop_.token(); }
+
 bool SolveSession::runStopRequested() const { return runStop_.stopRequested(); }
 
 StopKind SolveSession::runStopKind() const { return runStop_.kind(); }
@@ -1732,6 +1745,8 @@ SolveProgress SolveSession::progress() const {
     stopping = isActive(st) &&
                (runStop_.stopRequested() || levelEnd == SlideRun::LevelEnd::Taken);
     p.pausing = stopping && runStop_.kind() != StopKind::Abort;
+    // (told by slidingProgress with the stop's progress, or not at all)
+    p.stopDropped = runDrop_.stopRequested();
     p.slidePauseAtEnd = isActive(st) && levelEnd != SlideRun::LevelEnd::None;
     p.slideCanWait = canWaitLocked();
     rotations = runOptions_.checkRotations;

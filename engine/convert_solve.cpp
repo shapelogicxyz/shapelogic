@@ -105,6 +105,10 @@ void searchSettingsInto(const State& s, SolveOptions& o) {
   o.sliding.offload.maxPercent = s.settings.slideOffloadDiskPercent;
   o.sliding.offload.minFree = gbToBytes(s.settings.slideOffloadMinFreeGB).value_or(0);
   o.sliding.offload.whenFull = s.settings.slideOffloadWhenFull;
+  // the tests' slow flush of a pause (the app's e2e tests of its Saving
+  // dialog, D.7): an environment switch of the engine's, never of the
+  // core's, which takes it as an option
+  o.sliding.flushPaceMs = s.testFlushPaceMs;
   o.stacking.workDir = s.settings.panexFolder;
   o.stacking.diskBudget = gbToBytes(s.settings.panexDiskGB).value_or(0);
   // the memory of both: a share of what the searches running at once
@@ -382,10 +386,16 @@ Json progressJson(const SolveProgress& g) {
   j["stopKind"] = g.stage != SolveStage::Stopping ? Json(nullptr)
                   : g.pausing                     ? Json("pause")
                                                   : Json("abort");
-  j["slideStop"] = g.slideStopping ? Json{{"saving", g.stopSaving},
-                                          {"doneBytes", g.stopBytes},
-                                          {"totalBytes", g.stopTotalBytes}}
-                                   : Json(nullptr);
+  j["slideStop"] = g.slideStopping
+                      ? Json{{"saving", g.stopSaving},
+                             {"doneBytes", g.stopBytes},
+                             {"totalBytes", g.stopTotalBytes},
+                             {"flushing", g.stopFlushing},
+                             {"flushDoneBytes", g.stopFlushBytes},
+                             {"flushTotalBytes", g.stopFlushTotalBytes},
+                             {"move", g.stopMove == 0 ? Json(nullptr) : Json(g.stopMove)},
+                             {"dropped", g.stopDropped}}
+                      : Json(nullptr);
   j["atSavePoint"] = g.atSavePoint;
   j["pausedAtLevelEnd"] = g.pausedAtLevelEnd;
   j["slideCanWait"] = g.slideCanWait;

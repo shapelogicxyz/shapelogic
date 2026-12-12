@@ -642,13 +642,27 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
   }
   if (stopping) {
     p.slideStopping = slide_.searching.load(std::memory_order_relaxed) > 0;
-    if (p.slideStopping && slide_.stop.saving.load(std::memory_order_acquire)) {
-      p.stopSaving = true;
-      p.stopTotalBytes = slide_.stop.totalBytes.load(std::memory_order_relaxed);
-      p.stopBytes =
-          std::min(slide_.stop.doneBytes.load(std::memory_order_relaxed), p.stopTotalBytes);
+    if (p.slideStopping) {
+      const sliding::SlideStopProgress& t = slide_.stop;
+      // (each flag before what it says is told: the totals are set first)
+      p.stopSaving = t.saving.load(std::memory_order_acquire);
+      p.stopFlushing = !p.stopSaving && t.flushing.load(std::memory_order_acquire);
+      // the save's total is told from the flush on (what it will write)
+      if (p.stopSaving || p.stopFlushing) {
+        p.stopTotalBytes = t.totalBytes.load(std::memory_order_relaxed);
+        p.stopBytes = p.stopSaving
+                          ? std::min(t.doneBytes.load(std::memory_order_relaxed), p.stopTotalBytes)
+                          : 0;
+      }
+      if (p.stopFlushing) {
+        p.stopFlushTotalBytes = t.flushTotalBytes.load(std::memory_order_relaxed);
+        p.stopFlushBytes =
+            std::min(t.flushDoneBytes.load(std::memory_order_relaxed), p.stopFlushTotalBytes);
+      }
+      p.stopMove = t.move.load(std::memory_order_relaxed);
     }
   }
+  p.stopDropped = p.stopDropped && p.slideStopping;
 }
 
 // What a sliding run does with a start layout: Find Solutions keeps a start
@@ -692,11 +706,11 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.pool = slide_.pool.get();
       search.memoryShare = o.memoryShare.get();
       search.stopProgress = &slide_.stop;
+      search.dropKept = dropToken();
       search.resume = slide_.resume;
       search.onLog = [this](LogLevel level, const std::string& text) { addLog(level, text); };
       search.onFreed = [this](const sliding::SlideFreed& freed) { onSlideFreed(freed); };
-      slide_.stop.saving.store(false, std::memory_order_relaxed);
-      slide_.stop.flushing.store(false, std::memory_order_relaxed);
+      slide_.stop.clear();
       slide_.phase.end();
       slide_.halves.end();
       slide_.parts.end();

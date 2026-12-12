@@ -2115,7 +2115,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
                pretendDiskBytes, oneEnd, legacy, likePiecesApart, packing, minKeyBits,
                gridStopsApart, plainKeys, maxDepth, window, meetingOnly, windowFromSaved, ranked,
                relaxed, parts, wallExtra, thinWall, keepSaved, freeDisk, relaxedFromWindow,
-               rankedDefault] = settings;
+               rankedDefault, flushPaceMs] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -2170,6 +2170,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   //   name it had without this), and a saved search is found under either
   //   (triesRanked), so Continue with the same options never begins beside one. Only
   //   SlidingOptions::packedKeys turns it off, an A/B switch of the command line.
+  // - flushPaceMs: the tests' slower keeping of a move's work at a pause.
   return n;
 }
 

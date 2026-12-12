@@ -44,6 +44,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -482,16 +483,34 @@ class LevelSearch {
     if (levelKept_ && !(stopped && !aborted())) {
       dropKept();
     }
+    // A pause told to keep nothing of the move (dropKept, D.7) saves the
+    // search as it would without that work: before its save, and after it
+    // (below) where the drop came while it ran.
+    if (levelKept_ && dropAsked()) {
+      dropAsKept();
+    }
     tellKeptSave(SlideKeptStep::Flushed);
     folder_.keep = false;
     bool asLastSaved = false;
-    bool savedNow = save && saveState(stopped ? search_.stopProgress : nullptr);
+    SlideStopProgress* const stopTold = stopped ? search_.stopProgress : nullptr;
+    if (stopTold != nullptr) {
+      stopTold->move.store(levelKept_ ? movesMade() + 1 : 0, std::memory_order_relaxed);
+    }
+    bool savedNow = save && saveState(stopTold);
     if (!savedNow && save && levelKept_) {
       tellLog(LogLevel::Debug, "The search could not be saved with the work kept of the level "
                                "it was making: it is saved without it.");
       tellKeptSave(SlideKeptStep::Unsaved);
       dropKept();
-      savedNow = saveState(stopped ? search_.stopProgress : nullptr);
+      if (stopTold != nullptr) {
+        stopTold->move.store(0, std::memory_order_relaxed);
+      }
+      savedNow = saveState(stopTold);
+    }
+    if (savedNow && levelKept_ && dropAsked()) {
+      // (the state is the same with the work and without it: the sidecar
+      // alone names that work, and is not written)
+      dropAsKept();
     }
     if (savedNow) {
       search_.saved = true;
@@ -2169,6 +2188,28 @@ class LevelSearch {
     levelKept_.reset();
   }
 
+  // The stop's save told to keep nothing of the move it cut short
+  // (SlideSearch::dropKept): what it holds of it goes, as the save's
+  // fallback lets it go (told to the tests as that is, before it goes),
+  // and the log says so.
+  void dropAsKept() {
+    tellDropAsked();
+    tellKeptSave(SlideKeptStep::Unsaved);
+    dropKept();
+    if (search_.stopProgress != nullptr) {
+      search_.stopProgress->move.store(0, std::memory_order_relaxed);
+    }
+  }
+
+  // The log's line for the work of the move under way dropped, as the stop
+  // was told to (SlideSearch::dropKept): before the flush, during it, or
+  // after the save.
+  void tellDropAsked() {
+    tellLog(LogLevel::Info, "The work of move " + std::to_string(movesMade() + 1) +
+                                " is dropped, as asked: the search is saved at its last whole "
+                                "move, and that move is made again when it is carried on.");
+  }
+
   // For the tests (SlideSearch::onKeptTakeUp): a step of a level going on
   // from what a pause kept of it.
   void tellKeptTakeUp(SlideTakeUpStep step) {
@@ -2895,6 +2936,14 @@ class LevelSearch {
   // pause wait, end for (cleanup item 18.4).
   [[nodiscard]] bool aborted() const { return search_.stop.kind() == StopKind::Abort; }
 
+  // The pause is told to keep nothing of the move under way
+  // (SlideSearch::dropKept).
+  [[nodiscard]] bool dropAsked() const { return search_.dropKept.stopRequested(); }
+
+  // The moves the search has made, both ends together (the API's: the move
+  // under way is the next).
+  [[nodiscard]] std::uint64_t movesMade() const { return std::uint64_t{fwd_.depth} + bwd_.depth; }
+
   // How a step that could not be made ends: an abort is the stop it is
   // (the merges end for one without marking the store failed), anything
   // else a failure.
@@ -3217,13 +3266,19 @@ class LevelSearch {
   // `back` and `oneWay` hold everything the blocks done reached: on the
   // pool's threads, a builder each at a time, files at once. Told as it
   // goes (SlideStopProgress::flushing: the bytes of keys written of those
-  // held, which are known before the first is written), and timed into
-  // `e`. False where an abort ended it, or a run could not be written (the
-  // disk may be full): nothing is kept then, and the failed write is taken
-  // back, the pause's save going on as it would have without the flush.
+  // held, which are known before the first is written, and beside them
+  // what the save will write and the move: D.7), and timed into `e`. False
+  // where an abort or a drop of the move (SlideSearch::dropKept) ended it,
+  // or a run could not be written (the disk may be full): nothing is kept
+  // then, and the failed write is taken back, the pause's save going on as
+  // it would have without the flush.
   bool keepPieces(std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>>& back,
                   std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>>& oneWay,
                   Expanded<Key>& e) {
+    if (dropAsked()) {
+      tellDropAsked();
+      return false;
+    }
     std::vector<RunBuilder<Key>*> holding;
     std::uint64_t total = 0;
     for (auto* builders : {&back, &oneWay}) {
@@ -3246,19 +3301,54 @@ class LevelSearch {
     const auto began = std::chrono::steady_clock::now();
     SlideStopProgress* const told = search_.stopProgress;
     if (told != nullptr) {
+      // What the stop's save will write once the flush is over: the sets in
+      // memory, each once, those of this expansion's runs among them (they
+      // go to the move's kept work, which the save writes with the rest;
+      // the flush's own runs are files at once). saveState reckons the same
+      // again as it begins.
+      std::uint64_t saveBytes = 0;
+      std::set<const Set*> seen;
+      const auto add = [&](const SetPtr<Key>& set) {
+        if (set && set->inMemory() && seen.insert(set.get()).second) {
+          saveBytes += set->bytes();
+        }
+      };
+      forEachLiveSet([&](SetPtr<Key>& set) { add(set); });
+      for (auto* builders : {&back, &oneWay}) {
+        for (auto& box : *builders) {
+          for (const SetPtr<Key>& run : box->value.runs) {
+            add(run);
+          }
+        }
+      }
+      told->doneBytes.store(0, std::memory_order_relaxed);
+      told->totalBytes.store(saveBytes, std::memory_order_relaxed);
+      told->move.store(movesMade() + 1, std::memory_order_relaxed);
       told->flushDoneBytes.store(0, std::memory_order_relaxed);
       told->flushTotalBytes.store(total, std::memory_order_relaxed);
       told->flushing.store(true, std::memory_order_release);
     }
     std::atomic<bool> cut{false};
     std::atomic<bool> unwritten{false};
+    // (the tests' pace: SlideSettings::flushPaceMs)
+    if (search_.flushPaceMs != 0) {
+      const auto until = began + std::chrono::milliseconds(search_.flushPaceMs);
+      while (std::chrono::steady_clock::now() < until) {
+        if (aborted() || dropAsked()) {
+          cut.store(true);
+          break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+    }
     forEachIndex(*pool_, threads_, holding.size(), [&](std::size_t i) {
       // (one that cannot be kept: the rest is dropped with it)
       if (cut.load() || unwritten.load()) {
         return;
       }
       switch (holding[i]->keep(search_.stop,
-                               told != nullptr ? &told->flushDoneBytes : nullptr)) {
+                               told != nullptr ? &told->flushDoneBytes : nullptr,
+                               search_.dropKept)) {
         case RunBuilder<Key>::Kept::Whole:
           break;
         case RunBuilder<Key>::Kept::Aborted:
@@ -3270,6 +3360,9 @@ class LevelSearch {
       }
     });
     if (told != nullptr) {
+      if (cut.load() || unwritten.load()) {
+        told->move.store(0, std::memory_order_relaxed);
+      }
       told->flushing.store(false, std::memory_order_release);
     }
     if (unwritten.load()) {
@@ -3277,6 +3370,9 @@ class LevelSearch {
       tellLog(LogLevel::Debug, "What the blocks expanded of the level cut short reached could "
                                "not be written (the disk may be full): the search is saved "
                                "without it, and the level made again.");
+    }
+    if (cut.load() && dropAsked() && !aborted()) {
+      tellDropAsked();
     }
     if (cut.load() || unwritten.load() || aborted()) {
       return false;

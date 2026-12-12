@@ -1965,11 +1965,17 @@ Result<void> withSession(const std::map<Id, std::unique_ptr<SolveSession>>& sess
 
 }  // namespace
 
-Result<void> Document::solvePause(Id problem) {
+Result<void> Document::solvePause(Id problem, bool dropMove) {
   if (Result<unsigned int> p = problemIndex(problem); !p) {
     return std::unexpected(p.error());
   }
-  return withSession(sessions_, problem, [](SolveSession& s) { s.pause(); });
+  return withSession(sessions_, problem, [dropMove](SolveSession& s) {
+    // (the drop first, so that the pause it goes with never keeps the move)
+    if (dropMove) {
+      s.dropMove();
+    }
+    s.pause();
+  });
 }
 
 Result<void> Document::solvePauseAtSavePoint(Id problem) {

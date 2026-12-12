@@ -409,7 +409,17 @@ describe('the sliding options', () => {
       slideStop: { saving: boolean; doneBytes: number; totalBytes: number } | null,
     ) => ({
       stopKind: 'pause' as const,
-      slideStop,
+      slideStop:
+        slideStop === null
+          ? null
+          : {
+              ...slideStop,
+              flushing: false,
+              flushDoneBytes: 0,
+              flushTotalBytes: 0,
+              move: null,
+              dropped: false,
+            },
       panexSearch: false,
     });
     // the move under way as last told (slideMove), by its phase

@@ -58,6 +58,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -71,6 +72,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -629,6 +631,97 @@ TEST_CASE("sliding: an abort inside a move's expansion keeps nothing, nor a paus
   }
 }
 
+// A pause told to keep nothing of the move it cut short (SlideSearch::
+// dropKept; SLIDE-PAUSE-KEEP-WORK-PLAN, D.7: the app's Drop This Move and
+// Quit Now): whether the drop comes before the pause, while its flush
+// waits to write, or while its save writes the state with the work kept,
+// the search is saved at its last whole move with nothing of that move in
+// its folder (no sidecar, no file the state does not name), the log says
+// so once, and carried on it comes to the levels of the search never
+// paused.
+TEST_CASE("sliding: a pause told to drop its move keeps nothing of it whenever the drop comes",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  KeepWorkHarness h(bothEnds(small));
+  const SlideGrabStop at{.on = true, .move = 16, .end = 1, .pass = 0, .grabs = 2};
+  const StopSource drop;
+  std::mutex logMutex;
+  std::vector<std::string> log;
+  std::atomic<unsigned int> unsaved{0};
+  const auto watch = [&](SlideSearch& s) {
+    s.dropKept = drop.token();
+    s.onLog = [&](LogLevel, const std::string& line) {
+      const std::lock_guard<std::mutex> lock(logMutex);
+      log.push_back(line);
+    };
+  };
+  KeepWorkRun run;
+  run.stopThreads = 2;
+  run.keeps = false;
+
+  SECTION("before the pause") {
+    drop.request(StopKind::Pause);
+    run.arm = watch;
+    const KeepWorkResult r = h.stopAndCarryOn(at, run);
+    CHECK(r.stopped);
+    CHECK(r.levelCut);
+  }
+
+  SECTION("while its flush waits to write") {
+    // (the flush waits a minute, as the tests' pace has it, unless the drop
+    // ends it: nothing of it is written then; told to a progress of the
+    // case's own, which outlives the run)
+    SlideStopProgress told;
+    std::jthread dropper;
+    run.arm = [&](SlideSearch& s) {
+      watch(s);
+      s.flushPaceMs = 60'000;
+      s.stopProgress = &told;
+      dropper = std::jthread([&] {
+        for (int i = 0; i < 30'000 && !told.flushing.load(); i++) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        drop.request(StopKind::Pause);
+      });
+    };
+    const KeepWorkResult r = h.stopAndCarryOn(at, run);
+    dropper.join();
+    CHECK(r.stopped);
+    CHECK(told.flushTotalBytes.load() > 0);
+    CHECK(told.flushDoneBytes.load() == 0);
+    CHECK_FALSE(told.flushing.load());
+    CHECK(told.move.load() == 0);
+  }
+
+  SECTION("while its save writes the state") {
+    // (told as the save's fallback is: the work goes, and the state written
+    // with it stands, the sidecar alone naming that work)
+    run.arm = [&](SlideSearch& s) {
+      watch(s);
+      // (the level search's own proof of what the pause kept is made before
+      // the save, of work that is then dropped: the case's checks of a
+      // pause that keeps nothing look for none)
+      s.proveBlocksKept = false;
+      s.onKeptSave = [&](SlideKeptStep step) {
+        if (step == SlideKeptStep::Flushed) {
+          drop.request(StopKind::Pause);
+        }
+        if (step == SlideKeptStep::Unsaved) {
+          unsaved++;
+        }
+      };
+    };
+    const KeepWorkResult r = h.stopAndCarryOn(at, run);
+    CHECK(r.stopped);
+    CHECK(unsaved.load() == 1);
+  }
+
+  const std::lock_guard<std::mutex> lock(logMutex);
+  CHECK(std::ranges::count_if(log, [](const std::string& line) {
+          return line.find("is dropped, as asked") != std::string::npos;
+        }) == 1);
+}
+
 // The threads' builders for a pause's flush (RunBuilder::keep): the pieces
 // held become one run, a file at once, of every key once, and the bytes of
 // keys held are told as written, all of them once the run is whole; an
@@ -704,6 +797,30 @@ TEST_CASE("sliding: a builder's last pieces are kept as a run for a pause's flus
     std::atomic<std::uint64_t> written{0};
     REQUIRE(b.keep(stop.token(), &written) == RunBuilder<std::uint64_t>::Kept::Aborted);
     // (it looked at the stop after the first keys it told)
+    CHECK(written.load() > 0);
+    CHECK(written.load() < held);
+    CHECK(b.runs.empty());
+    CHECK(b.held() == 0);
+    CHECK(store.pieces.load() == 0);
+    CHECK(store.failure == SlideOutcome::NoPath);
+    CHECK(store.error.empty());
+    CHECK_THAT(filesIn(scratch.path()), Catch::Matchers::IsEmpty());
+  }
+
+  SECTION("a drop of the move ends it, as an abort does") {
+    // (SlideSearch::dropKept, D.7: the pause goes on, its flush cut short)
+    RunBuilder<std::uint64_t> b(store, cap);
+    for (const std::uint64_t k : scattered(3 * piece + 1000, 8 * piece)) {
+      REQUIRE(b.emit(k));
+    }
+    const std::uint64_t held = b.held();
+    const StopSource stop;
+    stop.request(StopKind::Pause);
+    const StopSource drop;
+    drop.request(StopKind::Pause);
+    std::atomic<std::uint64_t> written{0};
+    REQUIRE(b.keep(stop.token(), &written, drop.token()) ==
+            RunBuilder<std::uint64_t>::Kept::Aborted);
     CHECK(written.load() > 0);
     CHECK(written.load() < held);
     CHECK(b.runs.empty());

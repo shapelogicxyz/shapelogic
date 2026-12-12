@@ -107,8 +107,21 @@ inline constexpr int kSlideCompression = 9;
 /// runs in its folder, `flushDoneBytes` of `flushTotalBytes`. Those are
 /// bytes of keys as the threads hold them (SetStore::pieces), the total
 /// known before the first is written and the same to the end; the files
-/// come to about a third of them. An abort ends the flush. It is over when
-/// `flushing` goes off, and the save follows (`saving`).
+/// come to about a third of them. An abort ends the flush, and so does a
+/// drop of the move (SlideSearch::dropKept). It is over when `flushing`
+/// goes off, and the save follows (`saving`). As the flush begins,
+/// `totalBytes` is already what the save will write (the sets in memory,
+/// each once), so that the time the whole stop takes can be told from
+/// its start (D.7: the app's Saving dialog); the save sets it again as it
+/// begins.
+///
+/// `move` is the move whose work so far the stop writes (the moves the
+/// search has made, both ends together, and one), from the flush on (or
+/// from the save on, where nothing was left to flush: a pause before any
+/// grab of a move taken up, or after a pass of a move made in parts); 0
+/// while it writes none: a stop between two moves, an abort, a pause that
+/// keeps nothing (no work folder, a later pass that is not kept), a drop,
+/// and a save that falls back to the search without it.
 struct SlideStopProgress {
   std::atomic<bool> saving{false};
   std::atomic<std::uint64_t> doneBytes{0};
@@ -116,6 +129,18 @@ struct SlideStopProgress {
   std::atomic<bool> flushing{false};
   std::atomic<std::uint64_t> flushDoneBytes{0};
   std::atomic<std::uint64_t> flushTotalBytes{0};
+  std::atomic<std::uint64_t> move{0};
+
+  /// Nothing told: a search of the next start begins.
+  void clear() {
+    saving.store(false, std::memory_order_relaxed);
+    doneBytes.store(0, std::memory_order_relaxed);
+    totalBytes.store(0, std::memory_order_relaxed);
+    flushing.store(false, std::memory_order_relaxed);
+    flushDoneBytes.store(0, std::memory_order_relaxed);
+    flushTotalBytes.store(0, std::memory_order_relaxed);
+    move.store(0, std::memory_order_relaxed);
+  }
 };
 
 
@@ -920,6 +945,13 @@ struct SlideSettings {
   /// kept run without it, as they did. No part of a search's name by
   /// itself: the name follows the keys the search runs in (searchKeyOf).
   bool rankedDefault = false;
+  /// For the tests, never set by an option of the app or the CLI (the
+  /// engine sets it from SHAPELOGIC_TEST_SLIDE_FLUSH_MS, for the app's e2e
+  /// tests of the Saving dialog): the least time a pause's flush takes, in
+  /// milliseconds. The flush waits so long before it writes, looking for an
+  /// abort and a drop of the move (SlideSearch::dropKept) every 10 ms, as
+  /// its writes do every 64 K keys; 0 waits for nothing.
+  std::uint32_t flushPaceMs = 0;
 };
 
 /// The most passes a level is made in when asked for by number
@@ -1393,6 +1425,18 @@ struct SlideSearch : SlideSettings {
   StopToken savePoint;
   /// When set, the level search tells what it does once stopped.
   SlideStopProgress* stopProgress = nullptr;
+  /// Polled once the search is stopped for a pause: a request has the pause
+  /// keep nothing of the move under way (D.7: the app's Drop This Move and
+  /// Quit Now). Asked before the pause, or while its flush runs, the flush
+  /// writes nothing more and what it wrote goes; asked while the stop's
+  /// save runs, the save writes the search at its last whole move and no
+  /// sidecar (the work kept of the move, a pass of a move made in parts and
+  /// the runs a run before this one kept with it, go with their files);
+  /// asked once the sidecar is written, it changes nothing. The search is
+  /// saved either way, as a pause before group D saved it, and the move is
+  /// made again at Continue. Never reset (decision 0004): the session makes
+  /// one source a run (SolveSession::dropMove).
+  StopToken dropKept;
   /// When set, the arrangements the search visits are added to it as it
   /// goes, so that it can count a whole solve's searches: a search carried
   /// on adds only those it visits now (its saved count is in `visited`),

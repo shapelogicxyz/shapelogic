@@ -61,7 +61,8 @@ int main(int argc, char** argv) {
   {
     sl::engine::Engine engine(std::cout, std::cerr);
     (void)engine.run(std::cin);
-    // the document goes here: its solves pause and are waited for
+    // the document goes here: its solves, paused at the run's end and told
+    // as they stopped, are waited for (with nobody reading, paused now)
   }
   std::cout.flush();
   std::cerr.flush();

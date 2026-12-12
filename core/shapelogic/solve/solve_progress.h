@@ -238,11 +238,22 @@ struct SolveProgress {
   /// Stage Stopping with a slide search under way (slideStopping): until
   /// stopSaving it finishes the step it has under way (the level being
   /// merged cannot be cut short); then it writes its levels still in memory
-  /// to its folder, stopBytes of stopTotalBytes, to be carried on.
+  /// to its folder, stopBytes of stopTotalBytes, to be carried on. Before
+  /// that, where a pause halted a move's expansion (sliding::
+  /// SlideStopProgress): while stopFlushing, what its blocks reached,
+  /// stopFlushBytes of stopFlushTotalBytes (bytes of keys), stopTotalBytes
+  /// already the save's. stopMove is the move whose work so far the stop
+  /// writes, 0 with none; stopDropped, that the pause was told to keep
+  /// nothing of the move (SolveSession::dropMove).
   bool slideStopping = false;
   bool stopSaving = false;
   std::uint64_t stopBytes = 0;
   std::uint64_t stopTotalBytes = 0;
+  bool stopFlushing = false;
+  std::uint64_t stopFlushBytes = 0;
+  std::uint64_t stopFlushTotalBytes = 0;
+  std::uint64_t stopMove = 0;
+  bool stopDropped = false;
   /// Stage Paused: the run paused at the save point it was asked for
   /// (SolveSession::pauseAtSavePoint) and for no other reason, so whoever
   /// asked saves and carries it on. False when it paused for anything

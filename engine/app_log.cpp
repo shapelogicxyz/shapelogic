@@ -230,7 +230,10 @@ void logCall(State& s, std::string_view method, const Json& params, const Reply&
                 (given.is_null() ? std::string("{}") : given.dump()) +
                 (options ? "; " + solverText(s, *options) : std::string()));
   } else if (method == "solve.pause") {
-    logLine(s, LogLevel::Info, "Pause Requested", problemOf(s, params));
+    const bool drop = params.is_object() && params.contains("dropMove") &&
+                      params["dropMove"].is_boolean() && params["dropMove"].get<bool>();
+    logLine(s, LogLevel::Info, "Pause Requested",
+            problemOf(s, params) + (drop ? ", the work of its move under way dropped" : ""));
   } else if (method == "solve.savePoint") {
     logLine(s, LogLevel::Info, "Save Point Requested",
             problemOf(s, params) + " (the crash recovery copy, or File > Save)");

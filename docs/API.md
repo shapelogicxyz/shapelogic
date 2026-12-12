@@ -2679,13 +2679,14 @@ Errors: `not_found`, `invalid_argument`, `invalid_state`, `unsupported`, `io_err
 
 ### `solve.pause`
 
-Asks the run to pause where it can be continued. The assembly search and the take-aparts under way stop and lose nothing. A sliding search loses the level it is making: the level is cut short, the search saved at its last whole level in its folder (with no slideFolder it saves nothing, and its start is searched again from the first move), and the level searched again from its start at solve.continue, unless only that level's last merge is left (every block of its last part taken and the merge into the visited sets beside it whole), which the pause lets finish: progress.slideMove tells which (cut) and the work a pause now throws away (lostMs). solve.pauseAtLevelEnd waits for the level's end instead and loses nothing. Wins over a pause at the level end or a save point asked before it. Does not wait: solve.state 'paused' follows. Refused when no run is under way.
+Asks the run to pause where it can be continued. The assembly search and the take-aparts under way stop and lose nothing. A sliding search loses the level it is making: the level is cut short, the search saved at its last whole level in its folder (with no slideFolder it saves nothing, and its start is searched again from the first move), and the level searched again from its start at solve.continue, unless only that level's last merge is left (every block of its last part taken and the merge into the visited sets beside it whole), which the pause lets finish: progress.slideMove tells which (cut) and the work a pause now throws away (lostMs). solve.pauseAtLevelEnd waits for the level's end instead and loses nothing. Wins over a pause at the level end or a save point asked before it. With dropMove the pause keeps nothing of a sliding search's level under way; asked again so while the run is stopping (stage stopping, a pause under way), it tells that pause the same: the flush of what the level's blocks reached ends, and the search is saved at its last whole level with no work of that level beside it (once that work is written, nothing changes); progress.slideStop tells the stop's flush and save, the level whose work it writes, and the drop heard (the app's Saving dialog at a close, Drop This Move and Quit Now). Does not wait: solve.state 'paused' follows. Refused when no run is under way.
 
 Params:
 
 | name | type | | description |
 |---|---|---|---|
 | `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `dropMove` | boolean |  | A sliding run: the pause keeps nothing of the level its search is making, also a pause already under way (default false). No other solve keeps such work: it changes nothing there. |
 
 Result: [Empty](#empty)
 

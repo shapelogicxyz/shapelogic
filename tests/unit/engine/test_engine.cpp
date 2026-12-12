@@ -2633,3 +2633,187 @@ TEST_CASE("engine: a paused search's half-built move is told, and dropped",
   h.result("solve.abort", {{"problem", p}});
   CHECK_FALSE(h.engine.busy());
 }
+
+// ---- a stop's saving told, and a pause told to drop its move (SLIDE-PAUSE-KEEP-WORK-PLAN, D.7)
+
+namespace {
+
+// The progress of a problem's solve, as solve.status tells it, polled until
+// `until` holds or it is no longer active (with up to 30 s for it).
+Json statusUntil(Harness& h, const std::string& p, const std::function<bool(const Json&)>& until) {
+  Json st;
+  for (int i = 0; i < 6000; i++) {
+    st = h.result("solve.status", {{"problem", p}});
+    if (until(st) || st["progress"]["stage"] == "idle" || st["state"] == "paused" ||
+        st["state"] == "finished" || st["state"] == "error" || st["state"] == "idle") {
+      return st;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return st;
+}
+
+}  // namespace
+
+// The progress of a pause's stop says what it writes (slideStop): while
+// its flush writes the work of the move under way, that move and the bytes
+// of the flush and of the save after it; solve.pause with dropMove, sent
+// then, ends the flush (here before it writes anything, the tests' pace
+// holding it), and the search is saved at its last whole move: no sidecar,
+// nothing told of a half-built move, the log saying so.
+TEST_CASE("engine: a pause's stop tells what it writes and can be told to drop the move",
+          "[engine][resume][keepwork][parallel]") {
+  const ScratchDir scratch("engine_drop_move");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}, {"log", "info"}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+
+  // One thread, held at a grab 8 moves deep or more with blocks left to
+  // take; the flush of the pause's halt waits a minute before it writes,
+  // unless the drop ends it.
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  Hold hold;
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.flushPaceMs = 60'000;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (at.load() >= 8 && end + 16 < blocks && !claimed.exchange(true)) {
+        hold.arrive();
+      }
+    };
+  });
+  const LetGo letGo({&hold}, d, id);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 1}}}});
+  REQUIRE(hold.awaitArrival(d, id));
+  const std::uint64_t move = at.load() + 1;
+  // (asked for before the pause: nothing is dropped yet, and it stays so)
+  const Json running = h.result("solve.status", {{"problem", p}});
+  CHECK(running["progress"]["slideStop"].is_null());
+  h.result("solve.pause", {{"problem", p}});
+  hold.release();
+
+  const Json flushing = statusUntil(h, p, [](const Json& st) {
+    return st["progress"]["slideStop"].is_object() &&
+           st["progress"]["slideStop"]["flushing"] == true;
+  });
+  INFO(flushing.dump());
+  REQUIRE(flushing["progress"]["stage"] == "stopping");
+  const Json& stop = flushing["progress"]["slideStop"];
+  CHECK(stop["saving"] == false);
+  CHECK(stop["move"] == move);
+  CHECK(stop["flushTotalBytes"].get<std::uint64_t>() > 0);
+  CHECK(stop["flushDoneBytes"] == 0);
+  // (what the save writes after it, known before it begins)
+  CHECK(stop["totalBytes"].get<std::uint64_t>() > 0);
+  CHECK(stop["doneBytes"] == 0);
+  CHECK(stop["dropped"] == false);
+
+  CHECK(h.result("solve.pause", {{"problem", p}, {"dropMove", true}}) == Json::object());
+  const Json after = h.result("solve.status", {{"problem", p}});
+  if (after["progress"]["stage"] == "stopping") {
+    INFO(after.dump());
+    CHECK(after["progress"]["slideStop"]["dropped"] == true);
+  }
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const Json folders = searchFoldersOf(h, p)["folders"];
+  REQUIRE(folders.size() == 1);
+  const std::filesystem::path folder = folders[0].get<std::string>();
+  CHECK(std::filesystem::exists(folder / "state.bin"));
+  CHECK_FALSE(std::filesystem::exists(folder / "partial.bin"));
+  CHECK(h.result("sliding.halfBuilt", {{"folder", folder.string()}})["halfBuilt"].is_null());
+  CHECK(h.log.str().find("The work of move " + std::to_string(move) +
+                         " is dropped, as asked") != std::string::npos);
+  // a pause of a run that is not under way is refused, dropMove or not
+  CHECK(h.errc("solve.pause", {{"problem", p}, {"dropMove", true}}) == "invalid_state");
+  CHECK(h.errc("solve.pause", {{"problem", p}, {"dropMove", 1}}) == "invalid_params");
+  h.result("solve.abort", {{"problem", p}});
+  CHECK_FALSE(h.engine.busy());
+}
+
+// The end of the engine's input (the app closed the window, or quit)
+// pauses the solves under way and tells their stop as it goes, until each
+// has ended: here a sliding search whose pause keeps the work of the move
+// it cut short, told as it writes it (the flush slowed by the tests'
+// pace), then paused, with that work beside its state.
+TEST_CASE("engine: the end of input pauses the solves and tells their stop",
+          "[engine][resume][keepwork][parallel]") {
+  const ScratchDir scratch("engine_wind_down");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  Hold hold;
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.flushPaceMs = 600;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (at.load() >= 8 && end + 16 < blocks && !claimed.exchange(true)) {
+        hold.arrive();
+      }
+    };
+  });
+  const LetGo letGo({&hold}, d, id);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 1}}}});
+  REQUIRE(hold.awaitArrival(d, id));
+  const std::uint64_t move = at.load() + 1;
+  const std::string folder = searchFoldersOf(h, p)["folders"][0];
+
+  // the input ends; the held run goes on once the wind-down has paused it
+  // (static: see "the run loop ends at the end of input or on shutdown")
+  static std::istringstream none;
+  std::jthread letItGo([&] {
+    for (int i = 0; i < 30000 && s.progress().stage != SolveStage::Stopping; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    hold.release();
+  });
+  h.out.str("");
+  CHECK(h.engine.run(none));
+  letItGo.join();
+  CHECK_FALSE(h.engine.busy());
+  CHECK(d.solveState(id) == SolveState::Paused);
+  CHECK(std::filesystem::exists(std::filesystem::path(folder) / "partial.bin"));
+
+  const Captured c = parse(h.out.str());
+  bool flushTold = false;
+  std::string last;
+  for (const Json& m : c.messages) {
+    if (m.value("method", "") == "solve.progress") {
+      const Json& stop = m["params"]["progress"]["slideStop"];
+      if (stop.is_object() && stop["flushing"] == true) {
+        flushTold = true;
+        CHECK(stop["move"] == move);
+        CHECK(stop["flushTotalBytes"].get<std::uint64_t>() > 0);
+      }
+    }
+    if (m.value("method", "") == "solve.state") {
+      last = m["params"]["state"];
+    }
+  }
+  CHECK(flushTold);
+  CHECK(last == "paused");
+}

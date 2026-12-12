@@ -60,9 +60,10 @@ RpcResult<void> running(const State& s, app::Id problem) {
 
 Reply solvePause(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
+  const bool dropMove = p.optBoolean("dropMove", false);
   SLE_CHECK(p.finish());
   SLE_CHECK(running(s, problem));
-  SLE_CHECK(s.document().solvePause(problem));
+  SLE_CHECK(s.document().solvePause(problem, dropMove));
   return Json::object();
 }
 

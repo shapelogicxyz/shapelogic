@@ -747,13 +747,18 @@
           "oneOf": [
             {
               "type": "object",
-              "description": "Stage stopping with a sliding puzzle's search under way: until saving, the search winds down the step it has under way (an expansion or the wait for the merge into the visited sets stops within moments and cuts the level short; a level's last merge, which cannot be cut short, is finished; at the end of a level, solve.pauseAtLevelEnd, there is nothing to wind down); then, for a pause, it writes its levels still in memory to its folder (the engine's slideFolder), doneBytes of totalBytes, so that solve.continue can carry it on. An abort writes nothing.",
+              "description": "Stage stopping with a sliding puzzle's search under way: until saving, the search winds down the step it has under way (an expansion or the wait for the merge into the visited sets stops within moments and cuts the level short; a level's last merge, which cannot be cut short, is finished; at the end of a level, solve.pauseAtLevelEnd, there is nothing to wind down); then, for a pause, it writes its levels still in memory to its folder (the engine's slideFolder), doneBytes of totalBytes, so that solve.continue can carry it on. Before that, where a pause halted a level's expansion and keeps what its blocks reached, it writes that (flushing, flushDoneBytes of flushTotalBytes), and the save then writes it beside the levels. An abort writes nothing. The app's Saving dialog at a close tells the time left from these (D.7).",
               "properties": {
-                "saving": {"type": "boolean"},
-                "doneBytes": {"type": "integer", "minimum": 0},
-                "totalBytes": {"type": "integer", "minimum": 0}
+                "saving": {"type": "boolean", "description": "The search writes its levels still in memory (the save); flushing is over."},
+                "doneBytes": {"type": "integer", "minimum": 0, "description": "Bytes of the save written; 0 until saving."},
+                "totalBytes": {"type": "integer", "minimum": 0, "description": "Bytes the save writes: the sets held in memory, each once. Told from the flush on (what the save will write once it is over), exact once saving; 0 before either."},
+                "flushing": {"type": "boolean", "description": "The search's threads write what the expanded blocks of the level a pause halted reached, as runs in its folder, before the save. False while it winds down, once saving, and where nothing of the level is kept (an abort, no slideFolder, a later part of a level made in parts, dropMove)."},
+                "flushDoneBytes": {"type": "integer", "minimum": 0, "description": "While flushing: bytes of keys written, of flushTotalBytes (the files come to about a third of them, compressed; about a gigabyte of keys a second on ten threads); 0 otherwise."},
+                "flushTotalBytes": {"type": "integer", "minimum": 0, "description": "While flushing: bytes of keys the threads hold, known before the first is written; 0 otherwise."},
+                "move": {"type": ["integer", "null"], "minimum": 1, "description": "The level (the Solver's move: the levels the search has made, both ends together, and one) whose work so far the stop writes, from its flush on (or from the save on where nothing was left to flush); null while it writes none: winding down, a stop between two levels or in a level's last merge (the level is then whole), an abort, no slideFolder, dropMove, and a save that had to leave that work out (the disk)."},
+                "dropped": {"type": "boolean", "description": "solve.pause with dropMove was asked of this run: the stop keeps nothing of the level under way (move goes null once it has let that go: before the flush, during it, which it ends, or during the save, which then leaves the work unnamed and deleted; asked once the save has named that work beside the state, the work stays)."}
               },
-              "required": ["saving", "doneBytes", "totalBytes"],
+              "required": ["saving", "doneBytes", "totalBytes", "flushing", "flushDoneBytes", "flushTotalBytes", "move", "dropped"],
               "additionalProperties": false
             },
             {"type": "null"}

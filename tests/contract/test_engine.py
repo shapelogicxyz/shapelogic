@@ -5007,6 +5007,94 @@ def engine_ends_when_its_reader_is_gone(e):
 
 
 @test
+def sliding_stop_told_and_its_move_dropped(e):
+    """SLIDE-PAUSE-KEEP-WORK-PLAN D.7: a sliding pause's stop tells what it
+    writes (slideStop: the move under way, the flush's bytes and the
+    save's), and solve.pause with dropMove, sent while that stop writes,
+    saves the search at its last whole move (no partial.bin); then the end
+    of the engine's input pauses a solve under way and tells its stop, its
+    last solve.state 'paused', before the engine ends with status 0. The
+    engine's test switch slows each pause's flush (2 s, unless a drop or an
+    abort ends it)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Engine(e.proc.args[0], e.api, env={"SHAPELOGIC_TEST_SLIDE_FLUSH_MS": "2000"})
+        try:
+            f.call("settings.set", {"slideFolder": tmp})
+            snap = f.call("document.open",
+                          {"path": str(FIXTURES / "sliding" / "slide_swapped_fifteen.xmpuzzle")})
+            p = snap["problems"][0]["id"]
+            options = {"disassemble": True, "threads": 1}
+
+            def flushing(x):
+                stop = x["progress"]["slideStop"]
+                return x["problem"] == p and stop is not None and stop["flushing"]
+
+            def expanding(x):
+                m = x["progress"]["slideMove"]
+                return (x["problem"] == p and x["progress"]["searchDepth"] >= 12
+                        and m is not None and m["cut"] and not m["made"] and m["part"] >= 1
+                        and 0 < m["total"] and m["done"] * 2 <= m["total"])
+
+            # paused early in the expansion of a move 13 or later until the
+            # pause cuts that expansion short (the expansion may end before
+            # the pause reaches it, with nothing to keep: then carried on and
+            # paused again)
+            ended = ["paused", "finished", "error"]
+            start = len(f.events)
+            f.call("solve.start", {"problem": p, "options": options})
+            stop = None
+            for _ in range(20):
+                f.wait_event("solve.progress", expanding, start=start, timeout=300)
+                start = len(f.events)
+                f.call("solve.pause", {"problem": p})
+                method, params = f.wait_first(
+                    [("solve.progress", flushing),
+                     ("solve.state", lambda x: x["problem"] == p and x["state"] in ended)],
+                    start=start, timeout=300)
+                if method == "solve.progress":
+                    stop = params["progress"]["slideStop"]
+                    break
+                check(params["state"] == "paused", f"the solve paused {params}")
+                start = len(f.events)
+                f.call("solve.continue", {"problem": p})
+            check(stop is not None, "no pause cut a move short in 20 tries")
+            check(stop["move"] is not None and stop["move"] >= 1, f"the move told {stop}")
+            check(stop["flushTotalBytes"] > 0 and stop["flushDoneBytes"] <= stop["flushTotalBytes"],
+                  f"the flush told {stop}")
+            check(stop["saving"] is False and stop["dropped"] is False, f"the stop {stop}")
+
+            # dropped: the flush ends, and nothing of the move is kept
+            f.call("solve.pause", {"problem": p, "dropMove": True})
+            check(wait_state(f, p, ended, start) == "paused", "the solve paused")
+            folder = f.call("solve.searchFolders", {"problem": p})["folders"]
+            check(len(folder) == 1, f"one saved search {folder}")
+            folder = pathlib.Path(folder[0])
+            check((folder / "state.bin").exists() and not (folder / "partial.bin").exists(),
+                  f"saved at its last whole move: {sorted(x.name for x in folder.iterdir())}")
+            check(f.call("sliding.halfBuilt", {"folder": str(folder)})["halfBuilt"] is None,
+                  "no half-built move told")
+            f.fails("solve.pause", {"problem": p, "dropMove": True}, "invalid_state")
+
+            # the end of input: the solve carried on is paused and told
+            start = len(f.events)
+            f.call("solve.continue", {"problem": p})
+            f.wait_event("solve.progress",
+                         lambda x: x["problem"] == p and x["progress"]["stage"] == "search"
+                         and x["progress"]["searched"] > 0, start=start, timeout=300)
+            start = len(f.events)
+            status = f.end_input(timeout=120)
+            check(status == 0, f"ended with status {status}")
+            states = [m["params"]["state"] for m in f.events[start:]
+                      if m["method"] == "solve.state" and m["params"]["problem"] == p]
+            check(states and states[-1] == "paused", f"its last state told {states}")
+            check((folder / "state.bin").exists(), "the search saved as the engine ended")
+        finally:
+            if f.proc.poll() is None:
+                f.proc.kill()
+            f.folders.cleanup()
+
+
+@test
 def shutdown(e):
     e.call("engine.shutdown")
     try:

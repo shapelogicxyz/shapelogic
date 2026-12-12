@@ -442,6 +442,16 @@ class SolveSession {
   /// without that loss. Does not wait. Any thread.
   void pause(PauseReason why = PauseReason::Asked);
 
+  /// Asks a sliding run's pause to keep nothing of the move under way
+  /// (SLIDE-PAUSE-KEEP-WORK-PLAN D.7: the app's Drop This Move and Quit
+  /// Now): the flush of what its blocks reached ends, and the search is
+  /// saved at its last whole move, as a pause saved it before group D
+  /// (sliding::SlideSearch::dropKept); once the work is written, nothing
+  /// changes. Stops nothing by itself (pause() does; ask this first). A run
+  /// with no sliding search under way, or one stopping for an abort, keeps
+  /// nothing anyway. For the run under way only. Any thread.
+  void dropMove();
+
   /// Asks a sliding run to pause at the end of the level its search is
   /// making (`on`), or takes that back (`on` false): the search goes on,
   /// and as the level ends it stops there, saved, as at a save point, with
@@ -737,6 +747,9 @@ class SolveSession {
   // the run's stop, read by the run's threads (it does not change while a
   // run is active)
   [[nodiscard]] StopToken runToken() const;
+  // the run's drop of the move a pause would keep (dropMove; the run's own
+  // thread)
+  [[nodiscard]] StopToken dropToken() const;
   [[nodiscard]] bool runStopRequested() const;
   [[nodiscard]] StopKind runStopKind() const;
   // the assembly search's stop (the save points), and whether a save
@@ -924,6 +937,10 @@ class SolveSession {
   StopSource runStop_;
   /// A child of runStop_: the assembly search alone (save points).
   StopSource assemblyStop_;
+  /// The run's drop of the move a pause would keep (dropMove): its own
+  /// source, apart from runStop_, as no stop kind says "keep nothing";
+  /// made with runStop_, never reset.
+  StopSource runDrop_;
   Assembler* published_ = nullptr;
   /// How far the assembler was when it was withdrawn.
   std::atomic<float> lastFinished_{0};

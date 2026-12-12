@@ -204,6 +204,10 @@ struct State {
   std::map<app::Id, PageOrder> pageOrders;
 
   bool shutdown = false;
+  /// For the app's e2e tests of its Saving dialog (D.7): the least time a
+  /// sliding pause's flush takes (sliding::SlideSettings::flushPaceMs),
+  /// from SHAPELOGIC_TEST_SLIDE_FLUSH_MS as the engine starts; 0 without.
+  std::uint32_t testFlushPaceMs = 0;
   /// The request being run is a notification: it gets no reply, so it
   /// may not produce a frame either (nothing would refer to it).
   bool inNotification = false;
@@ -325,8 +329,9 @@ class Engine {
   /// may still be blocked on it: `in` must then outlive the process
   /// (stdin). An exception outside a method's handler (a broken invariant
   /// in a poll or after a reply) is written to the log, once while it
-  /// repeats, and the loop goes on: only the caller letting the engine go
-  /// ends the document, which pauses and saves its solves.
+  /// repeats, and the loop goes on. At its end every solve under way is
+  /// paused and told as it stops, until none is active (windDown, D.7);
+  /// then the caller lets the engine go, which ends the document.
   bool run(std::istream& in);
 
   [[nodiscard]] State& state() { return state_; }
@@ -353,6 +358,9 @@ class Engine {
   bool guarded(std::string_view where, F&& f);
   /// The log's line for an exception no reply can carry.
   void failedOutside(std::string_view where, const char* what);
+  /// run()'s end: the solves under way paused, their events told until
+  /// none is active, while the output is read.
+  void windDown();
 
   Output out_;
   std::ostream& log_;

@@ -418,7 +418,16 @@ describe('run-text', () => {
       slideHalf: null,
       slideParts: null,
       slideWindowEdge: null,
-      slideStop: { saving: false, doneBytes: 0, totalBytes: 0 },
+      slideStop: {
+        saving: false,
+        doneBytes: 0,
+        totalBytes: 0,
+        flushing: false,
+        flushDoneBytes: 0,
+        flushTotalBytes: 0,
+        move: null,
+        dropped: false,
+      },
       slideMove: null,
     };
     const v = (lastMove: Partial<SolveProgress> | null, o: Partial<SolveProgress> = {}): RunView =>

@@ -878,8 +878,10 @@ class Document {
   /// the problem has no solve paused in memory (never run here, running,
   /// finished, or paused only in the file).
   [[nodiscard]] std::optional<SolveOptions> pausedOptions(Id problem) const;
-  /// Asks the run to pause; does not wait.
-  Result<void> solvePause(Id problem);
+  /// Asks the run to pause; does not wait. With `dropMove`, a sliding
+  /// run's pause keeps nothing of the move under way, also where the run
+  /// is already stopping (SolveSession::dropMove).
+  Result<void> solvePause(Id problem, bool dropMove = false);
   /// Asks the run to pause at a save point (autosave).
   Result<void> solvePauseAtSavePoint(Id problem);
   /// Asks a sliding run to pause at the end of the level its search is

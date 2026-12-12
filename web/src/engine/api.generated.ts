@@ -2911,11 +2911,54 @@ export interface SolveProgress {
    */
   stopKind: 'pause' | 'abort' | null;
   slideStop: {
+    /** The search writes its levels still in memory (the save); flushing is over. */
     saving: boolean;
-    /** @minimum 0 */
+    /**
+     * Bytes of the save written; 0 until saving.
+     * @minimum 0
+     */
     doneBytes: number;
-    /** @minimum 0 */
+    /**
+     * Bytes the save writes: the sets held in memory, each once. Told from the flush on (what the
+     * save will write once it is over), exact once saving; 0 before either.
+     * @minimum 0
+     */
     totalBytes: number;
+    /**
+     * The search's threads write what the expanded blocks of the level a pause halted reached, as
+     * runs in its folder, before the save. False while it winds down, once saving, and where
+     * nothing of the level is kept (an abort, no slideFolder, a later part of a level made in
+     * parts, dropMove).
+     */
+    flushing: boolean;
+    /**
+     * While flushing: bytes of keys written, of flushTotalBytes (the files come to about a third
+     * of them, compressed; about a gigabyte of keys a second on ten threads); 0 otherwise.
+     * @minimum 0
+     */
+    flushDoneBytes: number;
+    /**
+     * While flushing: bytes of keys the threads hold, known before the first is written; 0
+     * otherwise.
+     * @minimum 0
+     */
+    flushTotalBytes: number;
+    /**
+     * The level (the Solver's move: the levels the search has made, both ends together, and one)
+     * whose work so far the stop writes, from its flush on (or from the save on where nothing was
+     * left to flush); null while it writes none: winding down, a stop between two levels or in a
+     * level's last merge (the level is then whole), an abort, no slideFolder, dropMove, and a save
+     * that had to leave that work out (the disk).
+     * @minimum 1
+     */
+    move: number | null;
+    /**
+     * solve.pause with dropMove was asked of this run: the stop keeps nothing of the level under
+     * way (move goes null once it has let that go: before the flush, during it, which it ends, or
+     * during the save, which then leaves the work unnamed and deleted; asked once the save has
+     * named that work beside the state, the work stays).
+     */
+    dropped: boolean;
   } | null;
   /**
    * Stage paused: the run paused at the save point asked for (solve.savePoint) and for no other
@@ -6372,12 +6415,26 @@ export interface Methods {
    * its last part taken and the merge into the visited sets beside it whole), which the pause lets
    * finish: progress.slideMove tells which (cut) and the work a pause now throws away (lostMs).
    * solve.pauseAtLevelEnd waits for the level's end instead and loses nothing. Wins over a pause
-   * at the level end or a save point asked before it. Does not wait: solve.state 'paused' follows.
-   * Refused when no run is under way.
+   * at the level end or a save point asked before it. With dropMove the pause keeps nothing of a
+   * sliding search's level under way; asked again so while the run is stopping (stage stopping, a
+   * pause under way), it tells that pause the same: the flush of what the level's blocks reached
+   * ends, and the search is saved at its last whole level with no work of that level beside it
+   * (once that work is written, nothing changes); progress.slideStop tells the stop's flush and
+   * save, the level whose work it writes, and the drop heard (the app's Saving dialog at a close,
+   * Drop This Move and Quit Now). Does not wait: solve.state 'paused' follows. Refused when no run
+   * is under way.
    * (solve.json)
    */
   'solve.pause': {
-    params: SolveProblemParam;
+    params: {
+      problem: ProblemId;
+      /**
+       * A sliding run: the pause keeps nothing of the level its search is making, also a pause
+       * already under way (default false). No other solve keeps such work: it changes nothing
+       * there.
+       */
+      dropMove?: boolean;
+    };
     result: Empty;
     errors: 'not_found' | 'invalid_state';
   };

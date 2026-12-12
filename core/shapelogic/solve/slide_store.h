@@ -932,14 +932,17 @@ class RunBuilder {
   // files, and one thread would write it again otherwise. The bytes of
   // keys taken from the pieces are added to `written` as they go, held()
   // as it was before the call once the run is whole. An abort asked of
-  // `stop` ends it (Aborted) with nothing of the store marked failed; a
-  // run that cannot be written ends it (Failed) with the store marked as
-  // any failed write marks it, which a caller that only loses the pieces
-  // by it takes back (SetStore::forgive). The pieces are gone either way.
-  Kept keep(const StopToken& stop, std::atomic<std::uint64_t>* written) {
+  // `stop`, or any request of `drop` (the pause told to keep nothing of
+  // the move: SlideSearch::dropKept), ends it (Aborted) with nothing of
+  // the store marked failed; a run that cannot be written ends it (Failed)
+  // with the store marked as any failed write marks it, which a caller
+  // that only loses the pieces by it takes back (SetStore::forgive). The
+  // pieces are gone either way.
+  Kept keep(const StopToken& stop, std::atomic<std::uint64_t>* written,
+            const StopToken& drop = StopToken()) {
     const std::uint64_t all = held();
     gather();
-    Keeping how{.stop = &stop, .written = written};
+    Keeping how{.stop = &stop, .drop = &drop, .written = written};
     bool ok = true;
     if (!pieces_.empty()) {
       if (onWrite) {
@@ -971,9 +974,10 @@ class RunBuilder {
 
  private:
   // How a pause's flush writes its run (keep): told as it goes, ended by an
-  // abort; and what it told, and whether an abort ended it.
+  // abort or a drop; and what it told, and whether one of them ended it.
   struct Keeping {
     const StopToken* stop = nullptr;
+    const StopToken* drop = nullptr;
     std::atomic<std::uint64_t>* written = nullptr;
     std::uint64_t told = 0;
     bool aborted = false;
@@ -1050,14 +1054,14 @@ class RunBuilder {
           last = top.first;
           haveLast = true;
         }
-        // (a pause's flush: told now and then, and an abort looked for)
+        // (a pause's flush: told now and then, and an abort or a drop looked for)
         if (keeping != nullptr && (++taken & (kTellEvery - 1)) == 0) {
           const std::uint64_t bytes = kTellEvery * sizeof(Key);
           keeping->told += bytes;
           if (keeping->written != nullptr) {
             keeping->written->fetch_add(bytes, std::memory_order_relaxed);
           }
-          if (keeping->stop->kind() == StopKind::Abort) {
+          if (keeping->stop->kind() == StopKind::Abort || keeping->drop->stopRequested()) {
             keeping->aborted = true;
             break;
           }

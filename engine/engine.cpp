@@ -10,7 +10,9 @@
 #include "shapelogic/base/search_memory.h"
 #include "shapelogic/base/system.h"
 
+#include <algorithm>
 #include <array>
+#include <charconv>
 #include <condition_variable>
 #include <cstdlib>
 #include <deque>
@@ -19,6 +21,8 @@
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -45,12 +49,31 @@ std::uint64_t Settings::searchMemoryBytes() const {
                             : memoryBudget(0, true);
 }
 
+namespace {
+
+// SHAPELOGIC_TEST_SLIDE_FLUSH_MS: milliseconds, up to a minute; 0 when it is
+// not set or not a number in that range.
+std::uint32_t testFlushPace() {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): the environment is read before a thread is started
+  const char* text = std::getenv("SHAPELOGIC_TEST_SLIDE_FLUSH_MS");
+  if (text == nullptr) {
+    return 0;
+  }
+  std::uint32_t ms = 0;
+  const std::string_view v(text);
+  const auto [end, ec] = std::from_chars(v.data(), v.data() + v.size(), ms);
+  return ec == std::errc() && end == v.data() + v.size() && ms <= 60'000 ? ms : 0;
+}
+
+}  // namespace
+
 State::State(Output& output, std::ostream& logs, const MethodTable& table)
     : out(output),
       log(logs),
       methods(table),
       memory(std::make_shared<MemoryShare>(settings.searchMemoryBytes())),
-      doc(std::in_place, GridKind::Bricks) {}
+      doc(std::in_place, GridKind::Bricks),
+      testFlushPaceMs(testFlushPace()) {}
 
 bool State::stopExplorerBuild(std::uint64_t handle) {
   const auto it = explorerBuilds.find(handle);
@@ -504,6 +527,7 @@ bool Engine::run(std::istream& in) {
       lastFailure_.clear();
     }
   }
+  windDown();
   queue->stop();
   if (ended || queue->waitClosed(std::chrono::milliseconds(100))) {
     reader.join();
@@ -512,6 +536,41 @@ bool Engine::run(std::istream& in) {
     reader.detach();
   }
   return ended;
+}
+
+// The input has ended, or engine.shutdown came: every solve under way is
+// paused, and its events are told as it stops, until none is active
+// (SLIDE-PAUSE-KEEP-WORK-PLAN D.7). The app's host, which reads the
+// output until the engine ends, holds its kill while they tell progress,
+// so a sliding search that writes the work of its move for many seconds
+// is not ended under it; and a hung one, telling none, still is. Then the
+// caller lets the document go, which has nothing left to wait for. With
+// nobody reading (Output::failed) nothing is told, and the document's
+// end pauses and waits for the solves as before.
+void Engine::windDown() {
+  app::Document& d = state_.document();
+  const auto anyActive = [&d] {
+    return std::ranges::any_of(d.problemIds(),
+                               [&d](app::Id id) { return isActive(d.solveState(id)); });
+  };
+  if (out_.failed() || !anyActive()) {
+    return;
+  }
+  for (const app::Id id : d.problemIds()) {
+    // (refused only for a run that ended meanwhile: nothing to pause)
+    if (isActive(d.solveState(id)) && d.solvePause(id)) {
+      logLine(state_, LogLevel::Info, "Pause Requested",
+              problemTitle(state_, id) + ", as the engine's input ended");
+    }
+  }
+  while (!out_.failed() && anyActive()) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    (void)guarded("the solves' end", [&] { poll(); });
+  }
+  // the last of them: its end told (the poll that saw it end took it in)
+  if (!out_.failed()) {
+    (void)guarded("the solves' end", [&] { poll(); });
+  }
 }
 
 }  // namespace sl::engine

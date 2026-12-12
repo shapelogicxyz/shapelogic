@@ -61,7 +61,7 @@ class Frame:
 class Engine:
     """shapelogic_engine as a subprocess."""
 
-    def __init__(self, path, api=None, cwd=ROOT):
+    def __init__(self, path, api=None, cwd=ROOT, env=None):
         self.api = api or Api()
         # the codes of decision 0012 by errc, and those of the core's errors,
         # which a method's schema entry must declare (its "errors" list; the
@@ -72,9 +72,11 @@ class Engine:
         # tests run side by side, and two solves of one problem cannot work
         # in the same folders (decision 0035)
         self.folders = tempfile.TemporaryDirectory(prefix="sl_contract_")
+        # (`env`: more of the engine's environment, a test switch say)
         env = {**os.environ,
                "SHAPELOGIC_SLIDE_DIR": str(pathlib.Path(self.folders.name) / "sliding"),
-               "SHAPELOGIC_PANEX_DIR": str(pathlib.Path(self.folders.name) / "panex")}
+               "SHAPELOGIC_PANEX_DIR": str(pathlib.Path(self.folders.name) / "panex"),
+               **(env or {})}
         self.proc = subprocess.Popen([str(path)], cwd=cwd, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         self.next_id = 1
@@ -265,6 +267,31 @@ class Engine:
             self._event(m)
 
     # ---- end -------------------------------------------------------------------------
+
+    def end_input(self, timeout=60):
+        """Closes stdin and reads what the engine tells until it closes its
+        output (the solves it pauses as it ends: SLIDE-PAUSE-KEEP-WORK-PLAN
+        D.7); the engine must then end by itself. Its exit status."""
+        self.proc.stdin.close()
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ContractError(f"the engine told on for {timeout} s after its input ended")
+            try:
+                m = self.messages.get(timeout=left)
+            except queue.Empty:
+                continue
+            if m is None:
+                break
+            if "id" in m:
+                raise ContractError(f"an unexpected reply: {m}")
+            self._event(m)
+        try:
+            return self.proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            raise ContractError("the engine did not end after its output closed") from None
 
     def close(self):
         """Closes stdin: the engine must end by itself, with status 0."""
