@@ -3,10 +3,11 @@
 // The engine host: it starts an engine, starts another when one dies (the
 // status says so), fails calls while there is none, gives up after quick
 // deaths in a row, and starts none after stop(); its engines' protocol
-// problems reach its handlers (the app log's); and every transport takes
-// each of its handlers once.
+// problems reach its handlers (the app log's); every transport takes each
+// of its handlers once; and an ending engine's kill, and the quit's wait
+// for it, are held while its runs tell work (SLIDE-PAUSE-KEEP-WORK-PLAN D.7).
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ClientProblem } from '../../src/engine/client.ts';
 import type { EngineStatus } from '../../src/engine/client-types.ts';
@@ -18,6 +19,7 @@ import { WasmTransport } from '../../src/demo/wasm-transport.ts';
 import { EngineLines, logEngineProblems, teeStderr } from '../../src/main/app-log.ts';
 import { EngineHost } from '../../src/main/engine-host.ts';
 import { EngineStops } from '../../src/main/engine-stops.ts';
+import { HeldDeadline, STOP_QUIET_MS, WorkWatch } from '../../src/main/stop-progress.ts';
 import { FakeEngine } from '../../fake-engine/fake-engine.ts';
 import { settle, ScriptedTransport } from '../helpers/scripted-transport.ts';
 
@@ -713,5 +715,223 @@ describe('a quit waits for the engines being ended (cleanup item 15.1)', () => {
     expect(quits).toBe(0);
     // a later quit, no engine ending, passes
     expect(stops.holdQuit()).toBe(false);
+  });
+});
+
+/** A solve.progress's params with the work told as `searched` and the stop's bytes, at `elapsedMs`. */
+function progressOf(
+  problem: string,
+  work: { searched?: number; doneBytes?: number; flushDoneBytes?: number },
+  elapsedMs = 0,
+): unknown {
+  return {
+    problem,
+    state: 'assembling',
+    progress: {
+      stage: 'stopping',
+      elapsedMs,
+      searched: work.searched ?? 0,
+      slideStop: {
+        saving: work.doneBytes !== undefined,
+        doneBytes: work.doneBytes ?? 0,
+        totalBytes: 1e9,
+        flushing: work.flushDoneBytes !== undefined,
+        flushDoneBytes: work.flushDoneBytes ?? 0,
+        flushTotalBytes: 1e9,
+        move: 179,
+        dropped: false,
+      },
+    },
+  };
+}
+
+/** An engine that ends only when killed: its input closed, it goes on writing. */
+class StubbornTransport extends ScriptedTransport {
+  override close(): void {
+    this.closedStdin = true;
+  }
+}
+
+describe('an ending engine given the time its work takes (SLIDE-PAUSE-KEEP-WORK-PLAN D.7)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('counts as work a change of a run’s counters or bytes, never of its clock', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000);
+    const w = new WorkWatch();
+    expect(w.lastWorkAt).toBe(null);
+    w.seen('solve.state', { problem: 'p1', state: 'paused' });
+    w.seen('solve.progress', { problem: 'p1' });
+    expect(w.lastWorkAt).toBe(null);
+    // the first progress of a run is its work so far
+    w.seen('solve.progress', progressOf('p1', { flushDoneBytes: 0 }));
+    expect(w.lastWorkAt).toBe(1_000);
+    // the same work, later: none
+    vi.setSystemTime(5_000);
+    w.seen('solve.progress', progressOf('p1', { flushDoneBytes: 0 }, 4_000));
+    expect(w.lastWorkAt).toBe(1_000);
+    // bytes written; another run's work
+    w.seen('solve.progress', progressOf('p1', { flushDoneBytes: 1e6 }, 4_000));
+    expect(w.lastWorkAt).toBe(5_000);
+    vi.setSystemTime(6_000);
+    w.seen('solve.progress', progressOf('p2', { searched: 5 }));
+    expect(w.lastWorkAt).toBe(6_000);
+    vi.setSystemTime(7_000);
+    w.seen('solve.progress', progressOf('p2', { searched: 5 }, 900));
+    w.seen('solve.progress', progressOf('p1', { flushDoneBytes: 1e6 }, 5_000));
+    expect(w.lastWorkAt).toBe(6_000);
+    // the flush over, the save begun
+    w.seen('solve.progress', progressOf('p1', { doneBytes: 0 }));
+    expect(w.lastWorkAt).toBe(7_000);
+  });
+
+  it('holds a deadline until STOP_QUIET_MS after the last work, and never past it', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(0);
+    let last: number | null = null;
+    let fired = 0;
+    const d = new HeldDeadline(
+      10_000,
+      () => last,
+      () => fired++,
+    );
+    expect(d.due).toBe(10_000);
+    // no work told: at its grace
+    vi.advanceTimersByTime(9_999);
+    expect(fired).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(fired).toBe(1);
+
+    // work told before the grace is over: held to 15 s after it, again and again
+    vi.setSystemTime(100_000);
+    fired = 0;
+    last = 99_000;
+    const held = new HeldDeadline(
+      10_000,
+      () => last,
+      () => fired++,
+    );
+    expect(held.due).toBe(99_000 + STOP_QUIET_MS);
+    vi.advanceTimersByTime(13_999);
+    expect(fired).toBe(0);
+    last = 113_000;
+    vi.advanceTimersByTime(1);
+    expect(fired).toBe(0);
+    vi.advanceTimersByTime(STOP_QUIET_MS - 1_001);
+    expect(fired).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(fired).toBe(1);
+    vi.advanceTimersByTime(60_000);
+    expect(fired).toBe(1);
+
+    // canceled: never
+    fired = 0;
+    const gone = new HeldDeadline(
+      10,
+      () => null,
+      () => fired++,
+    );
+    gone.cancel();
+    vi.advanceTimersByTime(1_000);
+    expect(fired).toBe(0);
+  });
+
+  it('holds the host’s kill while its engine tells work, and kills one that tells none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(0);
+    const engines: StubbornTransport[] = [];
+    const h = new EngineHost({
+      start: () => {
+        const t = new StubbornTransport();
+        engines.push(t);
+        setImmediate(() => {
+          t.greet();
+        });
+        return t;
+      },
+      restartDelayMs: () => 0,
+    });
+    await h.start();
+    const t = engines[0];
+    if (t === undefined) {
+      throw new Error('no engine');
+    }
+    t.event('solve.progress', progressOf('p1', { searched: 10 }));
+    await settle(1);
+    expect(h.lastWorkAt()).toBe(0);
+    let ended = false;
+    void h.stop(10_000).then(() => {
+      ended = true;
+    });
+    await settle(2);
+    expect(t.closedStdin).toBe(true);
+    // the pause writes its move's work, told four times a second
+    for (let s = 1; s <= 30; s++) {
+      vi.advanceTimersByTime(1_000);
+      t.event('solve.progress', progressOf('p1', { flushDoneBytes: s * 1e8 }, s * 1_000));
+      await settle(1);
+    }
+    expect(h.lastWorkAt()).toBe(30_000);
+    expect(t.killed).toBe(false);
+    // then it hangs: the same progress, its clock alone going on
+    for (let s = 31; s < 45; s++) {
+      vi.advanceTimersByTime(1_000);
+      t.event('solve.progress', progressOf('p1', { flushDoneBytes: 30e8 }, s * 1_000));
+      await settle(1);
+    }
+    expect(t.killed).toBe(false);
+    vi.advanceTimersByTime(1_000);
+    await settle(2);
+    expect(t.killed).toBe(true);
+    expect(ended).toBe(true);
+  });
+
+  it('kills an engine that tells no work at its grace, as before', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(0);
+    const engines: StubbornTransport[] = [];
+    const h = new EngineHost({
+      start: () => {
+        const t = new StubbornTransport();
+        engines.push(t);
+        setImmediate(() => {
+          t.greet();
+        });
+        return t;
+      },
+      restartDelayMs: () => 0,
+    });
+    await h.start();
+    void h.stop(10_000);
+    await settle(2);
+    vi.advanceTimersByTime(9_999);
+    expect(engines[0]?.killed).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(engines[0]?.killed).toBe(true);
+  });
+
+  it('holds the quit’s cap while an engine still ending tells work', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(0);
+    let quits = 0;
+    const stops = new EngineStops(() => quits++, 15_000);
+    let last: number | null = null;
+    const a = { ...slowHost(), lastWorkAt: () => last };
+    const b = slowHost();
+    stops.stop(a);
+    stops.stop(b);
+    expect(stops.holdQuit()).toBe(true);
+    vi.advanceTimersByTime(14_000);
+    last = 14_000;
+    vi.advanceTimersByTime(1_000);
+    expect(quits).toBe(0);
+    vi.advanceTimersByTime(13_999);
+    expect(quits).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(quits).toBe(1);
+    expect(stops.holdQuit()).toBe(false);
+    await settle(1);
   });
 });

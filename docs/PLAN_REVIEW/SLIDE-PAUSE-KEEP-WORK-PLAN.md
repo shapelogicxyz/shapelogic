@@ -255,7 +255,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
 - [x] Group P: picking up beside the first expansion — Fable 5.2, high. Done 2026-12-11: `restoreVisited` hands the level that waited back as the end's `pending`, merged beside the first move; a Continue of Board 1 at 130 moves to the end of move 131 took 37.9 s where it took 45.2 s (the pickup 0.1 s, was 7.8 s)
 - [x] Group C: a checkpoint per part — Opus 5.5, high. Done 2026-12-11: a pause in pass k > 0 of a move made in parts keeps the passes done beside `state.bin` (the parts and `partial.bin`, signature `BTSLPT01`), and Continue goes on from pass k in the saved cuts; a sidecar that does not fit is dropped and the move made again; a move in 3 parts to 94 moves of Board 1 took 55.8 s before and after
-- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4. D.3 done 2026-12-11: the stop's save keeps those runs as files and names them, with the first arrangement not expanded, in `partial.bin` (version 02, signature `BTSLPT02`; version 01 still read), written after `state.bin`; Continue reads and checks it, keeps its files from the leftover sweep, and until D.4 lets the blocks go and makes the pass again (C's parts are taken up as before); a sidecar that does not fit is dropped with its runs and a Warning, and an older build sweeps both and makes the move again. D.4 done 2026-12-11: Continue goes on from the first arrangement the pause had not expanded, what the ones before it reached going to the pass's merges and counted once; `partial.bin` stays until that expansion has ended, so a run killed in the move that goes on loses nothing more, and a pause in the same pass again keeps both; on Board 1 a move paused 15 s in was finished in 15.1 s where making it again took 31.3 s, and one paused 25 s in in 6.5 s for 32.2 s, a search never paused no slower. D.5 done 2026-12-11: every switch at Continue drops the sidecar and its runs once it has its room and makes the move again, its room checks counting them as freed (a switch that keeps the saved search leaves them to it, one refused changes nothing); a level file that is not the same, an earlier version's files and a sidecar that does not fit drop it; another `--slide-parts`, storage or compression goes on from it. D.6 done 2026-12-11: a Continue whose half-built move has not the room (the free disk, or the budget without its kept runs) stops for the disk before the move, the folder as it was found, and says whether dropping the move makes the room (`SlideDiskStop::halfBuilt`); the move is told (`sliding.resumeAdvice`'s `halfBuilt`, `sliding.halfBuilt` by folder) and dropped (`sliding.dropHalfBuilt`, refused while a solve of it runs); the save's fallback without the kept work and a write failure in the move are tested; a search never paused no slower
+- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4. D.3 done 2026-12-11: the stop's save keeps those runs as files and names them, with the first arrangement not expanded, in `partial.bin` (version 02, signature `BTSLPT02`; version 01 still read), written after `state.bin`; Continue reads and checks it, keeps its files from the leftover sweep, and until D.4 lets the blocks go and makes the pass again (C's parts are taken up as before); a sidecar that does not fit is dropped with its runs and a Warning, and an older build sweeps both and makes the move again. D.4 done 2026-12-11: Continue goes on from the first arrangement the pause had not expanded, what the ones before it reached going to the pass's merges and counted once; `partial.bin` stays until that expansion has ended, so a run killed in the move that goes on loses nothing more, and a pause in the same pass again keeps both; on Board 1 a move paused 15 s in was finished in 15.1 s where making it again took 31.3 s, and one paused 25 s in in 6.5 s for 32.2 s, a search never paused no slower. D.5 done 2026-12-11: every switch at Continue drops the sidecar and its runs once it has its room and makes the move again, its room checks counting them as freed (a switch that keeps the saved search leaves them to it, one refused changes nothing); a level file that is not the same, an earlier version's files and a sidecar that does not fit drop it; another `--slide-parts`, storage or compression goes on from it. D.6 done 2026-12-11: a Continue whose half-built move has not the room (the free disk, or the budget without its kept runs) stops for the disk before the move, the folder as it was found, and says whether dropping the move makes the room (`SlideDiskStop::halfBuilt`); the move is told (`sliding.resumeAdvice`'s `halfBuilt`, `sliding.halfBuilt` by folder) and dropped (`sliding.dropHalfBuilt`, refused while a solve of it runs); the save's fallback without the kept work and a write failure in the move are tested; a search never paused no slower. D.7 done 2026-12-11: Close Now, a quit that closes at once and an OS shutdown pause the runs in the page before the window goes, the Saving dialog showing while the move's work is written (countdown, Continue to Wait, Drop This Move and Quit Now: `solve.pause {dropMove}`); `slideStop` tells the flush and the save in bytes and the move; the host's 10 s grace and the quit's 15 s cap are held while the engine tells work, firing 15 s after the last; the shutdown goes through the pages (powerMonitor on macOS and Linux, `query-session-end` on Windows, each platform's limit written for Stage E)
 - [ ] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage E: decision record, docs, guide — Opus 5.5, medium
 
@@ -1960,6 +1960,150 @@ shows a dialog:
 - Tests: the dialog's words and timer (DOM-free, unit tests), the host's
   held grace and its hang guard (unit tests with fake timers), an e2e spec
   closing a window during a fixture's flush, slowed by a test switch.
+
+**Done (2026-12-11).** *Engine.* `solve.progress`'s `slideStop` tells the
+stop's flush beside its save: `flushing`, `flushDoneBytes` of
+`flushTotalBytes`, the save's `totalBytes` known as the flush begins
+(`keepPieces` reckons the sets in memory as `saveState` does), `move`
+(the move whose work it keeps, null once nothing of it is kept) and
+`dropped`. `solve.pause {dropMove: true}`, asked again while the run
+stops (also as the first pause), drops that move:
+`SolveSession::dropMove` requests the run's own `StopSource`
+(`SlideSearch::dropKept`, one per run, never reset); before the flush
+nothing is written, during it each builder's write ends (`RunBuilder::keep`
+looks for the drop where it looks for an abort) and the flush is taken
+back, during the save the work goes as the save's fallback lets it go
+(`tellKeptSave(Unsaved)`, `dropKept`) and no sidecar is written; once the
+save has named the work beside the state it stays. The log says "The work
+of move N is dropped, as asked: …" and solve.pause's line adds the drop.
+At the end of its input the engine pauses its active solves and keeps
+polling, telling their progress, until none is active (`Engine::windDown`),
+so the window's host sees the work after the window has gone. The test
+switch is the engine's `SHAPELOGIC_TEST_SLIDE_FLUSH_MS` (read in
+`engine.cpp`, carried as `SlideSettings::flushPaceMs`; nothing in core
+reads the environment): each pause's flush held that long unless a drop
+or an abort ends it. *App.* Close Now, the short form's Close and Quit
+Now pause the runs in the page before the window goes
+(`Files.pauseBeforeClosing`; a Save answered pauses them before it writes,
+as before), and the Saving dialog (`solver/saving-dialog.ts`,
+`#savingDlg`) shows where the writing takes more than 2 s by the estimate
+or by the clock; its words and timer are `solver/saving-text.ts` (each
+run's own flush and save rates once 500 ms of each are timed, 1 GB/s and
+75 MB/s before; the longest run's time left, counted down; "Taking longer
+than estimated." past it). Continue to Wait keeps it; Drop This Move and
+Close Now (Quit Now) asks `dropMove` of each run still stopping and lets
+the window go once those calls are answered (2 s at most); where a Save
+follows it is Drop This Move and the window waits for the runs' end. No
+work told for 15 s by any run (`engine/work-mark.ts`: counters, bytes and
+phase, never times) gives the wait up, and the window goes. In the main
+process each host counts the progress that changes that mark
+(`main/stop-progress.ts`, `WorkWatch`), and the 10 s kill grace and the
+quit's 15 s cap became `HeldDeadline`s: each fires at the later of its
+own time and 15 s after the last work. *Several windows*: one dialog per
+window; a window showing it tells the main process it waits
+(`closeWaits`), so a quit asks the next window meanwhile, and the app
+quits once the last window has closed and the engines have ended. *OS
+shutdown*: the main process now tells every page (`{cmd: 'close', quit:
+true, shutdown: true}`), and each pauses its runs with no question (a
+close waiting for the end of the move is made Close Now), shows the
+dialog in a quit's words, and closes its window once the runs have ended;
+a page that does not take it within the usual time, or has crashed, is
+closed at once. macOS and Linux reach it through powerMonitor's `shutdown`
+(its preventDefault, as before), Windows through each window's
+`query-session-end`, prevented while a sliding or stacking search runs
+or an engine still pauses, then `session-end` as before. *Platform limits, for Stage E*
+(from Electron 44.7's docs and types; only macOS run, and there only the
+emitted event): Windows shows its own screen naming the app as keeping
+the session from ending, with Shut Down Anyway; Electron has no reason
+string (no `ShutdownBlockReasonCreate`), and a process with no window
+cannot hold the session, which is why the windows stay open until their
+runs have ended (a Drop lets the window go first, so the save at the last
+whole move then runs unheld). Linux: logind's delay lock lasts
+`InhibitDelayMaxSec`, 5 s by default, then the shutdown goes on. macOS: the
+system waits for an app that delays its termination; Electron does not
+say for how long, and a restart or logout it gives up on is canceled with
+the app named. Where the OS ends the engine early, the next Continue makes
+the move again (D.3's sidecar, written last, absent or refused).
+
+*Tests.* Engine: `test_sliding_keepwork.cpp` gains a builder section (a
+drop ends the run as an abort does) and "sliding: a pause told to drop
+its move keeps nothing of it whenever the drop comes" (before the pause,
+while the flush waits to write, while the save writes the state; 2.1 s);
+`test_engine.cpp` gains the stop's progress and the drop through the
+engine (flushing told with its totals and move, then `dropMove`: no
+sidecar, the refusals) and the end of input pausing a run and telling its
+flush; the contract test `sliding_stop_told_and_its_move_dropped` (3.9 s;
+the client gains an environment and `end_input`). App: `host.test.ts`
+(the work mark, `HeldDeadline`, the kill held past the grace while work is
+told and fired 15 s after the last, the kill at the grace with no work,
+the quit's cap held), `app.test.ts` (the shutdown told to each page, the
+window held until its page closes it, a page that does not take it or
+crashed or reloaded, Cancel not giving the shutdown up),
+`renderer/saving-text.test.ts` (7 tests: the time left from the bytes and
+rates, when it shows and is hung, the titles, lines and buttons). E2e:
+`close-saving.e2e.ts`, three tests on the fifteen with the flush held 8 s
+(Close Now with Continue to Wait, the window closing itself with
+`partial.bin` kept; Drop This Move and Close Now, the window gone at once,
+`state.bin` written and no sidecar; powerMonitor's shutdown asking
+nothing, the dialog in a quit's words, the app quitting); `launch` gains
+`env`. `slide-pause.e2e.ts`'s quit with three windows expected no
+`solve.pause` at all: the second window's Quit now pauses its run before
+it goes, so it expects one.
+
+*Checks.* `just build`, `just build release`; `just test` five times,
+187 and 192 s, then 201 s failing only the map test (the four new web
+files had no map line yet), then 191 s failing the new contract test
+once ("no pause cut a move short in 8 tries": after a Continue the first
+progress already showed the depth asked for, so the pause could come
+before the run expanded; it now waits for an expansion under way, at
+most half done, up to 20 tries, and passed 32 times after, 24 of them at
+once), then 31 of 31, 188 s; `just check` on the nine
+changed sources and their tests (12 files, the headers with them): one finding
+(`bugprone-unused-return-value`, the pause in `windDown`; now logged
+when it is taken), then none, 141 s; `[keepwork]`, 67 cases, 205 s in
+three shards; `[pause]`, 47 cases, 62 s; `[engine]~[slow]`, 50 cases,
+15 s; ASan and TSan on the four new or changed cases, 10 s and 9 s, no
+finding and no race; `ctest --preset dev -R
+"^(contract|cli|api-docs)"`, 3 of 3, 55 s; `just regress --tier
+sliding`, 25 of 25, 53 s; `just app-gen` current, `just app-check` 23 s,
+`just app-test` 1467 of 1467, 93 s; `close-saving.e2e.ts` 3 of 3, 28 s,
+and `--repeat-each 3` 9 of 9, 60 s; `slide-pause`, `solve-save`, `files`
+and `windows` side by side, 53 of 54, 3.4 min, the one the expectation
+above (alone after it, 51 s). No speed check: the search's path is not
+touched (`keepPieces` runs only at a halt, and the builder's new check is
+inside its pause-only branch).
+
+*Where the plan was off.* (1) "A reason string is set where Electron
+allows it": it allows none. (2) Windows' `query-session-end` alone does
+not hold the session for the engines: the app had closed every window at
+once, and a process without a window cannot hold it, so the shutdown now
+goes through the pages. (3) "The dialog shows only when the flush will
+take more than about 2 s": the save after the flush (the sets in memory,
+stage M's 75 MB/s) is often the longer part, so both count; and Drop
+shortens only the flush (the state is still written). (4) "Saves the
+state at the last whole move, as today's Close Now": today's Close Now
+did not pause at all; the engine's end did, with the work kept since D.4,
+but the host killed it 10 s after the window went. Close Now now pauses
+in the page, and the grace is held.
+
+*For D.8, Audit D and Stage E.* D.8: solve.pause's summary in
+`api/solve.json` still says a sliding search "loses the level it is
+making"; the short form's "the move under way searched again"
+(`move-end-text.ts`) and the stopping line's "searched again at Continue"
+are D.8's words; `slideStop.move`, `flushTotalBytes` and `totalBytes` can
+give its stopping text ("saving move 179's work so far, 23 GB"); the e2e
+switch is there for its specs (`launch({env})`). Audit D: a drop at each
+step (before the flush, at each builder, between the flush and the save,
+during the save, after the sidecar), a drop beside an abort, the end of
+input while a flush runs; mutations worth running: the drop check at the
+start of `keepPieces` (a flush written, then thrown away), the drop after
+the save (`partial.bin` written though dropped), a time in the work mark
+(the hang guards never fire), the held deadline at the grace alone. Stage
+E: the platform limits above in the decision record; New and Open during
+a run still let the engine's replacing of the document pause it, which
+holds the engine's main thread while the work is written, with no dialog
+and no progress told (the hosts' guards see nothing then); the guide's
+Saving dialog.
 
 **D.8 Engine and app (Opus 5.5, high).** `SolveProgress.slideMove`:
 `lostMs` is what is truly lost (the flush's few seconds; the whole move

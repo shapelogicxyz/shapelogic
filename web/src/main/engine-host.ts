@@ -22,6 +22,7 @@ import { EventHandlers, Listeners } from '../engine/handlers.ts';
 import { EngineStartError, failureOf } from '../engine/spawn-failure.ts';
 import type { SpawnFailure } from '../engine/spawn-failure.ts';
 import type { ExitInfo, Transport } from '../engine/transport.ts';
+import { HeldDeadline, WorkWatch } from './stop-progress.ts';
 
 export interface EngineHostOptions {
   /** Starts an engine (NodeTransport.start in the app). */
@@ -46,8 +47,9 @@ const defaultDelay = (attempt: number): number =>
 
 /**
  * The grace an engine has to end its solves before it is ended by force
- * (`stop`); the cache manager's Abort and Delete waits as long for a run's
- * end (main/cache-runs.ts).
+ * (`stop`), held while its runs tell work (stop-progress.ts: until
+ * STOP_QUIET_MS after the last); the cache manager's Abort and Delete waits
+ * as long for a run's end (main/cache-runs.ts).
  */
 export const STOP_GRACE_MS = 10_000;
 
@@ -73,6 +75,8 @@ export class EngineHost implements EngineApi {
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   /** The launch under way, while one is (start() joins it, stop() waits for it). */
   private launching: Promise<void> | null = null;
+  /** The work the engine's runs told (made again at each launch): a stop's kill waits while it comes. */
+  private work = new WorkWatch();
   // a handler that throws must not stop the host (a restart hangs on it),
   // nor keep the event from the other handlers (cleanup item 12.4)
   private readonly statusHandlers = new Listeners<EngineStatus>('a status handler', (detail) => {
@@ -148,10 +152,21 @@ export class EngineHost implements EngineApi {
   }
 
   /**
+   * When the engine's runs last told work (stop-progress.ts; a Date.now()
+   * time), null before any did: a quit waits for an ending engine while it
+   * tells some (engine-stops.ts).
+   */
+  lastWorkAt(): number | null {
+    return this.work.lastWorkAt;
+  }
+
+  /**
    * Ends the engine (its solves pause) and starts no other; kills it after
-   * `graceMs`. An engine being started when this is called is ended too:
-   * one that has not said hello at once, one still being spawned as soon
-   * as it exists.
+   * `graceMs`, or STOP_QUIET_MS after its runs last told work, whichever is
+   * later (a sliding search's pause writes the work of its move for many
+   * seconds: SLIDE-PAUSE-KEEP-WORK-PLAN D.7; one that hangs tells none). An
+   * engine being started when this is called is ended too: one that has
+   * not said hello at once, one still being spawned as soon as it exists.
    */
   async stop(graceMs = STOP_GRACE_MS): Promise<void> {
     this.stopping = true;
@@ -171,11 +186,15 @@ export class EngineHost implements EngineApi {
       return;
     }
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        client.kill();
-      }, graceMs);
+      const deadline = new HeldDeadline(
+        graceMs,
+        () => this.work.lastWorkAt,
+        () => {
+          client.kill();
+        },
+      );
       client.onExit(() => {
-        clearTimeout(timer);
+        deadline.cancel();
         resolve();
       });
       client.close();
@@ -267,7 +286,10 @@ export class EngineHost implements EngineApi {
       throw new Error('the host was stopped while its engine started');
     }
     const client = new EngineClient(transport, this.options.client);
+    const work = new WorkWatch();
+    this.work = work;
     client.onEvent((event, params) => {
+      work.seen(event, params);
       this.eventHandlers.emit(event, params);
     });
     client.onProblem((p) => {

@@ -104,7 +104,9 @@ const NO_SCROLLBARS = '::-webkit-scrollbar{display:none}';
  * whatever the display's (1 without: the guide's screenshots are taken at
  * 2, so a non-Retina monitor does not halve them), `engine` the engine to
  * run instead of the release build's (SHAPELOGIC_ENGINE: one that cannot start),
- * `waitForEngine` false to return as soon as the window is there.
+ * `waitForEngine` false to return as soon as the window is there, `env`
+ * more of the app's environment, which its engines inherit (the engine's
+ * SHAPELOGIC_TEST_SLIDE_FLUSH_MS, say).
  */
 export async function launch(
   opts: {
@@ -118,6 +120,8 @@ export async function launch(
     scale?: number;
     engine?: string;
     waitForEngine?: boolean;
+    /** More of the app's environment, its engines' too (a test switch of the engine's, say). */
+    env?: Record<string, string>;
   } = {},
 ): Promise<App> {
   // an editor's terminal may set ELECTRON_RUN_AS_NODE, which turns Electron into Node
@@ -142,6 +146,7 @@ export async function launch(
   if (opts.longSearchAfter !== undefined) {
     env.SHAPELOGIC_LONG_SEARCH_SECONDS = String(opts.longSearchAfter);
   }
+  Object.assign(env, opts.env ?? {});
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'sl-e2e-data-'));
   env.SHAPELOGIC_USER_DATA = userData;
   // the windows stay hidden and the app has no Dock icon, so nothing

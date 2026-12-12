@@ -244,7 +244,7 @@ export function startApp(saved: StoredState = {}): {
       },
       runningSolves: () => solver.runningSolves(),
       askAfterMs: solver.askAfterMs,
-      pauseAll: () => solver.pauseAll(),
+      pauseAll: (saving) => solver.pauseAll(saving),
       closeWait: (asked) => solver.closeWait(asked),
       closeGivenUp: (wait) => solver.closeGivenUp(wait),
       showEntities: () => {
@@ -359,7 +359,7 @@ export function startApp(saved: StoredState = {}): {
         void files.openCopy(c.path, c.name, c.time);
       },
       close: (c) => {
-        void files.close(c.quit === true);
+        void files.close(c.quit === true, c.shutdown === true);
       },
       importPaused: () => {
         void files.importPaused();

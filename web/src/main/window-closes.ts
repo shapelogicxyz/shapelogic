@@ -26,17 +26,25 @@
 // are left asks the first of them again. A Cancel or Don't Close in any
 // window ends the quit there: the windows closed stay closed, those waiting close
 // themselves when their moves end, the rest stay open. An OS shutdown or
-// logout (`shutdown`) asks nothing: every window closes at once, as Close
-// Now does (each engine pauses its solves as it ends: the engine's 10 s and
-// the quit's 15 s wait for the engines, engine-stops.ts, as ever), then the
-// app quits.
+// logout (`shutdown`) tells every page at once (`ask` with `shutdown`): it
+// asks nothing, pauses its solves at once as Close Now does, keeping the
+// work of a sliding move under way (SLIDE-PAUSE-KEEP-WORK-PLAN D.7; its
+// Saving dialog shows while that work is written), and closes its window
+// once its runs have ended (or are dropped, or hang). A page that does not
+// take it within CLOSE_TAKEN_MS, a crashed one and one loaded again
+// meanwhile are closed at once (their engines pause their solves as they
+// end, held while they tell work: engine-host.ts, engine-stops.ts). The
+// app quits once the last window has closed; nothing gives a shutdown up.
 
 import { CLOSE_TAKEN_MS } from './renderer-watch.ts';
 
 /** What the closes need of a window. */
 export interface ClosableWindow {
-  /** Tells its page to close (the `close` command; `quit` when a quit asks). */
-  ask(quit: boolean): void;
+  /**
+   * Tells its page to close (the `close` command; `quit` when a quit asks,
+   * `shutdown` at an OS shutdown or logout: no question).
+   */
+  ask(quit: boolean, shutdown?: boolean): void;
   /** Whether its page's process has crashed (then it is asked about natively at once). */
   crashed(): boolean;
   /** Asks natively whether to close it anyway (its page does not answer): true to close it. */
@@ -99,7 +107,8 @@ export class WindowCloses<K> {
     if (e === undefined || e.allowed) {
       return true;
     }
-    if (e.timer !== null) {
+    if (this.down || e.timer !== null) {
+      // (a shutdown's page closes its window itself, or its timer does)
       // told already and not taken yet: its timer asks natively
       return false;
     }
@@ -151,10 +160,16 @@ export class WindowCloses<K> {
   /** Its page gave the close up (Cancel, Don't Close): the window stays, and a quit is over. */
   canceled(id: K): void {
     const e = this.entries.get(id);
-    if (e !== undefined) {
-      e.waits = false;
-      this.endQuit();
+    if (e === undefined) {
+      return;
     }
+    if (this.down) {
+      // (nothing gives a shutdown up)
+      this.let(e);
+      return;
+    }
+    e.waits = false;
+    this.endQuit();
   }
 
   /**
@@ -163,6 +178,11 @@ export class WindowCloses<K> {
    */
   navigated(id: K): void {
     const e = this.entries.get(id);
+    if (e !== undefined && this.down) {
+      // (the new page knows nothing of the shutdown)
+      this.let(e);
+      return;
+    }
     if (e?.waits === true) {
       e.waits = false;
       this.endQuit();
@@ -201,6 +221,10 @@ export class WindowCloses<K> {
     if (![...this.entries.values()].some((e) => !e.w.destroyed())) {
       return false;
     }
+    if (this.down) {
+      // (a shutdown's pages close their windows themselves)
+      return true;
+    }
     if (!this.quitting) {
       this.quitting = true;
       this.asking = null;
@@ -235,9 +259,11 @@ export class WindowCloses<K> {
   }
 
   /**
-   * An OS shutdown or logout: no question; every window closes at once, as
-   * Close Now does (those waiting for their moves too), then the app quits.
-   * Once only: a second call does nothing.
+   * An OS shutdown or logout: no question; every page told at once
+   * (`ask` with `shutdown`), each closing its window once its solves have
+   * paused (those waiting for their moves too: Close Now); one that does
+   * not take it within the taken time closes at once, as does a crashed
+   * one; then the app quits. Once only: a second call does nothing.
    */
   shutdown(): void {
     if (this.down) {
@@ -246,30 +272,44 @@ export class WindowCloses<K> {
     this.down = true;
     this.quitting = true;
     this.asking = null;
-    const all = [...this.entries.values()];
+    const all = [...this.entries.values()].filter((e) => !e.w.destroyed());
     if (all.length === 0) {
       this.app.quit();
       return;
     }
-    // every one let through before any closes: a window's `closed` then
-    // asks none of the others
     for (const e of all) {
       this.stopTimer(e);
-      e.allowed = true;
       e.waits = false;
     }
     for (const e of all) {
-      if (!e.w.destroyed()) {
-        e.w.close();
+      if (e.allowed || e.w.destroyed()) {
+        continue;
       }
+      if (e.w.crashed()) {
+        this.let(e);
+        continue;
+      }
+      e.w.ask(true, true);
+      e.timer = setTimeout(() => {
+        e.timer = null;
+        this.let(e);
+      }, this.takenMs);
     }
   }
 
-  // The quit's next step: none while the window it asked is still asking
+  // The quit's next step (at a shutdown, the quit once no window is left):
+  // none while the window it asked is still asking
   // (open, not waiting); else the next window neither waiting nor closing
   // asked to close; with only those left, nothing (each closes itself and
   // the quit goes on); with none, the quit.
   private next(): void {
+    if (this.down) {
+      // (a shutdown's windows close by themselves: the quit once none is left)
+      if (![...this.entries.values()].some((e) => !e.w.destroyed())) {
+        this.app.quit();
+      }
+      return;
+    }
     if (this.asking !== null) {
       const a = this.entries.get(this.asking);
       if (a !== undefined && !a.w.destroyed() && !a.waits && !a.allowed) {

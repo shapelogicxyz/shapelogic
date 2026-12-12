@@ -1005,9 +1005,12 @@ test('a quit with three windows: the first waits for the end of its move, the se
     expect(await windowCount(a.app)).toBe(1);
     await expect(c.locator('#closeAsk')).toHaveCount(0);
     await expect(c.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    // the first window's run paused at its move's end, never at once; the
+    // only pause at once the second's, before its window went (Quit Now
+    // pauses the runs first: SLIDE-PAUSE-KEEP-WORK-PLAN D.7)
     const methods = readCallLog(r.log).map((x) => x.method);
     expect(methods).toContain('solve.pauseAtLevelEnd');
-    expect(methods).not.toContain('solve.pause');
+    expect(methods.filter((m) => m === 'solve.pause')).toHaveLength(1);
   } finally {
     await finish(r);
   }

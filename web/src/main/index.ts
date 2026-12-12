@@ -23,7 +23,8 @@
 // focused first): each closes once its question is answered (one that
 // waits for its move closes itself, the quit going on meanwhile), a Cancel
 // stops the quit, and the app quits once the last has closed. An OS
-// shutdown or logout closes every window at once, with no question. One
+// shutdown or logout asks nothing: each window pauses its solves, as
+// Close Now does, and closes once they have ended (`shutdownNow`). One
 // app runs at a time for a data directory: a second
 // start hands its files to the first, and one without files (Shift-click
 // on the taskbar, the launcher again) opens a new window in it.
@@ -875,9 +876,17 @@ function createWindow(first?: AppCommand): void {
   };
   windows.set(id, w);
   closes.add(id, {
-    // a quit's close says so: the window's question says Quit
-    ask: (quit) => {
-      send(w, quit ? { cmd: 'close', quit: true } : { cmd: 'close' });
+    // a quit's close says so: the window's question says Quit; a
+    // shutdown's asks nothing
+    ask: (quit, shutdown) => {
+      send(
+        w,
+        shutdown === true
+          ? { cmd: 'close', quit: true, shutdown: true }
+          : quit
+            ? { cmd: 'close', quit: true }
+            : { cmd: 'close' },
+      );
     },
     crashed: () => contents.isCrashed(),
     askNatively: () => askNatively(w),
@@ -888,7 +897,21 @@ function createWindow(first?: AppCommand): void {
     },
     destroyed: () => win.isDestroyed(),
   });
-  // Windows: the session ends (a shutdown, a restart, a logoff): no question
+  // Windows: the session is about to end (a shutdown, a restart, a
+  // logoff): no question. With a sliding or stacking search running, or an
+  // engine still pausing its solves, Windows is asked to wait
+  // (preventDefault: it shows the app among those that keep it from
+  // ending, and the user may end it anyway) while the windows' solves
+  // pause and write the work of their moves (SLIDE-PAUSE-KEEP-WORK-PLAN
+  // D.7); once the app has quit, Windows goes on. Electron gives no way to
+  // say why (no reason string). Then the session ends, which nothing can
+  // hold any more.
+  win.on('query-session-end', (e) => {
+    if (cacheRuns.all().length > 0 || engineStops.size > 0) {
+      e.preventDefault();
+    }
+    shutdownNow(`the session is about to end (${e.reasons.join(', ')})`);
+  });
   win.on('session-end', () => {
     shutdownNow('the session ends');
   });
@@ -1245,16 +1268,25 @@ app.on('before-quit', (e) => {
 });
 
 /**
- * An OS shutdown or logout: no question, every window closes at once as
- * Close Now does (each engine pauses its solves as it ends, a sliding move
- * under way cut and logged so), then the app quits once the engines have
- * ended (engine-stops.ts' cap).
+ * An OS shutdown or logout: no question, every window's page pauses its
+ * solves at once as Close Now does, keeping the work of a sliding move
+ * under way (its Saving dialog shows while that work is written), and
+ * closes its window once they have ended; then the app quits once the
+ * engines have ended (engine-stops.ts' cap, held while they tell work).
+ * The system's own limit on the wait is the system's: Linux's logind
+ * waits 5 s by default (InhibitDelayMaxSec), Windows until the user ends
+ * the app from its shutdown screen, macOS as long as it allows an app
+ * that delays its termination (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, D.7).
  */
 function shutdownNow(why: string): void {
   if (closes.shuttingDown) {
     return;
   }
-  appLog.info('app', 'System Shutdown', `${why}: every window closes now, with no question`);
+  appLog.info(
+    'app',
+    'System Shutdown',
+    `${why}: every window pauses its solves and closes, with no question`,
+  );
   closes.shutdown();
 }
 
@@ -1600,10 +1632,12 @@ void app.whenReady().then(async () => {
   store.onRecent(updateMenu);
   updateMenu();
   // macOS and Linux: the system shuts down or restarts (a logout too, on
-  // macOS): no question (Windows tells each window: session-end)
+  // macOS): no question (Windows tells each window: query-session-end)
   powerMonitor.on('shutdown', (...told: unknown[]) => {
     // the system waits for the app to end (Electron's delay, which its
-    // event's preventDefault asks for): the windows close, then app.quit
+    // event's preventDefault asks for; on Linux a logind delay lock, which
+    // logind lets go after InhibitDelayMaxSec, 5 s by default): the windows
+    // pause their solves and close, then app.quit
     delayShutdown(told[0]);
     shutdownNow('the system shuts down');
   });

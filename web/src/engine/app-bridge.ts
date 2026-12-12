@@ -62,9 +62,13 @@ export type AppCommand =
   /**
    * The window is closing (its button, Ctrl+W, quit: `quit`, so the
    * question says Quit): ask about running solves and unsaved changes,
-   * then `closeWindow`.
+   * then `closeWindow`. At an OS shutdown or logout (`shutdown`, with
+   * `quit`) nothing is asked: the solves pause at once, as Close Now
+   * pauses them, the Saving dialog showing while they write the work of
+   * their moves, and the window closes once they have ended
+   * (SLIDE-PAUSE-KEEP-WORK-PLAN D.7).
    */
-  | { cmd: 'close'; quit?: boolean }
+  | { cmd: 'close'; quit?: boolean; shutdown?: boolean }
   | { cmd: 'undo' }
   | { cmd: 'redo' }
   | { cmd: 'toShapes' }
@@ -1553,7 +1557,10 @@ export function isAppCommand(v: unknown): v is AppCommand {
     case 'colorView':
       return typeof c.on === 'boolean';
     case 'close':
-      return c.quit === undefined || typeof c.quit === 'boolean';
+      return (
+        (c.quit === undefined || typeof c.quit === 'boolean') &&
+        (c.shutdown === undefined || typeof c.shutdown === 'boolean')
+      );
     case 'style':
       return isMeshStyle(c.style);
     case 'theme':

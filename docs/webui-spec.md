@@ -157,8 +157,31 @@ original GUI decides (section 7).
   - **A quit** asks the windows in turn, the focused first, goes past one
     that waits, and quits once the last has closed; Cancel ends the quit
     there (closed windows stay closed, waiting ones close themselves).
-  - **An OS shutdown or logout** closes every window at once with no
-    question.
+  - **An OS shutdown or logout** asks nothing: each window pauses its
+    solves at once, as Close Now does, the Saving dialog showing in a
+    quit's words while they write, and closes once they have ended
+    (crash-recovery copies kept); the app quits after the last.
+  - **The Saving dialog** (`#savingDlg`, SLIDE-PAUSE-KEEP-WORK-PLAN D.7):
+    Close Now, the short form's Close, a quit's and the shutdown pause the
+    runs before the window goes (a Save answered pauses them before it
+    writes), and a sliding search's pause keeps the work of the move it
+    cut short. Where writing that takes more than about 2 s (the engine's
+    `slideStop`: the flush's and the save's bytes, at about 1 GB/s and 75
+    MB/s until the run's own rate is known), the window stays and says
+    **Saving move 179's work to disk** ("Saving the work of moves 12 and
+    179 to disk" for several runs, "Saving the search to disk" before a
+    move is named), "About 0:25 left." counted down each second ("Taking
+    longer than estimated." past it), **Continue to Wait** (the default:
+    the dialog stays) and **Drop This Move and Close Now** (Quit Now;
+    "Drop This Move" where a Save follows; "Close Now" once nothing of a
+    move is left to drop). Drop tells each run still stopping
+    `solve.pause {dropMove: true}`: the engine keeps nothing of the move
+    and saves the search at its last whole move, and the window goes at
+    once. The dialog closes itself, and the window with it, when the runs
+    have ended; with no work told for 15 s the window goes all the same.
+    While it shows, a quit goes on to the next window, and the main
+    process holds an engine still writing for 15 s past its last progress
+    (its 10 s grace and the quit's 15 s cap).
 - **File ▸ Save and Save As during a solve** (decision 0060): save at once
   and pause no run; refused only while an analysis or fit runs ("wait for
   it to finish"). Each running problem is written from its save copy

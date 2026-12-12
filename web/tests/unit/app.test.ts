@@ -465,8 +465,8 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
 
   /** A window as Electron's would behave: its close asks `closing`, and goes when let through. */
   class FakeWindow implements ClosableWindow {
-    /** Each close command its page was sent: true when a quit asked. */
-    readonly asked: boolean[] = [];
+    /** Each close command its page was sent: true when a quit asked, 'shutdown' at an OS shutdown. */
+    readonly asked: (boolean | 'shutdown')[] = [];
     nativeAsks = 0;
     /** The native question's answer: close it anyway. */
     native = true;
@@ -480,8 +480,8 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
       this.all = all;
     }
 
-    ask(quit: boolean): void {
-      this.asked.push(quit);
+    ask(quit: boolean, shutdown?: boolean): void {
+      this.asked.push(shutdown === true ? 'shutdown' : quit);
     }
 
     crashed(): boolean {
@@ -707,7 +707,7 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
     expect(win('a').asked).toEqual([true, true, true]);
   });
 
-  it('closes every window at once at an OS shutdown, asking nothing, then quits', async () => {
+  it('tells every page at an OS shutdown, asking nothing; each closes its window, then the app quits', async () => {
     const { closes, win, log } = make('a', 'b', 'c');
     // a waits for its move; b was told to close and has not taken it
     win('a').close();
@@ -715,11 +715,51 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
     closes.waits('a');
     win('b').close();
     closes.shutdown();
-    expect(log).toEqual(['closed a', 'closed b', 'closed c', 'app.quit']);
-    expect(win('c').asked).toEqual([]);
+    // each page pauses its solves (SLIDE-PAUSE-KEEP-WORK-PLAN D.7), then closes its window
+    expect(log).toEqual([]);
+    expect([win('a').asked, win('b').asked, win('c').asked]).toEqual([
+      [false, 'shutdown'],
+      [false, 'shutdown'],
+      ['shutdown'],
+    ]);
+    closes.taken('a');
+    closes.taken('b');
+    closes.taken('c');
+    closes.allow('b');
+    expect(log).toEqual(['closed b']);
+    // its button meanwhile asks nothing again, and no timer closes a page that took it
+    win('a').close();
+    expect(win('a').asked).toEqual([false, 'shutdown']);
     await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
-    expect(win('b').nativeAsks).toBe(0);
+    expect(log).toEqual(['closed b']);
+    // a quit meanwhile (macOS tells it after the shutdown) waits for them
+    expect(closes.quit()).toBe(true);
+    closes.allow('a');
+    closes.allow('c');
+    expect(log).toEqual(['closed b', 'closed a', 'closed c', 'app.quit']);
+    expect([win('a').nativeAsks, win('b').nativeAsks, win('c').nativeAsks]).toEqual([0, 0, 0]);
     expect(closes.quit()).toBe(false);
+  });
+
+  it('closes at once at an OS shutdown a page that does not take it in time, a crashed one and one loaded again', async () => {
+    const { closes, win, log } = make('a', 'b', 'c');
+    win('b').dead = true;
+    closes.shutdown();
+    expect(log).toEqual(['closed b']);
+    expect([win('a').asked, win('b').asked, win('c').asked]).toEqual([
+      ['shutdown'],
+      [],
+      ['shutdown'],
+    ]);
+    // c's page loaded again knows nothing of the shutdown
+    closes.taken('c');
+    closes.navigated('c');
+    expect(log).toEqual(['closed b', 'closed c']);
+    await vi.advanceTimersByTimeAsync(TAKEN_MS - 1);
+    expect(log).toEqual(['closed b', 'closed c']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(log).toEqual(['closed b', 'closed c', 'closed a', 'app.quit']);
+    expect(win('a').nativeAsks).toBe(0);
   });
 
   it('quits at once at an OS shutdown with no window open', () => {
@@ -733,30 +773,36 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
     expect(closes.shuttingDown).toBe(false);
     closes.shutdown();
     expect(closes.shuttingDown).toBe(true);
-    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
     closes.shutdown();
+    expect([win('a').asked, win('b').asked]).toEqual([['shutdown'], ['shutdown']]);
+    closes.taken('a');
+    closes.taken('b');
+    closes.allow('a');
+    closes.allow('b');
+    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
     // the quit asked again with no window left goes through
     expect(closes.quit()).toBe(false);
     await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
     expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
-    expect([win('a').asked, win('b').asked]).toEqual([[], []]);
   });
 
-  it('asks nothing of a window whose page is asking when the system shuts down, and takes no answer after', async () => {
+  it('tells a window whose page is asking when the system shuts down, and nothing it answers gives the shutdown up', async () => {
     const { closes, win, log } = make('a', 'b');
     // a quit under way: a asked, its question open; b not asked yet
     closes.quit();
     closes.taken('a');
     expect([win('a').asked, win('b').asked]).toEqual([[true], []]);
     closes.shutdown();
-    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
-    // the page's late answers change nothing
+    expect([win('a').asked, win('b').asked]).toEqual([[true, 'shutdown'], ['shutdown']]);
+    // a's late Cancel closes it all the same; b's close that waits keeps it taken
     closes.canceled('a');
-    closes.allow('a');
+    expect(log).toEqual(['closed a']);
+    closes.taken('b');
     closes.waits('b');
     await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
+    expect(log).toEqual(['closed a']);
+    closes.allow('b');
     expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
-    expect(win('b').asked).toEqual([]);
   });
 
   it('asks a window opened during a quit in its turn; one opened while the quit waits for the engines ends it', () => {
@@ -1091,6 +1137,8 @@ describe('the bridge’s checks', () => {
     expect(isAppCommand({ cmd: 'close' })).toBe(true);
     expect(isAppCommand({ cmd: 'close', quit: true })).toBe(true);
     expect(isAppCommand({ cmd: 'close', quit: 'yes' })).toBe(false);
+    expect(isAppCommand({ cmd: 'close', quit: true, shutdown: true })).toBe(true);
+    expect(isAppCommand({ cmd: 'close', shutdown: 1 })).toBe(false);
     expect(isAppCommand({ cmd: 'style', style: 'stl' })).toBe(true);
     expect(isAppCommand({ cmd: 'style', style: 'anaglyph' })).toBe(false);
     expect(isMenuState({ ...NO_STATE, style: 'stl' })).toBe(true);
