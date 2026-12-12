@@ -132,8 +132,10 @@ async function check(headed: boolean): Promise<void> {
       });
     });
     await page.goto(`${ORIGIN}${DEMO_BASE}`);
+    // (the name's own element: the demo's solver settings for the example
+    // leave the hidden unsaved mark beside it)
     await page.waitForFunction(
-      () => document.getElementById('fname')?.textContent === 'PelikanBurr.xmpuzzle',
+      () => document.querySelector('#fname > .fn')?.textContent === 'PelikanBurr.xmpuzzle',
       null,
       { timeout: 60_000 },
     );
@@ -166,8 +168,20 @@ async function check(headed: boolean): Promise<void> {
     await page.waitForSelector('#stage[data-tab="entities"][data-busy="0"]');
     await page.locator('#shapeList .row').nth(2).locator('.chip').click();
     const before = await page.locator('#stText').textContent();
+    // (the edit that drops the problem's solutions is told by a notice
+    // once the engine's change arrives, whichever click it lands on:
+    // Continue keeps the edit)
+    const dropped = page.locator('#droppedNotice');
+    await page.addLocatorHandler(dropped, async () => {
+      await dropped.locator('[data-x="continue"]').click();
+    });
     for (let i = 0; i < 6; i++) {
       await page.locator('svg .cell').nth(i).click();
+    }
+    await dropped.waitFor({ state: 'visible', timeout: 5_000 }).catch(() => undefined);
+    await page.removeLocatorHandler(dropped);
+    if (await dropped.isVisible()) {
+      await dropped.locator('[data-x="continue"]').click();
     }
     await page.waitForFunction((b) => document.getElementById('stText')?.textContent !== b, before);
     mkdirSync(resolve(WEB, 'test-results'), { recursive: true });
