@@ -30,7 +30,14 @@ import type {
   CacheFolderInfo,
   CacheResult,
 } from '../engine/app-bridge.ts';
-import { errorCode, isLockFile, SEARCH_NAME, SOLVING, walk } from './search-folders.ts';
+import {
+  errorCode,
+  isAppleDouble,
+  isLockFile,
+  SEARCH_NAME,
+  SOLVING,
+  walk,
+} from './search-folders.ts';
 
 /** The folder made inside the folder the user chooses. */
 export const CACHE_NAME = 'ShapeLogic';
@@ -285,7 +292,15 @@ async function moveEntry(from: string, to: string): Promise<void> {
       throw e;
     }
     try {
-      await cp(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+      // (not macOS's AppleDouble files: on a FAT or network drive they keep
+      // a file's attributes, which the copy of the file itself carries; on
+      // the internal drive they would be files nothing reads)
+      await cp(from, to, {
+        recursive: true,
+        preserveTimestamps: true,
+        verbatimSymlinks: true,
+        filter: async (src) => !(await isAppleDouble(src)),
+      });
     } catch (copyError) {
       await rm(to, { recursive: true, force: true });
       throw copyError;

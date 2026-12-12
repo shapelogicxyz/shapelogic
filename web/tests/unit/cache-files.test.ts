@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -773,6 +773,88 @@ describe('a deletion cut short', () => {
     await sweepOther(f, Date.now(), OTHER_MAX_AGE, [off]);
     expect(existsSync(left) || existsSync(away)).toBe(false);
     expect(existsSync(kept)).toBe(true);
+  });
+});
+
+describe('macOS’s AppleDouble files (._<name>)', () => {
+  /** An AppleDouble file as macOS writes one on a FAT or network drive: its header, padded to 4096 bytes. */
+  const appleDouble = (p: string): string => {
+    const head = Buffer.concat([
+      Buffer.from([0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00]),
+      Buffer.from('Mac OS X        '),
+    ]);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, Buffer.concat([head, Buffer.alloc(4096 - head.length)]));
+    return p;
+  };
+
+  it('lists none: each goes with its search’s item, uncounted beside it, counted but not listed in it', async () => {
+    const a = search(f.slide, S1, 10);
+    const beside = appleDouble(join(f.slide, `._${S1}`));
+    const inside = appleDouble(join(a, '._f1.lvl'));
+    const p = search(f.panex, P1, 10);
+    const besideP = appleDouble(join(f.panex, `._${P1}`));
+    const links = new CacheLinks(dir);
+    await links.record({ folders: [a], path: null, name: 'Heart', problem: 'Board 1' }, f);
+    const items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.kind).sort()).toEqual(['sliding', 'stacking']);
+    const mine = items.find((i) => i.kind === 'sliding');
+    expect(mine?.id).toBe(`sliding:${S1}`);
+    expect(mine?.files).toEqual([join(a, 'f1.lvl'), join(a, 'state.bin')]);
+    expect(mine?.bytes).toBe(10 + 8 + 4096);
+
+    const r = await deleteItem(mine?.id ?? '', f, rescue, links, noneInUse);
+    expect(r.ok).toBe(true);
+    expect([a, beside, inside].map((x) => existsSync(x))).toEqual([false, false, false]);
+    expect(existsSync(p) && existsSync(besideP)).toBe(true);
+  });
+
+  it('goes with an other item’s file; a file so named that is not one is an other file', async () => {
+    mkdirSync(f.slide, { recursive: true });
+    writeFileSync(join(f.slide, 'notes.txt'), 'mine');
+    const double = appleDouble(join(f.slide, '._notes.txt'));
+    const fake = join(f.slide, '._mine');
+    writeFileSync(fake, 'not macOS’s');
+    const items = await listItems(f, rescue, new CacheLinks(dir));
+    expect(items.map((i) => i.files)).toEqual([[fake, join(f.slide, 'notes.txt')]]);
+    const r = await deleteItem(items[0]?.id ?? '', f, rescue, new CacheLinks(dir), noneInUse);
+    expect(r.ok).toBe(true);
+    expect(existsSync(double) || existsSync(fake)).toBe(false);
+  });
+
+  it('lists none whose file is gone, and the start’s sweep deletes those at once, there and in the offload folders', async () => {
+    const off = join(dir, 'nas', 'ShapeLogic', 'sliding');
+    const a = search(f.slide, S1, 10);
+    const kept = appleDouble(join(f.slide, `._${S1}`));
+    const gone = appleDouble(join(f.slide, `._${S2}`));
+    const goneP = appleDouble(join(f.panex, `._${P1}`));
+    mkdirSync(off, { recursive: true });
+    const goneOff = appleDouble(join(off, `._${S3}`));
+    const fake = join(f.slide, `._${S3}`);
+    writeFileSync(fake, 'not macOS’s');
+    const links = new CacheLinks(dir);
+    const items = await listItems(f, rescue, links, [off]);
+    expect(items.map((i) => i.title).sort()).toEqual([
+      'Other files in the sliding search folder',
+      'Paused sliding solve (puzzle not known)',
+    ]);
+    await sweepOther(f, Date.now(), OTHER_MAX_AGE, [off]);
+    expect([gone, goneP, goneOff].map((x) => existsSync(x))).toEqual([false, false, false]);
+    expect([a, kept, fake].map((x) => existsSync(x))).toEqual([true, true, true]);
+  });
+
+  it('goes with a search’s moved levels in an offload folder', async () => {
+    const off = join(dir, 'nas', 'ShapeLogic', 'sliding');
+    const a = search(f.slide, S1, 100);
+    const moved = search(off, S1, 1000, false);
+    const double = appleDouble(join(off, `._${S1}`));
+    const inside = appleDouble(join(moved, '._f1.lvl'));
+    const links = new CacheLinks(dir);
+    const [mine] = await listItems(f, rescue, links, [off]);
+    expect(mine?.files).not.toContain(inside);
+    const r = await deleteItem(mine?.id ?? '', f, rescue, links, noneInUse, [off]);
+    expect(r.ok).toBe(true);
+    expect([a, moved, double].map((x) => existsSync(x))).toEqual([false, false, false]);
   });
 });
 

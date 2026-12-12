@@ -6,11 +6,53 @@
 // search's folder, which names are a solve's lock (decision 0035: never
 // listed, moved, counted or swept: only the system knows which are held),
 // the words of a running solve and of a delete refused, the walk of a
-// folder, and a system error's code (export-file.ts's too). Free of
-// Electron.
+// folder, macOS's AppleDouble files (`._<name>`, never listed: a search's
+// goes with it, one whose file is gone is deleted at a start), and a
+// system error's code (export-file.ts's too). Free of Electron.
 
-import { lstat, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, open, readdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+
+/**
+ * The first bytes of an AppleDouble file: macOS keeps a file's extended
+ * attributes (`com.apple.provenance` on every file an app writes) in a
+ * `._<name>` file beside it on a drive that cannot hold them (FAT, exFAT,
+ * NFS, SMB). On such a drive the system moves and deletes it with its
+ * file; copied to the internal drive (a cache folder moved back, a search
+ * copied in) it is an ordinary file nothing reads.
+ */
+const APPLE_DOUBLE_MAGIC = [0x00, 0x05, 0x16, 0x07] as const;
+
+/** Whether a name could be an AppleDouble file's: `._` and the name of the file it belongs to. */
+export const isAppleDoubleName = (name: string): boolean =>
+  name.startsWith('._') && name.length > 2;
+
+/**
+ * Whether the file at this path is macOS's AppleDouble file: its name
+ * (`isAppleDoubleName`) and its first bytes, so that a file of another
+ * program so named is never taken for one.
+ */
+export async function isAppleDouble(path: string): Promise<boolean> {
+  if (!isAppleDoubleName(basename(path))) {
+    return false;
+  }
+  try {
+    const s = await lstat(path);
+    if (!s.isFile() || s.size < APPLE_DOUBLE_MAGIC.length) {
+      return false;
+    }
+    const f = await open(path, 'r');
+    try {
+      const b = Buffer.alloc(APPLE_DOUBLE_MAGIC.length);
+      const { bytesRead } = await f.read(b, 0, b.length, 0);
+      return bytesRead === b.length && APPLE_DOUBLE_MAGIC.every((v, i) => b[i] === v);
+    } finally {
+      await f.close();
+    }
+  } catch {
+    return false;
+  }
+}
 
 /** The names the engine gives a search's folder, by kind: `slide-<key>` and `<key>`. */
 export const SEARCH_NAME: Readonly<Record<'sliding' | 'stacking', RegExp>> = {

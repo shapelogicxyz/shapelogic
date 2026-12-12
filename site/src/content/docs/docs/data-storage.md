@@ -228,6 +228,13 @@ deletes the leftovers of older versions, the cut-short imports and the
 other files by itself at a start once nothing has changed them for a week.
 A saved search is never deleted by its age.
 
+On a Mac, a drive that can't keep a file's attributes (a USB drive formatted
+FAT or exFAT, or a network drive) gets a small `._` file beside each file
+written there. These are macOS's, not ShapeLogic's, and they come along when
+a search moves back from such a drive. They are never listed here: each one
+is deleted with the search it belongs to, and one whose file is gone is
+deleted at the next start.
+
 When ShapeLogic starts and finds items here (apart from a crash recovery
 copy, which it offers to reopen first), it lists them with their sizes.
 **Manage Files…** opens this window, **Delete All…** deletes them all after

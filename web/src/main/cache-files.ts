@@ -27,8 +27,11 @@
 // switched": only the switch carries it on. The
 // solves' lock files are not listed (decision 0035: a solve removes those
 // nobody holds; only the system knows which are held), nor the files the
-// system's file browser writes. Anything else in the two folders is one
-// item each. Each
+// system's file browser writes, nor macOS's AppleDouble files (`._<name>`,
+// what a FAT or network drive kept of a file's attributes, copied along
+// when a search came back from one): each goes with the item of its file,
+// and one whose file is gone is deleted at a start. Anything else in the
+// two folders is one other item. Each
 // rescue copy (one per window, rescue.ts) and its record are one item,
 // named from the record. A sliding search's folder in an offload folder
 // (offload-folder.ts, decision 0050: the levels it moved there, named as
@@ -72,6 +75,8 @@ import {
   deletingOf,
   errorCode,
   IN_USE,
+  isAppleDouble,
+  isAppleDoubleName,
   isLockFile,
   joinWalks,
   KEPT_IN_USE,
@@ -337,6 +342,11 @@ interface Group {
   toDelete?: boolean;
   /** A search cut by Free Disk and Continue among its folders (CUT_STATE): being switched. */
   cut?: boolean;
+  /**
+   * macOS's AppleDouble files of its folders and files (`._<name>` beside
+   * them: isAppleDouble), never listed, deleted with it.
+   */
+  appleDoubles?: string[];
 }
 
 const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
@@ -573,9 +583,14 @@ async function searchGroups(
   const groups: Group[] = [];
   const byLink = new Map<string, Group>();
   const other: string[] = [];
+  const doubles: string[] = [];
   for (const name of names) {
     const p = join(dir, name);
     if (unlisted(name)) {
+      continue;
+    }
+    if (await isAppleDouble(p)) {
+      doubles.push(p);
       continue;
     }
     const del = deletingOf(name);
@@ -665,7 +680,23 @@ async function searchGroups(
       }
     }
   }
+  joinAppleDoubles(doubles, groups);
   return groups;
+}
+
+/**
+ * Puts each AppleDouble file with the item of the file or folder it
+ * belongs to, deleted with it; one whose file is no item's (gone, or a
+ * lock) is in none, and the start's sweep deletes it once its file is gone.
+ */
+function joinAppleDoubles(doubles: readonly string[], groups: readonly Group[]): void {
+  for (const p of doubles) {
+    const of = join(dirname(p), baseName(p).slice(2));
+    const g = groups.find((x) => x.roots.includes(of) || (x.offloaded ?? []).includes(of));
+    if (g !== undefined) {
+      (g.appleDoubles ??= []).push(p);
+    }
+  }
 }
 
 /** A saved sliding search's state: its signature, when it was written and its bytes; null when unread. */
@@ -801,9 +832,14 @@ async function offloadGroups(
   links: CacheLinks,
   present: Set<string>,
 ): Promise<void> {
+  const doubles: string[] = [];
   for (const dir of offload) {
     for (const name of (await readdir(dir).catch(() => [])).sort()) {
       const p = join(dir, name);
+      if (await isAppleDouble(p)) {
+        doubles.push(p);
+        continue;
+      }
       const del = deletingOf(name);
       if (del !== null) {
         await removedGroup(p, del, 'sliding', links, present, groups, true);
@@ -831,6 +867,7 @@ async function offloadGroups(
       });
     }
   }
+  joinAppleDoubles(doubles, groups);
 }
 
 /** Whether a plain file is at the path now. */
@@ -913,10 +950,23 @@ export class WalkCache {
   }
 }
 
-/** A group, named and walked. */
-async function itemOf(g: Group, walks: Walks): Promise<{ item: CacheItem; roots: string[] }> {
+/**
+ * A group, named and walked: the paths it deletes (`roots`) and the
+ * AppleDouble files that go with them (`appleDoubles`). The AppleDouble
+ * files in a search's folders are counted, not listed: macOS's, of no use to a
+ * search (one carried on deletes them as files its state does not name).
+ */
+async function itemOf(
+  g: Group,
+  walks: Walks,
+): Promise<{ item: CacheItem; roots: string[]; appleDoubles: string[] }> {
   const all = [...g.roots, ...(g.offloaded ?? [])];
-  const w = joinWalks(await Promise.all(all.map((r) => walks.walk(r))));
+  const walked = joinWalks(await Promise.all(all.map((r) => walks.walk(r))));
+  // (the engine gives no file in a search's folders such a name)
+  const search = g.kind === 'sliding' || g.kind === 'stacking';
+  const w = search
+    ? { ...walked, files: walked.files.filter((p) => !isAppleDoubleName(baseName(p))) }
+    : walked;
   const { title, about } = named(g);
   return {
     item: {
@@ -938,6 +988,7 @@ async function itemOf(g: Group, walks: Walks): Promise<{ item: CacheItem; roots:
       run: null,
     },
     roots: all,
+    appleDoubles: g.appleDoubles ?? [],
   };
 }
 
@@ -948,7 +999,7 @@ async function listWithRoots(
   links: CacheLinks,
   offload: readonly string[],
   walks: Walks = FRESH,
-): Promise<{ item: CacheItem; roots: string[] }[]> {
+): Promise<{ item: CacheItem; roots: string[]; appleDoubles: string[] }[]> {
   const present = new Set<string>();
   const groups = [
     ...(await searchGroups(f.slide, 'sliding', links, present)),
@@ -1078,7 +1129,7 @@ export async function deleteItem(
     paths = moved.paths;
   }
   try {
-    for (const p of paths) {
+    for (const p of [...paths, ...found.appleDoubles]) {
       await rm(p, { recursive: true, force: true });
     }
   } catch (e) {
@@ -1099,7 +1150,8 @@ export const OTHER_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
  * and that nothing changed for `maxAge`: each file or folder by the newest
  * change under it; and at once what a deletion here cut short left, there
  * and in the offload folders (`offload`: folders renamed by `deletingName`,
- * which no search takes up). The lock files are left: a solve of the
+ * which no search takes up), and macOS's AppleDouble files whose file is
+ * gone (isAppleDouble). The lock files are left: a solve of the
  * command line may hold one, and only the system knows (a solve removes
  * those nobody holds). Run at the start, before any solve; nothing is
  * told, and what cannot be deleted is left for the next start.
@@ -1116,6 +1168,7 @@ export async function sweepOther(
         await rm(join(dir, name), { recursive: true, force: true }).catch(() => undefined);
       }
     }
+    await sweepAppleDoubles(dir);
   }
   for (const [dir, kind] of [
     [f.slide, 'sliding'],
@@ -1126,7 +1179,7 @@ export async function sweepOther(
     }
     for (const name of await readdir(dir).catch(() => [])) {
       const p = join(dir, name);
-      if (unlisted(name) || (await isSearch(p, kind))) {
+      if (unlisted(name) || (await isSearch(p, kind)) || (await isAppleDouble(p))) {
         continue;
       }
       if (deletingOf(name) !== null) {
@@ -1137,6 +1190,24 @@ export async function sweepOther(
       if (now - w.modified > maxAge) {
         await rm(p, { recursive: true, force: true }).catch(() => undefined);
       }
+    }
+    await sweepAppleDoubles(dir);
+  }
+}
+
+/**
+ * Deletes the AppleDouble files in a folder whose file is gone, however
+ * new: macOS's attributes of nothing (one whose file is there goes with it).
+ */
+async function sweepAppleDoubles(dir: string): Promise<void> {
+  for (const name of await readdir(dir).catch(() => [])) {
+    const p = join(dir, name);
+    if (
+      isAppleDoubleName(name) &&
+      !(await exists(join(dir, name.slice(2)))) &&
+      (await isAppleDouble(p))
+    ) {
+      await rm(p, { force: true }).catch(() => undefined);
     }
   }
 }
