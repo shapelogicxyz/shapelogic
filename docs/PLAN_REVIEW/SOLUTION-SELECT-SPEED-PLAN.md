@@ -122,7 +122,8 @@ xhigh, and the Status says so.
 
 ## Status
 
-Stages 0 to 5 built.
+Stages 0 to 5 built; the checkpoint met both targets, so stages 6 and 7
+are not needed.
 
 - [x] Stage 0: worktree, branch, builds — Opus 5.5, low (the dev and release builds took 3.4 min)
 - [x] Stage 1: timing tool and baseline — Opus 5.5, medium
@@ -130,9 +131,16 @@ Stages 0 to 5 built.
 - [x] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
 - [x] Stage 4: engine mesh cache — Opus 5.5, high
 - [x] Stage 5: renderer reuse, superseded choices dropped — Opus 5.5, high
-- [ ] Checkpoint: targets met? — the coordinator
-- [ ] Stage 6: `shape.meshes`, side by side (if needed) — Opus 5.5, xhigh
-- [ ] Stage 7: fewer triangles (if needed) — Fable 5.2, high
+- [x] Checkpoint: targets met — the coordinator (2026-12-12, 1-minute load
+  2.1). Timing tool, a choice in the engine, median / worst over the 11:
+  release 5.8 / 23.4 ms (target 300; baseline 258 / 263), Debug 8.8 /
+  246 ms (target 1,500; baseline 1,995 / 2,259); the worst is the first
+  choice, whose meshes are all new. The tool still asks `playback.mesh`,
+  which the app no longer does. Renderer (stage 5's measurement, release):
+  the assembled view drawn 29 to 31 ms after the click, the playback 144
+  ms (120 of it `OPEN_AFTER_MS`'s rest), no mesh moved twice over IPC.
+- [ ] ~~Stage 6: `shape.meshes`, side by side~~ — not needed (checkpoint)
+- [ ] ~~Stage 7: fewer triangles~~ — not needed (checkpoint)
 - [ ] Stage 8: audit — Opus 5.5, a fresh agent, high
 - [ ] Stage 9: docs, plan finished — Opus 5.5, low
 
