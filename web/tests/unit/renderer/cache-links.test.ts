@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // What a window tells the main process of its running searches
-// (solver/cache-links.ts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
+// (solver/cache-links.ts; docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
 // F.2), over a scripted store, solves and engine: a run told at once when
 // it is launched, before its search names a folder; its folders asked for
 // every half second until its search names some, then every few seconds

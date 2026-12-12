@@ -2589,7 +2589,7 @@ TEST_CASE("sliding session: a pause for the end of the move kept as a save point
 // A pause that cuts a move short keeps the move's time so far on the
 // problem (Problem::getSlideCut, the file's slideCutMs and slideCutMove),
 // and the run that makes the move adds it, so that the move's time is the
-// whole of it (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, A.3). One
+// whole of it (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, A.3). One
 // thread, so that the pause asked at a grab that is not the level's last
 // cuts the move (no other thread takes its last block meanwhile); each
 // landing holds the move for a while first, so that the times are known to

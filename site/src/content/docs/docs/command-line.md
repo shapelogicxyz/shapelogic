@@ -566,9 +566,11 @@ the search stopped there and is saved: raise the disk space it may use (SHAPELOG
 ```
 
 Where the free space on the disk stopped it, the second line says to free some disk space
-instead. A search stopped for the disk before a move that a second Ctrl-C cut short
-goes on also says when making that move again from its start would fit: see
-`--slide-drop-half-built`.
+instead. When the search stopped for the disk before going on with a move
+a second Ctrl-C cut short, a third line says when making that move again
+from its start would fit ("or make move 40 again from its start, its work
+so far (1.2 GB) dropped, which gives it the room: run the same command
+with --slide-drop-half-built").
 
 Where the search keeps every level and goes from both ends with
 `--nested-slides`, the tool also says what Free Disk and Continue would do
@@ -818,23 +820,31 @@ of the run has `fromWindow`, the window the saved search kept.
 
 Ctrl-C in a `-d` sliding run stops the search at the end of the move under
 way, saved with nothing to search again, and says about how long that is
-and what stopping now would lose:
+and what stopping now would do:
 
 ```text
-Stopping at the end of move 39 (about 24 min left). Press Ctrl-C again to stop now: the 1 h 32 min of work on move 39 would be searched again.
+Stopping at the end of move 39 (about 24 min left). Press Ctrl-C again to stop now: its work so far would be kept for when the search is carried on.
 ```
 
 A second Ctrl-C stops at once: the move under way is cut short, the search
-is saved at its last whole move, and that move is searched again the next
-time. A third quits at once, leaving the search as it was last saved. A
+is saved at its last whole move, and the work so far on that move is saved
+beside it (*Stopping now: move 39 is cut short, and its work so far is
+saved for when the search is carried on.*), which takes a few seconds. The
+next run goes on with that move from where it stopped; with
+`--slide-drop-half-built` it deletes that work and makes the move again
+from its start. Where the work can't be kept (a move of a kind whose work
+a stop can't keep, or a disk too full to save it), the move is searched
+again the next time, and the first Ctrl-C's line says how much work that
+is. A third Ctrl-C quits at once, leaving the search as it was last saved. A
 search that can't wait for the end of a move (before its first move, or
 with no folder to save in) stops at the first Ctrl-C, and the second quits.
 Pressed while no start layout's search is running (before the first, or
 while the tool looks for the next start layout), Ctrl-C ends the search
 for start layouts there: no more are searched, those already searched are
 kept as they ended, and a second Ctrl-C quits. The end says how the search stopped and where it is saved ("the search is
-saved at move 39, with nothing to search again", or "…, its last whole
-move, and move 40 is searched again"); with `--json` the output has
+saved at move 39, with nothing to search again", "…, with move 40's work
+so far, which it goes on with", or "…, its last whole move, and move 40 is
+searched again"); with `--json` the output has
 `"interrupted": "levelEnd"` or `"now"`. Run the same command again to carry
 the search on. (With `--save`, Ctrl-C in a sliding solve works as
 before.)

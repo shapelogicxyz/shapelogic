@@ -194,6 +194,14 @@ ShapeLogic asks every window which files its running solves use. While a
 window that was closed is still pausing its solves, their searches are
 labeled **Being paused**, and searches can't be deleted for a moment.
 
+A window closed at once, a quit, **New** or **Open** while a sliding solve
+runs pauses the solve first, and the search writes its work so far on the
+move under way into its folder here. When that takes more than about 2
+seconds, the window shows **Saving move 179's work to disk** until it is
+done, with **Continue to Wait** and **Drop This Move and Close Now**; when
+the computer shuts down or you log out, the system decides how long it may
+take (see [The Saving dialog](/docs/solver-tab/#the-saving-dialog)).
+
 For a paused sliding or stacking solve, **Open**, beside **Delete…**, opens
 its puzzle file in this window (asking about unsaved changes first) and
 shows its problem on the Solver tab, ready to **Continue**. The window that
@@ -225,6 +233,19 @@ copy, which it offers to reopen first), it lists them with their sizes.
 **Manage Files…** opens this window, **Delete All…** deletes them all after
 asking, and **Ignore** leaves them as they are; they are listed again at the
 next start.
+
+### A paused search's half-built move
+
+A sliding search paused partway through a move keeps the work it had done
+on that move beside the search, so that **Continue** goes on with it
+instead of making the move again. Select the search: under its size, the
+details show **Half-built move**, "Move 179's work so far, kept by its
+pause: 23 GB of it", which is part of that size. **Drop Half-Built Move**
+asks first (**Drop the Half-Built Move?**), then deletes that work to free
+its disk space: the search stays paused, and **Continue** makes that move
+again from its start. Nothing is dropped while the solve runs. **Continue**
+offers the same when the disk has no room to finish the move (see [When the
+disk fills](/docs/solver-tab/#when-the-disk-fills-free-disk-and-continue)).
 
 ## Save backups
 

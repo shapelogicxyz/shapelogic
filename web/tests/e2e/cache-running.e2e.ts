@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // View ▸ Manage Cache and Autosave Files… while a sliding solve runs
-// (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2 and its Audit A):
+// (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2 and its Audit A):
 // the running search's line is there from Solve on, marked Solving now,
 // within moments in a window open before Solve and never meanwhile as a
 // search nothing uses; its size kept current while the window is open, the

@@ -245,7 +245,7 @@ nothing overall).
 
 ## Status
 
-Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P, C, D.1 to D.8, Audit D and its fixes.
+Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P, C, D.1 to D.8, Audit D and its fixes, E. Finished 2026-12-12: decision 0064.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
@@ -257,7 +257,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Group C: a checkpoint per part — Opus 5.5, high. Done 2026-12-11: a pause in pass k > 0 of a move made in parts keeps the passes done beside `state.bin` (the parts and `partial.bin`, signature `BTSLPT01`), and Continue goes on from pass k in the saved cuts; a sidecar that does not fit is dropped and the move made again; a move in 3 parts to 94 moves of Board 1 took 55.8 s before and after
 - [x] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4. D.3 done 2026-12-11: the stop's save keeps those runs as files and names them, with the first arrangement not expanded, in `partial.bin` (version 02, signature `BTSLPT02`; version 01 still read), written after `state.bin`; Continue reads and checks it, keeps its files from the leftover sweep, and until D.4 lets the blocks go and makes the pass again (C's parts are taken up as before); a sidecar that does not fit is dropped with its runs and a Warning, and an older build sweeps both and makes the move again. D.4 done 2026-12-11: Continue goes on from the first arrangement the pause had not expanded, what the ones before it reached going to the pass's merges and counted once; `partial.bin` stays until that expansion has ended, so a run killed in the move that goes on loses nothing more, and a pause in the same pass again keeps both; on Board 1 a move paused 15 s in was finished in 15.1 s where making it again took 31.3 s, and one paused 25 s in in 6.5 s for 32.2 s, a search never paused no slower. D.5 done 2026-12-11: every switch at Continue drops the sidecar and its runs once it has its room and makes the move again, its room checks counting them as freed (a switch that keeps the saved search leaves them to it, one refused changes nothing); a level file that is not the same, an earlier version's files and a sidecar that does not fit drop it; another `--slide-parts`, storage or compression goes on from it. D.6 done 2026-12-11: a Continue whose half-built move has not the room (the free disk, or the budget without its kept runs) stops for the disk before the move, the folder as it was found, and says whether dropping the move makes the room (`SlideDiskStop::halfBuilt`); the move is told (`sliding.resumeAdvice`'s `halfBuilt`, `sliding.halfBuilt` by folder) and dropped (`sliding.dropHalfBuilt`, refused while a solve of it runs); the save's fallback without the kept work and a write failure in the move are tested; a search never paused no slower. D.7 done 2026-12-11: Close Now, a quit that closes at once and an OS shutdown pause the runs in the page before the window goes, the Saving dialog showing while the move's work is written (countdown, Continue to Wait, Drop This Move and Quit Now: `solve.pause {dropMove}`); `slideStop` tells the flush and the save in bytes and the move; the host's 10 s grace and the quit's 15 s cap are held while the engine tells work, firing 15 s after the last; the shutdown goes through the pages (powerMonitor on macOS and Linux, `query-session-end` on Windows, each platform's limit written for Stage E). D.8 done 2026-12-11: `slideMove.kept` {workMs, bytes} tells what a pause keeps and `lostMs` only what it truly loses (the flush, or the visited merge), so Pause and Close rarely ask; their words, the stopping line and a paused note say the move's work is kept; Cache Disk Full gains Drop the Half-Built Move and Continue, the switches say they drop it, and the Cache and Autosave Files window shows a paused search's half-built move with Drop Half-Built Move (the main process asks the engine); New and Open pause first, with the Saving dialog
 - [x] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh. Done 2026-12-12: go with fixes (no must-fix; 3 should-fix, 10 minor); every carried-on run on Board 1 came to the levels of one never stopped, older builds both ways included. Fixed in four commits: the plan's check-names line (coordinator), engine (Opus 5.5 xhigh: a dropped move's time, the drop's own-solve check, `--slide-drop-half-built`, the disk-stop advice's cause), sliding search (Fable 5.2 xhigh: kept work let go told as a Warning), app (Opus 5.5 xhigh: a shutdown always ends, the Saving dialog counts down, the cache window's failed ask asked again)
-- [ ] Stage E: decision record, docs, guide — Opus 5.5, medium
+- [x] Stage E: decision record, docs, guide — Opus 5.5, medium. Done 2026-12-12: decision 0064, ARCHITECTURE.md's rules naming it, the guide's Pause, close, Saving dialog, Cache Disk Full, pickup, cache window and Ctrl-C passages; the plan moved to docs/PLAN_FINISHED/
 
 ## Order
 
@@ -2282,6 +2282,44 @@ lost); ARCHITECTURE.md's sliding rules and map lines; the guide's Pause
 text (`solver-tab.md`), its page on the Cache and Autosave Files window
 (the running search's line, Delete aborting it, the half-built move, the
 Saving dialog at close) and the API docs generated.
+
+**E.1 done (2026-12-12).** *The decision record.*
+`docs/decisions/0064-a-pause-keeps-the-moves-work.md` (no index of the
+records to link it from): why a pause dropped the move before; what it
+keeps now; the pickup beside the first move (P); parts kept (C); the
+checkpoint inside the expansion, handed over by arrangement and never by
+block number; `partial.bin` (`BTSLPT01`, `BTSLPT02`), its write order and an
+older build's sweep; the disk rule (kept runs counted, the stop at Continue
+keeping the checkpoint, when dropping makes room); dropping the half-built
+move (Cache Disk Full, the switches, the cache window, the engine methods,
+`--slide-drop-half-built`); what is told; the Saving dialog at Close Now,
+quit, New and Open and at an OS shutdown, with each platform's limit; the
+hang guard; group F; the gains on Board 1; what is still lost; and the
+alternatives rejected. 0059's "What was not done" points to it. *The
+architecture notes.* The slide search's, the solve session's, the
+engine's and the web's rules name 0064, and the map lines that named this
+plan's stages name the decision (in place: 500 prose lines, as before).
+*The guide.* `solver-tab.md`: the Run table's Pause; Pause (the move's work
+kept, the stopping line and the paused note, the question only where more
+than a minute would still be lost); the close questions (Close Now as
+Pause Now, the short form's words); a new "The Saving dialog" (who shows
+it, its buttons, the 15 s give-up, the shutdown and each OS's limit); Cache
+Disk Full's Drop the Half-Built Move and Continue and the switches dropping
+it; the pickup paragraph (seconds now); the Details line while pausing.
+`data-storage.md`: the Saving dialog at close, quit, New and Open, and "A
+paused search's half-built move" (its line and Drop Half-Built Move).
+`command-line.md`: the Ctrl-C passage (a second Ctrl-C keeps the move's
+work, the end's three lines) and the disk stop's line for
+`--slide-drop-half-built` (its option entry was right).
+`code-base/commands.md`: the two test switches. No screenshot shows these
+dialogs, so none was retaken. *Checks.* `just site-build`: the build and
+link check pass, and 19 of its 20 tests; "the demo is the current app"
+fails, as it did at 20f996eb before this stage (the branch's app changes;
+`just site-demo` is for the merge, not run here); `just check-names`;
+`ctest --preset dev -R "^(api-docs|architecture-map)$"`, 2 of 2;
+`python3 api/gen_api_md.py`, no change; the spelling and architecture-map
+web tests; `just app-check` 24 s and `just app-test` 1515 of 1515, 93 s
+(comments under `web/` name the plan's new folder).
 
 ## Open points
 

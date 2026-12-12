@@ -1286,7 +1286,7 @@ app.on('before-quit', (e) => {
  * The system's own limit on the wait is the system's: Linux's logind
  * waits 5 s by default (InhibitDelayMaxSec), Windows until the user ends
  * the app from its shutdown screen, macOS as long as it allows an app
- * that delays its termination (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, D.7).
+ * that delays its termination (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, D.7).
  */
 function shutdownNow(why: string): void {
   if (closes.shuttingDown) {

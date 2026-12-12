@@ -4,7 +4,7 @@
 /// @file
 /// A saved slide search read back by its arrangements, the searches the
 /// cases of a saved search taken up run (test_sliding_saved.cpp, groups P
-/// and C of docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md), and group D's
+/// and C of docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md), and group D's
 /// harness (KeepWorkHarness, D.1): a search stopped inside a move's
 /// expansion, carried on, and compared with the same search never stopped,
 /// level for level (test_sliding_keepwork.cpp); and, of the run stopped,

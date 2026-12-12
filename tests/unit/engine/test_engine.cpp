@@ -2137,7 +2137,7 @@ TEST_CASE("engine: merge.* in process, the side document dropped with the docume
   }
 }
 
-// ---- solve.searchFolders while a run goes on (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.1)
+// ---- solve.searchFolders while a run goes on (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.1)
 
 namespace {
 

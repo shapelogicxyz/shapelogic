@@ -15,7 +15,7 @@ round's "no wait-then-close"; the visited wait uses the same Pause
 question; and the fix for a pause on a move's last block (dropping the
 whole expansion) moved here from the other plan, into stage 1. Keeping a
 move's work through a pause went to a plan of its own,
-docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, a draft not scheduled.
+docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, a draft not scheduled.
 
 The plan covers three pieces of work on the Solver:
 
@@ -151,7 +151,7 @@ The user's answers to the first version's open points:
    Behavior). Refined by 10 below for assembly solves.
 7. **The CLI's Ctrl-C stage is kept** (stage 6).
 8. **Keeping a move's work through a pause** went to its own plan,
-   docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md.
+   docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md.
 9. **Resume's wording** is still open: open point 1 lays out the choices.
    Answered on 2026-12-09, see 16.
 
@@ -1234,7 +1234,7 @@ as the other sliding lines go; at an OS shutdown (stage 5) "cut short at
 shutdown".
 
 **1.5 The last-block fix (Opus 5.5, xhigh).** Decided (12), moved from
-docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md. In `expand`
+docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md. In `expand`
 (`slide_level_search.h:2116-2123`): a thread checks the stop after it
 finishes a grab, and a pause that lands as the last grab ends sets the
 halt after every block is done, so `finishAll` is skipped and the fully
@@ -2428,7 +2428,7 @@ offers).
     End of Move, the waiting window, quit across windows, the OS case),
     the long-search switch, the CLI. Names 0034 and 0030. What was not
     done: keeping a move's work through a pause
-    (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, a draft not
+    (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, a draft not
     scheduled).
   - **Save never pauses a solve**: the save copy per family, what the
     file holds in each case and the words, the dirty flag, the journal

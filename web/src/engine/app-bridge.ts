@@ -1119,7 +1119,7 @@ export interface AppChannels {
   'sl:cache-items-start': { kind: 'invoke'; args: []; result: CacheItem[] | null };
   'sl:cache-delete': { kind: 'invoke'; args: [id: string]; result: CacheDeleteResult | null };
   'sl:cache-link': { kind: 'send'; args: [link: CacheLink] };
-  // the running searches (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2)
+  // the running searches (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2)
   'sl:cache-items-update': { kind: 'invoke'; args: []; result: CacheItem[] | null };
   'sl:cache-runs': { kind: 'send'; args: [runs: CacheRun[]] };
   'sl:cache-abort-delete': {

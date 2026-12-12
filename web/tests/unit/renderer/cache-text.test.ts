@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The words of View ▸ Manage Cache and Autosave Files (shell/cache-text.ts;
-// docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2): every state's badge
+// docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2): every state's badge
 // in words, a running search's row and details apart from a paused one's
 // (Solving now with its activity mark, its size growing, its last write
 // "now" or "5 s ago", the move under way), its buttons Show Solve and

@@ -335,12 +335,13 @@ A solve paused by an older version, which kept no times, shows its moves
 without times. Its estimates start once two more moves have been timed
 after **Continue**. The box goes once the solve is through.
 
-After **Continue**, and each time the search is saved for crash recovery,
-the search first reads the moves it saved back in. That usually takes only
-a few seconds, but in the later moves of a big solve it can occasionally
-take 2 to 10 minutes or more. Until it is done the box, the empty list and
-the view say **Picking up the saved search…** with a timer that counts the
-seconds, and no move is timed.
+After **Continue**, the search first reads back the moves it saved. That
+takes only a few seconds: the box, the empty list and the view say
+**Picking up the saved search…** with a timer that counts the seconds, and
+no move is timed. (Merging the last move into the arrangements already
+seen, which once made this take minutes, now happens while the next move
+is searched.) A search paused partway through a move then goes on with
+that move from where the pause left it.
 
 A paused search is carried on as the search it is. If you change **Allow
 Nested Slides**, **Allow Partially Nested**, **Allow Vertical Moves**, the
@@ -397,7 +398,17 @@ info…** at the end of a description opens the longer explanation below it:
   more than the board's fewest and no fewer than the relaxed puzzle's: the
   message says the board's fewest are at least that many, and how many more
   the solution has at most.
+- **Drop the Half-Built Move (23 GB) and Continue**, at **Continue** of a
+  solve whose pause kept the work on a move that now has no room to be
+  finished beside that work: deletes the work and carries the search on,
+  making that move again from its start, in as many parts as the disk
+  needs. It is the default where that makes the room.
 - **Pause** leaves the solve paused: free some disk space, then **Continue**.
+
+When the pause kept work on a move, the question says so ("The pause kept
+move 179's work so far (1 h 10 min, 23 GB)"): a plain **Continue** goes on
+with it, while every switch drops it and makes that move again; so do the
+switches **Continue** offers when you change the search type.
 
 The default is **Free Disk and Continue** where it has the room, else the
 offload folder. A switch without the room, even with the older moves
@@ -643,7 +654,7 @@ Closing the question leaves the solve paused; **Continue** tries again.
 |---|---|
 | **Solve** | Runs the search from the start. Old results of this problem are removed. |
 | **Continue** | Shown in place of Solve while the solve runs or is paused, a paused solve opened from a file and a saved search included. Carries on the paused search. To start over instead, press **Abort**, then **Solve**. |
-| **Pause** | Stops the search where it can be carried on. On a sliding search with more than a minute of work in the move under way, it first asks whether to pause now or at the end of the move (see [Pause](#pause)). Save the puzzle to keep the paused search in the file. |
+| **Pause** | Stops the search where it can be carried on. A sliding search keeps the work on its move under way too; in the rare case that more than a minute of it would be lost, Pause first asks whether to pause now or at the end of the move (see [Pause](#pause)). Save the puzzle to keep the paused search in the file. |
 | **Abort** | Shown while the solve runs or is paused, a paused solve opened from a file included. Stops at once and throws away everything kept of this problem's solve: its results, the paused state and any saved search. This can't be undone. One exception: during a sliding search carried on by a switch from a paused search that is still kept, it throws away only the new search and leaves the solve paused (see [Options for sliding puzzles](#options-for-sliding-puzzles)). |
 | **Reset** | Shown in place of Abort once the solve is over. Throws away this problem's results, so it is unsolved again; **Undo** brings them back. |
 
@@ -651,22 +662,38 @@ Closing the question leaves the solve paused; **Continue** tries again.
 
 **Pause** keeps everything a solve has found. An assembly solve stops where
 it stands and loses no work; a stacking search saves itself first. A
-sliding search keeps every move it has finished in the cache folder, but
-the move under way is cut short and searched again at **Continue**, unless
-only its last merge is left. Deep in a big search one move can take an
-hour or more, so when more than a minute of work on the move would be lost,
-Pause asks first: **Pause Now or at the End of the Move?** It says which
-move the search is on, how long it has run, and about how long it has left
-(from how far it has got through the move, or judged from how the moves'
-times grow; at first that may not be known yet).
+sliding search keeps every move it has finished in the cache folder, and
+beside them the work it has done so far on the move under way: **Continue**
+goes on with that move from where the pause left it. Deep in a big search
+one move can take an hour or more, and almost none of it is lost. While it
+pauses, Activity says "Pausing: saving move 179's work so far, 23.0 GB, for
+Continue." Writing that work takes a few seconds (up to about 20 with a
+large **Search memory**). Once paused, the Details line says "Move 179's
+work so far is kept: 23.0 GB." That work takes disk space in the cache
+folder until the move is finished; **View ▸ Manage Cache and Autosave
+Files** shows it and can drop it (see [Data Storage
+Options](/docs/data-storage/#a-paused-searchs-half-built-move)). If the disk
+has no room left for it as the search pauses, the search is saved without
+it and the move is searched again at **Continue**.
+
+So Pause pauses at once without asking. It asks first, **Pause Now or at
+the End of the Move?**, only in the rare case that pausing now would still
+lose more than a minute of work: in a move whose work a pause can't keep,
+or while the move's new arrangements are being merged into those already
+seen after its expansion (Pause Now then keeps the expansion and does that
+merge again at **Continue**). The question says which move the search is
+on, how long it has run, what pausing now keeps and loses, and about how
+long the move has left (from how far it has got through the move, or
+judged from how the moves' times grow; at first that may not be known yet).
 
 - **Pause at End of Move** (the usual default) lets the search go on until
   the move is done, then pauses and saves it: **Continue** goes on from the
   next move, with nothing searched again.
-- **Pause Now** pauses at once and throws the work on the move away; the
-  moves before it are kept. It is the default when waiting would take far
-  longer than the work it saves (four times as long or more, eight when the
-  time left is only judged from the moves' growth).
+- **Pause Now** pauses at once, keeping what it can; the work it can't keep
+  is searched again at **Continue**, and the moves before it are kept. It
+  is the default when waiting would take far longer than the work it saves
+  (four times as long or more, eight when the time left is only judged from
+  the moves' growth).
 - **Cancel** (or `Esc`) keeps searching.
 
 While a pause waits, the problems list says **solving, pausing at move
@@ -687,18 +714,22 @@ Closing the window, quitting, opening another puzzle or starting a new one
 while a solve runs always asks first, however little would be lost, before
 the question about unsaved changes.
 
-- When a sliding search would lose more than a minute of work on its move,
-  the question is Pause's twin, **Close Now or at the End of the Move?**
-  (**Quit …** when quitting), with the same numbers and the same default.
-  **Close at End of Move** lets the search finish the move, then pauses
-  the solve, saves the search and closes the window by itself. **Close
-  Now** closes at once, and the work on the move is searched again at
-  **Continue**. **Cancel** keeps the window open and the solve running.
+- In the rare case that a sliding search would lose more than a minute of
+  work on its move (as for Pause, above), the question is Pause's twin,
+  **Close Now or at the End of the Move?** (**Quit …** when quitting), with
+  the same numbers and the same default. **Close at End of Move** lets the
+  search finish the move, then pauses the solve, saves the search and
+  closes the window by itself. **Close Now** pauses at once, as **Pause
+  Now** does, and closes. **Cancel** keeps the window open and the solve
+  running.
 - Otherwise a short question, **A Solve Is Running**, says what closing
   does to each solve: an assembly solve is paused where it stands, and only
   saving the puzzle keeps it; a stacking search is kept in the cache
-  folder; a sliding search keeps its finished moves there. **Close** goes
-  on; **Cancel** (the default) keeps the window open.
+  folder; a sliding search keeps its finished moves there, and its work so
+  far on the move under way ("Closing pauses it on move 179, keeping that
+  move's work so far, 23.0 GB, for Continue; the 178 moves before it are
+  kept in the cache folder."). **Close** goes on; **Cancel** (the default)
+  keeps the window open.
 
 If you then choose **Save** in the unsaved-changes question, the solves are
 paused first and the file holds each one where it stopped, so **Continue**
@@ -715,11 +746,48 @@ not close. **Don't Close** takes the close back and the solves go on; so
 does **Keep Searching** after pressing **Pause**. When the move ends, the
 answer you gave about saving is carried out and the window closes. If the
 save fails, the window stays open, says why, and the solves go on (a move
-that was cut short is searched again).
+that was cut short goes on from the work its pause kept).
 
-When the computer shuts down or you log out, ShapeLogic closes every window
-at once without asking: a sliding search's move under way is searched
-again at **Continue**.
+#### The Saving dialog
+
+Closing or quitting at once (**Close Now**, **Quit Now**, or **Close** in
+the short question), and **New**, **Open**, **Open Recent**, **Import** or
+dropping a file on the window while a solve runs, first pause the window's
+solves, and each sliding search writes its work on the move under way to
+disk and saves itself. When that takes more than about 2 seconds, the
+window shows **Saving move 179's work to disk** (**Saving the search to
+disk** when no move's work is kept, with **Close Now** in place of the
+drop), with the time left counted down ("About 0:25
+left.", or "Taking longer than estimated."), and goes on by itself once the
+work is saved:
+
+- **Continue to Wait** (the default) keeps waiting.
+- **Drop This Move and Close Now** (**Quit Now** when quitting) keeps
+  nothing of the move under way: the search is saved at its last whole
+  move, which **Continue** makes again, and the window goes at once. If you
+  chose **Save** in the unsaved-changes question, the button is **Drop
+  This Move**, and the window still waits for the save.
+
+If the solves report no progress for 15 seconds, ShapeLogic stops waiting
+and closes all the same; the move under way may then be searched again at
+**Continue**.
+
+When the computer shuts down or restarts, or you log out, ShapeLogic asks
+nothing: each window pauses its solves, shows the Saving dialog while their
+work is written, and closes once it is saved. The system decides how long
+it waits:
+
+- **macOS** waits for ShapeLogic, but if that takes too long it cancels the
+  restart or logout and says ShapeLogic stopped it. The work is then saved
+  and ShapeLogic quits; restart again.
+- **Windows** shows its own screen saying ShapeLogic is keeping it from
+  shutting down, with **Shut Down Anyway**. Wait for ShapeLogic's windows
+  to close to keep the move's work.
+- **Linux** waits only a few seconds (5 by default), then shuts down.
+
+If the system ends ShapeLogic before the work is saved, the search is
+still kept at its last whole move, and **Continue** makes the move under
+way again.
 
 A solve is a step of its own in **Edit ▸ Undo** (**Undo Solve P1**), and so
 is an **Analyse** of saved solutions (**Undo Take apart P1**). Once the
@@ -773,10 +841,12 @@ Below the buttons:
   search depth: how many moves deep it searched from each end, about
   half the solution's moves. While a sliding or stacking search pauses,
   the line stays and says what keeps it from stopping at once: a sliding
-  search cuts the move under way short (*move 179 is cut short (searched
-  again at Continue)*) or, in its last merge, finishes it, then writes its
-  levels to disk so that Continue can carry it on (how much of how much is
-  written); this can take minutes once the search is large. Afterwards, the totals
+  search saves its work so far on the move under way (*Pausing: saving
+  move 179's work so far, 23.0 GB, for Continue.*), or cuts the move short
+  where that work can't be kept (*searched again at Continue*), or, in its
+  last merge, finishes it; then it writes its levels to disk so that
+  Continue can carry it on (how much of how much is written); this can
+  take minutes once the search is large. Afterwards, the totals
   of every run of the solve. These are saved with the problem in the
   puzzle file, as are the counts and the time used, so they show again
   when the file is opened and the problem chosen;

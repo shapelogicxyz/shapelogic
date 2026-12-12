@@ -5,7 +5,7 @@
 // left in the cache folder and the app's data folder, one item for each
 // thing a person would name (main/cache-files.ts names them and lists their
 // files), and the searches running solves write now, in any window
-// (main/cache-runs.ts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2).
+// (main/cache-runs.ts; docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2).
 // The list is on top, the running searches first, then the newest first;
 // below it the selected item's details: what it is, the disk space it
 // takes, the puzzle file and problem it belongs to, when it was made and
@@ -37,7 +37,7 @@
 // A paused search whose pause kept the move it cut short says that work's
 // size on a line under its own, with Drop Half-Built Move (asked first),
 // which has an engine drop it: the search is kept, and Continue makes the
-// move again (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, D.8).
+// move again (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, D.8).
 // The renderer deletes an item by its id; the main process finds its files.
 
 import './cache-files.css';

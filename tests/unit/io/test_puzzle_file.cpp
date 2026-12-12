@@ -365,7 +365,7 @@ TEST_CASE("puzzle file: a paused solve keeps its position and pending assemblies
 
 // The time a pause cut short of the move after the last one timed
 // (slideCutMs, with the move it belongs to, slideCutMove: A.3 of
-// docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md) is written beside the
+// docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md) is written beside the
 // moves' times and read back; a file without it (every older version's)
 // has none, and one of another move, which an older version that keeps
 // the attributes it does not know left behind as it carried the search

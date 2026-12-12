@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A search stopped inside a move's expansion and carried on comes to what
 // the same search never stopped comes to
-// (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, group D, D.1): the
+// (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, group D, D.1): the
 // tests' stop after so many grabs of a pass's blocks
 // (SlideSearch::stopAtGrab) and the harness that compares
 // (keepwork_harness.h), on searches of every key width, from both ends and

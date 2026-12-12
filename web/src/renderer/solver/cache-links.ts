@@ -13,7 +13,7 @@
 //
 // It also tells main which of this window's sliding and stacking solves
 // run now and which folders their searches write (main/cache-runs.ts,
-// docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2), so the cache window
+// docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2), so the cache window
 // shows a running search's line from Solve on: at once when a run is
 // launched or seen (no folder named yet: the line says Starting), its
 // folders asked every half second until its search names one (a fresh

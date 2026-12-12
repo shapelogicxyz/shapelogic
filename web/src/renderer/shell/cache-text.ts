@@ -4,7 +4,7 @@
 // cache-files.ts, and the notice at the start, cache-notice.ts): a size,
 // an item's kind, size and last change, and the notice's list and tip; the
 // window's rows and details, every item's state in words (a running
-// search's apart at a glance: docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
+// search's apart at a glance: docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
 // F.2), its buttons and the question before a delete, a paused search's
 // half-built move (D.8: its line under the size, Drop Half-Built Move and
 // its question), which item stays

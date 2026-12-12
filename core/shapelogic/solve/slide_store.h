@@ -1343,7 +1343,7 @@ bool readStateFile(const std::filesystem::path& file, const std::filesystem::pat
                    SavedSearch& st, bool whole);
 
 // The file beside state.bin that keeps what a pause held on to of the level
-// it cut short (SavedParts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
+// it cut short (SavedParts; docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
 // groups C and D): the finished passes of a level made in parts
 // (SlideSettings::parts), and of the pass it halted the work of the blocks
 // expanded. state.bin stays what it is, the search at its last whole level:

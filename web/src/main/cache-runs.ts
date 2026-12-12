@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The running searches in View ▸ Manage Cache and Autosave Files
-// (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2). Each window tells
+// (docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2). Each window tells
 // the runs of its sliding and stacking problems under way and the folders
 // each uses (renderer/solver/cache-links.ts: at Solve, again while it runs,
 // at its end), and the main process keeps them by window (`CacheRuns`),

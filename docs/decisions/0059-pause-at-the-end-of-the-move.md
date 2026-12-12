@@ -375,8 +375,9 @@ and takes the wait back (`on: false`), the search running on.
 ## What was not done
 - **Keeping a move's work through a pause.** Pause Now still throws the
   move under way away; a pause that keeps what the move has expanded is a
-  plan of its own, `docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md`, a
-  draft not scheduled.
+  plan of its own, `docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md`, a
+  draft not scheduled. (Since built: decision 0064, after which a pause
+  keeps the move's work and this question is rarely asked.)
 - No setting for what Pause does: it asks, or pauses at once, by the rule
   above.
 - The estimate gives no range, and the visited wait's and the goal's pass's

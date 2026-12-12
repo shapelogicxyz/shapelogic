@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The running searches in the cache manager (src/main/cache-runs.ts;
-// docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2 and audit A): the
+// docs/PLAN_FINISHED/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2 and audit A): the
 // runs each window tells, kept by window, a change said, forgotten as its
 // page goes and kept as ending while a closed window's engine ends; the
 // abort asked of a window, its answer, none within the grace, or the window
