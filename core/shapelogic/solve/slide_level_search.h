@@ -378,6 +378,7 @@ class LevelSearch {
     search_.blocksKept.reset();
     search_.blocksProof.reset();
     search_.grabStopped.reset();
+    search_.storeFailure = SlideOutcome::NoPath;
     // the tests' stop inside a move (SlideSearch::stopAtGrab) is a pause
     // asked of a source of this run's own, which everything that hears the
     // search's token hears (decision 0009)
@@ -433,6 +434,7 @@ class LevelSearch {
       if (!search_.diskStop) {
         search_.diskHeldToFree = search_.outcome == SlideOutcome::Disk && !search_.savedUnread;
       }
+      search_.storeFailure = store_.failure.load();
       return;
     }
     const SlideOutcome end = loop(chain);
@@ -498,14 +500,22 @@ class LevelSearch {
     }
     bool savedNow = save && saveState(stopTold);
     if (!savedNow && save && levelKept_) {
-      tellLog(LogLevel::Debug, "The search could not be saved with the work kept of the level "
-                               "it was making: it is saved without it.");
       tellKeptSave(SlideKeptStep::Unsaved);
       dropKept();
       if (stopTold != nullptr) {
         stopTold->move.store(0, std::memory_order_relaxed);
       }
       savedNow = saveState(stopTold);
+      // (the user was told the work is kept: the stop's lines said so; where
+      // the search is saved without it either, the lines below say how it
+      // stands)
+      if (savedNow) {
+        tellUnkept("the search could not be saved with it");
+      } else {
+        tellLog(LogLevel::Warning, "The work of move " + std::to_string(movesMade() + 1) +
+                                       " could not be kept (the search could not be saved with "
+                                       "it, nor without it).");
+      }
     }
     if (savedNow && levelKept_ && dropAsked()) {
       // (the state is the same with the work and without it: the sidecar
@@ -593,6 +603,7 @@ class LevelSearch {
                                      deep + (store_.error.empty() ? "." : ": " + store_.error));
       }
     }
+    search_.storeFailure = store_.failure.load();
   }
 
  private:
@@ -2023,8 +2034,10 @@ class LevelSearch {
       }
     }
     if (!files) {
-      // (a sidecar taken up names them: it goes before they do)
+      // (a sidecar taken up names them: it goes before they do; and the
+      // user was told the work is kept: the stop's lines said so)
       forgetSidecar();
+      tellUnkept("a file of it is not in the search's folder", k.nextPass != 0);
       k.blocks.reset();
       if (k.nextPass == 0) {
         levelKept_.reset();
@@ -2052,11 +2065,18 @@ class LevelSearch {
   // by then (saveState writes every live set), named in it with the first
   // arrangement not expanded. False when there is nothing to keep (no pass
   // done and no arrangement expanded) or it cannot be written, nothing of
-  // it then left behind. What the next run takes up (takeUpKept).
+  // it then left behind, and the log told that the work is not kept after
+  // all (tellUnkept). What the next run takes up (takeUpKept).
   bool saveKept(const LevelKept& k) {
     if (k.nextPass == 0 && (!k.blocks || k.blocks->keys == 0)) {
       return false;
     }
+    // (the user was told the work is kept: the stop's lines said so)
+    const auto unkept = [&](const std::string& why) {
+      tellUnkept(why);
+      return false;
+    };
+    const char* const notInFolder = "a file of it is not in the search's folder";
     const Side& side = k.goalEnd ? bwd_ : fwd_;
     SavedParts p;
     p.problemKey = problemKey_;
@@ -2086,7 +2106,7 @@ class LevelSearch {
     std::uint64_t bytes = 0;
     std::uint64_t runBytes = 0;
     if (!name(k.parts, p.parts, bytes)) {
-      return false;
+      return unkept(notInFolder);
     }
     p.passSizes = k.passSizes;
     p.counted = k.counted;
@@ -2106,26 +2126,20 @@ class LevelSearch {
       }
       b.flushBytes = k.blocks->flushBytes;
       if (!name(k.blocks->runs, b.runs, runBytes) || !name(k.blocks->oneWay, b.oneWay, runBytes)) {
-        return false;
+        return unkept(notInFolder);
       }
       p.blocks = std::move(b);
     }
     std::error_code ec;
     if (!side.cur || side.cur->inMemory() || store_.away(*side.cur)) {
-      return false;
+      return unkept("the level it is of is not a file in the search's folder");
     }
     p.cur = side.cur->path().filename().string();
     p.curBytes = std::filesystem::file_size(side.cur->path(), ec);
     p.curKeys = side.cur->size();
     if (ec || !writeSavedParts(folder_.dir, p)) {
       std::filesystem::remove(folder_.dir / kPartsFile, ec);
-      // (the user was told the work is kept: the stop's lines said so)
-      tellLog(LogLevel::Warning,
-              "The work of move " + std::to_string(movesMade() + 1) + " could not be kept (" +
-                  std::string(kPartsFile) +
-                  " could not be written beside the search's state): the search is saved at its "
-                  "last whole move, and that move is made again when it is carried on.");
-      return false;
+      return unkept(std::string(kPartsFile) + " could not be written beside the search's state");
     }
     search_.partsKept = k.nextPass;
     if (k.blocks && search_.blocksKept) {
@@ -2215,6 +2229,34 @@ class LevelSearch {
     tellLog(LogLevel::Info, "The work of move " + std::to_string(movesMade() + 1) +
                                 " is dropped, as asked: the search is saved at its last whole "
                                 "move, and that move is made again when it is carried on.");
+  }
+
+  // The log's line for work of the move under way that a pause was to keep
+  // and could not, for `why`: a Warning, the user having been told that the
+  // work is kept (the stop's lines said so: SlideMoveTell::keeping,
+  // SlideStopProgress::move). All of the move's work; or, with `rest`, only
+  // the newest of it, the passes done or what was taken up of the move
+  // staying kept.
+  void tellUnkept(const std::string& why, bool rest = false) {
+    const std::string move = "move " + std::to_string(movesMade() + 1);
+    tellLog(LogLevel::Warning,
+            rest ? "Some of the work of " + move + " could not be kept (" + why +
+                       "): the search is saved with the rest of it, and goes on from there when "
+                       "it is carried on."
+                 : "The work of " + move + " could not be kept (" + why +
+                       "): the search is saved at its last whole move, and that move is made "
+                       "again when it is carried on.");
+  }
+
+  // The log's line for the work a pause kept of a move lost in the run that
+  // went on from it: the move did not come to its end (a write that failed,
+  // or a stop as the goal's first move was looked for), and what was taken
+  // up went with it (step). A Warning: the user was told that work is kept.
+  void tellKeptGone() {
+    tellLog(LogLevel::Warning,
+            "The work a pause kept of move " + std::to_string(movesMade() + 1) +
+                " is gone: the move went on from it and did not come to its end, and is made "
+                "again from its start when the search is carried on.");
   }
 
   // For the tests (SlideSearch::onKeptTakeUp): a step of a level going on
@@ -3296,7 +3338,9 @@ class LevelSearch {
   // where an abort or a drop of the move (SlideSearch::dropKept) ended it,
   // or a run could not be written (the disk may be full): nothing is kept
   // then, and the failed write is taken back, the pause's save going on as
-  // it would have without the flush.
+  // it would have without the flush (Expanded::unwritten: the stop told the
+  // move's work as kept, so the caller's Warning says it is not, tellUnkept,
+  // and the stop tells the move no longer).
   bool keepPieces(std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>>& back,
                   std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>>& oneWay,
                   Expanded<Key>& e) {
@@ -3391,10 +3435,9 @@ class LevelSearch {
       told->flushing.store(false, std::memory_order_release);
     }
     if (unwritten.load()) {
+      // (the caller says so, once it knows what stays kept of the move: step)
       store_.forgive();
-      tellLog(LogLevel::Debug, "What the blocks expanded of the level cut short reached could "
-                               "not be written (the disk may be full): the search is saved "
-                               "without it, and the level made again.");
+      e.unwritten = true;
     }
     if (cut.load() && dropAsked() && !aborted()) {
       tellDropAsked();
@@ -3949,6 +3992,15 @@ class LevelSearch {
       // (a pause's halt keeps the passes done, and what this one expanded)
       const bool keeps = e.halted && !search_.keepNothing &&
                          (e.kept || (pass > 0 && wall == nullptr && !aborted()));
+      if (e.unwritten && !aborted()) {
+        // The pause's flush could not write what this run expanded of the
+        // pass, which the stop had told as kept: said, with what stays kept
+        // of the move (the passes done, what was taken up) or that nothing
+        // does. (An abort throws the search away: its own line says so.)
+        tellUnkept("its files could not be written in " + folder_.dir.string() +
+                       "; the disk may be full",
+                   keeps);
+      }
       if (!goesOn && pass == firstPass && !keeps) {
         // (passes taken up with no blocks of the next: their sidecar goes
         // as that pass's expansion ends, as one with blocks does; a pause
@@ -5598,6 +5650,10 @@ class LevelSearch {
       look.oneWay.clear();
       if (end == StepEnd::Failed) {
         uncount(visitedBefore);
+        // (what a pause kept of the move went with it: step)
+        if (goesOn) {
+          tellKeptGone();
+        }
         return failed();
       }
       if (end == StepEnd::Guard) {
@@ -5628,14 +5684,22 @@ class LevelSearch {
             return SlideOutcome::Found;
           case GoalEnd::Stopped:
             // as a stop while it was expanded: the level is expanded again
+            // (from its start: what a pause kept of it went as the goal was
+            // reached, which an abort need not be told)
             uncount(visitedBefore);
             search_.levelCut = true;
+            if (goesOn && !aborted()) {
+              tellKeptGone();
+            }
             return SlideOutcome::Stopped;
           case GoalEnd::Failed:
             break;
         }
         // the path could not be read back: the level was not searched whole
         uncount(visitedBefore);
+        if (goesOn) {
+          tellKeptGone();
+        }
         return failed();
       }
       search_.oneWayRepeats += oneWayReached - oneWayNew;

@@ -2215,6 +2215,32 @@ free space, or the disk space it may use). New tests kill mutations 19, 50,
 problem's pending starts, so `pendingHalfBuilt` finds nothing with or
 without the check, which keeps the read off what the run writes.
 
+*Audit D's fixes in D.2's and D.3's code (Fable 5.2, 2026-12-12).* M3, the
+other two lines: work the stop told as kept that is not kept after all is
+a Warning in the words of the sidecar's line (`LevelSearch::tellUnkept`).
+A pause's flush that cannot write its runs says so once the step knows
+what stays (`Expanded::unwritten`): the whole move's work, or only the
+newest of it where the passes done or what was taken up stay kept, and
+then the stop goes on telling the move. The save that falls back to the
+search without that work says so once that save is written, or that it
+could be saved neither way. The stop's `move` was cleared on both paths
+already (the flush's own clear; the fallback's); the tests now hold it.
+The other paths found: a kept file that cannot be named in the sidecar
+(`saveBlocks`, `saveKept`: not reached by any test, the save has made every
+set a file of the folder by then) gets the same Warning; and the work a
+pause kept that is lost in the move that went on from it (a write that
+fails there, D.6's rule; a stop as the goal's first move is looked for)
+gets one of its own (`tellKeptGone`). Mutation 15 is killed: the level
+search tells what its store says of a failed write as it ends
+(`SlideSearch::storeFailure`, for the tests), the harness requires none of
+every stop, and with the flush's `forgive` taken out three cases fail (the
+flush that cannot be written in a first pass, in a pass taken up, and in a
+later pass, which is new). Left as they are: a kept move dropped by a
+failure before any move is made in the run that took it up (`run`, no line
+of its own), and the kept time of a pause whose flush failed in a pass
+taken up or a later pass, which still counts that run's time
+(`SolveSession::keepSlideCut`).
+
 ## Stage E: decision record, docs, guide
 
 **E.1 (Opus 5.5, medium).** A decision record for what was built (what a

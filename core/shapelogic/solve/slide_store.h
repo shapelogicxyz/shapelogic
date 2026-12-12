@@ -1140,8 +1140,11 @@ class RunBuilder {
 // left), `keys` the arrangements this expansion expanded, all before
 // `next`; and the last runs were written in `flushMs` from `flushBytes` of
 // keys the threads still held. Halted otherwise, or failed, or at the goal
-// (`hit`), it has no runs. Whole, `watermark` is the level's blocks and
-// `keys` the arrangements of those this expansion took.
+// (`hit`), it has no runs; `unwritten` where it would have kept them and
+// the last of them could not be written (the failed write is taken back,
+// SetStore::forgive, and only what it expanded is lost). Whole, `watermark`
+// is the level's blocks and `keys` the arrangements of those this
+// expansion took.
 template <class Key>
 struct Expanded {
   std::vector<SetPtr<Key>> runs;
@@ -1150,6 +1153,7 @@ struct Expanded {
   bool halted = false;
   bool failed = false;
   bool kept = false;
+  bool unwritten = false;
   std::size_t watermark = 0;
   std::optional<Key> next;
   std::uint64_t keys = 0;

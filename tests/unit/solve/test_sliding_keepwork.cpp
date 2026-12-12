@@ -39,6 +39,11 @@
 // The disk of that work (D.6, the last cases): the stop's save without it
 // where it cannot be written with it, a write that fails in the move, the
 // disk check before the move goes on, and the work told and dropped.
+//
+// Work the user was told is kept and that is not after all (Audit D): the
+// cases of a flush, a save and a sidecar that cannot be written, and of a
+// write that fails in a move carried on, check the log's Warning word for
+// word, and that the stop tells the move no longer.
 #include "keepwork_harness.h"
 #include "slide_levels_test_helpers.h"
 #include "sliding_test_helpers.h"
@@ -47,6 +52,7 @@
 
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/file_lock.h"
+#include "shapelogic/base/log_line.h"
 #include "shapelogic/base/stop.h"
 #include "shapelogic/solve/slide_levels.h"
 #include "shapelogic/solve/slide_store.h"
@@ -315,6 +321,44 @@ std::string filesIn(const std::filesystem::path& dir) {
     line += (line.empty() ? "" : " ") + name;
   }
   return line;
+}
+
+// A search's log as the cases below watch it (SlideSearch::onLog): each
+// line with its level.
+using LeveledLog = std::vector<std::pair<LogLevel, std::string>>;
+
+// The level search's line for work of the move from `made` moves deep that
+// a pause was to keep and could not, for `why`: all of the move's work, or
+// with `rest` only the newest of it, the rest staying kept.
+std::string unkeptLine(std::uint64_t made, const std::string& why, bool rest = false) {
+  const std::string move = "move " + std::to_string(made + 1);
+  return rest ? "Some of the work of " + move + " could not be kept (" + why +
+                    "): the search is saved with the rest of it, and goes on from there when it "
+                    "is carried on."
+              : "The work of " + move + " could not be kept (" + why +
+                    "): the search is saved at its last whole move, and that move is made again "
+                    "when it is carried on.";
+}
+
+// Its `why` for a pause's flush that could not write its runs in `folder`.
+std::string flushWhy(const std::filesystem::path& folder) {
+  return "its files could not be written in " + folder.string() + "; the disk may be full";
+}
+
+// `log` says once that work of a move could not be kept: `line`, a Warning,
+// and no other line of any level says so.
+void checkUnkeptOnce(const LeveledLog& log, const std::string& line) {
+  std::string said;
+  std::ptrdiff_t lines = 0;
+  for (const auto& [level, text] : log) {
+    if (text.find("could not be kept") != std::string::npos) {
+      lines++;
+      said += std::string(logLevelName(level)) + ": " + text + "\n";
+    }
+  }
+  INFO("said: " << said);
+  CHECK(lines == 1);
+  CHECK(std::ranges::count(log, std::pair{LogLevel::Warning, line}) == 1);
 }
 
 // Keys for a builder's pieces: `count` of them, in no order, of `distinct`
@@ -602,10 +646,18 @@ TEST_CASE("sliding: an abort inside a move's expansion keeps nothing, nor a paus
 
   SECTION("a pause whose last runs cannot be written") {
     KeepWorkHarness h(bothEnds(small));
+    const SlideGrabStop at{.on = true, .move = 16, .end = 1, .pass = 0, .grabs = 2};
     for (const unsigned int threads : {1U, 3U}) {
       INFO(threads << " threads");
       std::mutex logMutex;
-      std::vector<std::string> log;
+      LeveledLog log;
+      std::filesystem::path folder;
+      // (told to a progress of the case's own, which outlives the run: the
+      // flush tells the move as kept, and no longer once it has failed,
+      // which is before the log says so)
+      SlideStopProgress told;
+      std::optional<std::uint64_t> moveAsSaid;
+      bool flushingAsSaid = true;
       KeepWorkRun run;
       run.stopThreads = threads;
       run.keeps = false;
@@ -614,19 +666,31 @@ TEST_CASE("sliding: an abort inside a move's expansion keeps nothing, nor a paus
       run.arm = [&](SlideSearch& s) {
         s.failWriteAt = 1;
         s.failWriteOnce = true;
-        s.onLog = [&](LogLevel, const std::string& line) {
+        s.stopProgress = &told;
+        folder = std::filesystem::path(s.workDir) /
+                 searchName(small.puz, small.pr(), *small.start, s).folder;
+        s.onLog = [&](LogLevel level, const std::string& line) {
           const std::lock_guard<std::mutex> lock(logMutex);
-          log.push_back(line);
+          if (line.find("could not be kept") != std::string::npos) {
+            moveAsSaid = told.move.load();
+            flushingAsSaid = told.flushing.load();
+          }
+          log.emplace_back(level, line);
         };
       };
-      const KeepWorkResult r =
-          h.stopAndCarryOn({.on = true, .move = 16, .end = 1, .pass = 0, .grabs = 2}, run);
+      // (the harness checks of the stop that its store holds no failed
+      // write: the flush's is taken back, SlideSearch::storeFailure)
+      const KeepWorkResult r = h.stopAndCarryOn(at, run);
       CHECK(r.stopped);
       CHECK(r.levelCut);
       const std::lock_guard<std::mutex> lock(logMutex);
-      CHECK(std::ranges::count_if(log, [](const std::string& line) {
-              return line.find("could not be written") != std::string::npos;
-            }) == 1);
+      // the stop told the work as kept, so a Warning says it is not, in
+      // the log's usual words, and the stop tells the move no longer
+      checkUnkeptOnce(log, unkeptLine(at.move, flushWhy(folder)));
+      CHECK(told.flushTotalBytes.load() > 0);
+      CHECK(moveAsSaid == std::optional<std::uint64_t>{0});
+      CHECK_FALSE(flushingAsSaid);
+      CHECK(told.move.load() == 0);
     }
   }
 }
@@ -2040,7 +2104,9 @@ TEST_CASE("sliding: a stop before the move goes on keeps what the pause kept",
 // A second pause whose last runs cannot be written (the disk fills as the
 // pause writes them) keeps what the first pause kept, as it was: the work
 // taken up is still everything before the arrangement the move went on
-// from, its runs untouched, and only what this run expanded is lost.
+// from, its runs untouched, and only what this run expanded is lost, which
+// a Warning says (the stop told it as kept); the stop goes on telling the
+// move, whose earlier work its save writes.
 TEST_CASE("sliding: a second pause that cannot write its runs keeps what was taken up",
           "[sliding][resume][keepwork][parallel]") {
   const GridBoard small = settledHeartBoard(284);
@@ -2063,20 +2129,23 @@ TEST_CASE("sliding: a second pause that cannot write its runs keeps what was tak
   s.proveBlocksKept = true;
   s.failWriteAt = 1;
   s.failWriteOnce = true;
+  SlideStopProgress told;
+  s.stopProgress = &told;
   std::mutex logMutex;
-  std::vector<std::string> log;
-  s.onLog = [&](LogLevel, const std::string& line) {
+  LeveledLog log;
+  s.onLog = [&](LogLevel level, const std::string& line) {
     const std::lock_guard<std::mutex> lock(logMutex);
-    log.push_back(line);
+    log.emplace_back(level, line);
   };
   CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
   REQUIRE(s.grabStopped.has_value());
   CHECK(s.outcome == SlideOutcome::Stopped);
   CHECK(s.saved);
   CHECK(s.depth == at.move);
-  CHECK(std::ranges::count_if(log, [](const std::string& line) {
-          return line.find("could not be written") != std::string::npos;
-        }) == 1);
+  CHECK(s.storeFailure == SlideOutcome::NoPath);
+  checkUnkeptOnce(log, unkeptLine(at.move, flushWhy(folder), true));
+  CHECK(told.flushTotalBytes.load() > 0);
+  CHECK(told.move.load() == at.move + 1);
   // what was taken up, and nothing of what this run expanded after it
   CHECK(s.keysTakenUp == side.blocks->keys);
   CHECK(s.takenUpRest > 0);
@@ -3198,6 +3267,8 @@ SlideDiskStop stoppedBefore(const GridBoard& g, SlideSearch& s, const PausedSear
 // taken away once the save has given up), writes it without: the search
 // saved as a stop that kept nothing saves it, the runs gone, and the next
 // run makes the move again, to the end the search never paused comes to.
+// The stop told the work as kept while that save wrote: a Warning says it
+// is not, and the stop no longer tells the move (SlideStopProgress::move).
 TEST_CASE("sliding: a pause's save that cannot be written with the work kept is written without it",
           "[sliding][resume][keepwork][parallel]") {
   const GridBoard small = settledHeartBoard(284);
@@ -3206,22 +3277,26 @@ TEST_CASE("sliding: a pause's save that cannot be written with the work kept is 
   SlideSearch s = nestedIn(dir, 0);
   s.stopAtGrab = kInFirstPass;
   s.maxDepth = static_cast<unsigned int>(kInFirstPass.move + 1);
+  SlideStopProgress told;
+  s.stopProgress = &told;
   const std::filesystem::path folder = dir / searchName(small.puz, small.pr(), *small.start, s).folder;
   const std::filesystem::path blocker = folder / "state.bin.tmp";
   std::vector<SlideKeptStep> steps;
+  std::uint64_t toldMove = 0;
   s.onKeptSave = [&](SlideKeptStep step) {
     steps.push_back(step);
     if (step == SlideKeptStep::Filed) {
+      toldMove = told.move.load();
       std::filesystem::create_directories(blocker);
     } else if (step == SlideKeptStep::Unsaved) {
       std::filesystem::remove(blocker);
     }
   };
   std::mutex logMutex;
-  std::vector<std::string> log;
-  s.onLog = [&](LogLevel, const std::string& line) {
+  LeveledLog log;
+  s.onLog = [&](LogLevel level, const std::string& line) {
     const std::lock_guard<std::mutex> lock(logMutex);
-    log.push_back(line);
+    log.emplace_back(level, line);
   };
   CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
   REQUIRE(s.grabStopped.has_value());
@@ -3231,7 +3306,9 @@ TEST_CASE("sliding: a pause's save that cannot be written with the work kept is 
   CHECK(s.depth == kInFirstPass.move);
   CHECK((steps == std::vector<SlideKeptStep>{SlideKeptStep::Flushed, SlideKeptStep::Filed,
                                              SlideKeptStep::Unsaved}));
-  CHECK(says(log, "could not be saved with the work kept of the level"));
+  CHECK(toldMove == kInFirstPass.move + 1);
+  CHECK(told.move.load() == 0);
+  checkUnkeptOnce(log, unkeptLine(kInFirstPass.move, "the search could not be saved with it"));
   CHECK_FALSE(s.blocksKept.has_value());
   CHECK_FALSE(std::filesystem::exists(blocker));
   CHECK_FALSE(std::filesystem::exists(folder / kSidecar));
@@ -3245,10 +3322,67 @@ TEST_CASE("sliding: a pause's save that cannot be written with the work kept is 
   checkSameAsNever(small, carried, nestedIn(scratch.path() / "whole", 0));
 }
 
+// Where the state cannot be written without that work either (the folder
+// stays in the way), the search is not saved as it stopped, and it was
+// never saved while it ran: the Warning says the work is not kept and
+// leaves how the search stands to the line after it, an Error here; the
+// stop no longer tells the move.
+TEST_CASE("sliding: a pause's save that cannot be written with the work kept or without it says "
+          "the work is not kept",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  const ScratchDir scratch("slidekeepsaveneither");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SlideSearch s = nestedIn(dir, 0);
+  s.stopAtGrab = kInFirstPass;
+  s.maxDepth = static_cast<unsigned int>(kInFirstPass.move + 1);
+  SlideStopProgress told;
+  s.stopProgress = &told;
+  const std::filesystem::path folder = dir / searchName(small.puz, small.pr(), *small.start, s).folder;
+  std::vector<SlideKeptStep> steps;
+  std::uint64_t toldMove = 0;
+  s.onKeptSave = [&](SlideKeptStep step) {
+    steps.push_back(step);
+    if (step == SlideKeptStep::Filed) {
+      toldMove = told.move.load();
+      std::filesystem::create_directories(folder / "state.bin.tmp");
+    }
+  };
+  std::mutex logMutex;
+  LeveledLog log;
+  s.onLog = [&](LogLevel level, const std::string& line) {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    log.emplace_back(level, line);
+  };
+  CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
+  REQUIRE(s.grabStopped.has_value());
+  CHECK(s.outcome == SlideOutcome::Stopped);
+  CHECK_FALSE(s.saved);
+  CHECK_FALSE(s.savedAsStopped);
+  CHECK((steps == std::vector<SlideKeptStep>{SlideKeptStep::Flushed, SlideKeptStep::Filed,
+                                             SlideKeptStep::Unsaved}));
+  CHECK(toldMove == kInFirstPass.move + 1);
+  CHECK(told.move.load() == 0);
+  const std::lock_guard<std::mutex> lock(logMutex);
+  checkUnkeptOnce(log, "The work of move " + std::to_string(kInFirstPass.move + 1) +
+                           " could not be kept (the search could not be saved with it, nor "
+                           "without it).");
+  // (and after it, how the search stands)
+  REQUIRE_FALSE(log.empty());
+  CHECK(log.back().first == LogLevel::Error);
+  CHECK(log.back().second.find("The search stopped, and could not be saved in " +
+                               folder.string()) == 0);
+  CHECK_FALSE(s.blocksKept.has_value());
+  CHECK(s.partsKept == 0);
+  CHECK_FALSE(std::filesystem::exists(folder / kSidecar));
+}
+
 // A write that fails in the move a search carried on goes on with (the
 // disk full: writeFailed) keeps nothing of that move: the stop's save drops
 // what the pause kept, sidecar and runs, and saves the search at the move
-// before, and the next run makes the move again.
+// before, and the next run makes the move again. The user was told that
+// work is kept (the pause's lines, and the run's as it took it up): a
+// Warning says it is gone.
 TEST_CASE("sliding: a write that fails in a move carried on keeps no work of it",
           "[sliding][resume][keepwork][parallel]") {
   const GridBoard small = settledHeartBoard(284);
@@ -3273,12 +3407,30 @@ TEST_CASE("sliding: a write that fails in a move carried on keeps no work of it"
   s.maxDepth = static_cast<unsigned int>(at.move + 1);
   s.failWriteAt = 1;
   s.failWriteOnce = true;
+  std::mutex logMutex;
+  LeveledLog log;
+  s.onLog = [&](LogLevel level, const std::string& line) {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    log.emplace_back(level, line);
+  };
   CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
   INFO(s.error);
   CHECK(s.outcome == SlideOutcome::Disk);
   CHECK(s.saved);
   CHECK(s.diskHeldToFree);
   CHECK(s.depth == at.move);
+  {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    CHECK(std::ranges::count(
+              log, std::pair{LogLevel::Warning,
+                             "The work a pause kept of move " + std::to_string(at.move + 1) +
+                                 " is gone: the move went on from it and did not come to its "
+                                 "end, and is made again from its start when the search is "
+                                 "carried on."}) == 1);
+    CHECK(std::ranges::count_if(log, [](const auto& line) {
+            return line.second.find("The work a pause kept of move") != std::string::npos;
+          }) == 1);
+  }
   // (it had the room to go on: no stop for the disk before it)
   CHECK(s.halfBuiltRoom.has_value());
   CHECK_FALSE(s.diskStop.has_value());
@@ -3610,4 +3762,60 @@ TEST_CASE("sliding: a pause whose sidecar cannot be written says the move's work
   CHECK(on.blocksTakenUp == 0);
   CHECK(on.keysTakenUp == 0);
   checkSameAsNever(small, carried, nestedIn(scratch.path() / "whole", 0));
+}
+
+// A pause in a later pass of a move made in parts whose last runs cannot be
+// written keeps the passes done, which need no flush (group C): only what
+// the pass halted had expanded is lost, which a Warning says (the stop told
+// the move's work as kept), the stop goes on telling the move, whose passes
+// its save writes, and the search carried on goes on with the pass halted,
+// from its first block, to what the search never paused comes to.
+TEST_CASE("sliding: a pause in a later pass that cannot write its runs keeps the passes done",
+          "[sliding][parts][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  const TakeUpKind kind = inParts(small, 3);
+  const ScratchDir scratch("slidekeeppassnowrite");
+  const std::filesystem::path dir = scratch.path() / "work";
+  // (the search keeps its sets in memory, the parts of the pass done among
+  // them: the first file it writes is a run of the pause's, which fails
+  // once; the save's are written)
+  SlideSearch s = kind.make(dir);
+  s.stopAtGrab = kInPassOne;
+  s.maxDepth = static_cast<unsigned int>(kInPassOne.move + 1);
+  s.failWriteAt = 1;
+  s.failWriteOnce = true;
+  SlideStopProgress told;
+  s.stopProgress = &told;
+  const std::filesystem::path folder = dir / searchName(small.puz, small.pr(), *small.start, s).folder;
+  std::mutex logMutex;
+  LeveledLog log;
+  s.onLog = [&](LogLevel level, const std::string& line) {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    log.emplace_back(level, line);
+  };
+  CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
+  REQUIRE(s.grabStopped.has_value());
+  CHECK(s.outcome == SlideOutcome::Stopped);
+  CHECK(s.saved);
+  CHECK(s.savedAsStopped);
+  CHECK(s.depth == kInPassOne.move);
+  CHECK(s.storeFailure == SlideOutcome::NoPath);
+  checkUnkeptOnce(log, unkeptLine(kInPassOne.move, flushWhy(folder), true));
+  CHECK(told.flushTotalBytes.load() > 0);
+  CHECK(told.move.load() == kInPassOne.move + 1);
+  // the pass done is kept, and nothing of the pass halted
+  CHECK(s.partsKept == 1);
+  CHECK_FALSE(s.blocksKept.has_value());
+  SavedParts side;
+  REQUIRE(readSavedParts(folder, side));
+  CHECK(side.nextPass == 1);
+  CHECK_FALSE(side.blocks.has_value());
+  CHECK_THAT(unnamedFiles(folder), Catch::Matchers::IsEmpty());
+  SlideSearch on = kind.make(dir);
+  const SearchEnd carried = runToEnd(small, on);
+  CHECK(on.resumed);
+  CHECK(on.partsTakenUp == 1);
+  CHECK(on.blocksTakenUp == 0);
+  CHECK(on.keysTakenUp == 0);
+  checkSameAsNever(small, carried, kind.make(scratch.path() / "whole"));
 }

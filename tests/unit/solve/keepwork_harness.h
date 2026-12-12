@@ -854,6 +854,9 @@ class KeepWorkHarness {
     CHECK(first.saved);
     CHECK(first.savedAsStopped);
     CHECK(first.depth == at.move);
+    // (and nothing marked failed in its store: a pause whose flush could
+    // not write a run has taken that failure back, SetStore::forgive)
+    CHECK(first.storeFailure == SlideOutcome::NoPath);
     // exactly the grabs named, and the blocks before the stop, whatever
     // the threads
     const KeepWorkMove& move = moves_.at(at.move);

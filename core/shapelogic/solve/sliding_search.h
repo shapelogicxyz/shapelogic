@@ -121,7 +121,10 @@ inline constexpr int kSlideCompression = 9;
 /// grab of a move taken up, or after a pass of a move made in parts); 0
 /// while it writes none: a stop between two moves, an abort, a pause that
 /// keeps nothing (no work folder, a later pass that is not kept), a drop,
-/// and a save that falls back to the search without it.
+/// and from the moment the work turns out not to be kept after all (a
+/// flush that cannot write its runs and leaves nothing of the move kept, a
+/// save that falls back to the search without it, a sidecar that cannot be
+/// written), which a Warning in the log says too.
 struct SlideStopProgress {
   std::atomic<bool> saving{false};
   std::atomic<std::uint64_t> doneBytes{0};
@@ -1859,6 +1862,12 @@ struct SlideSearch : SlideSettings {
   /// what was taken up with what this run expanded after it; of a sidecar
   /// taken up that a stop came before the level went on, what it held.
   std::optional<SlideBlocksKept> blocksKept;
+  /// Out, for the tests: what the level search's store said of a failed
+  /// write, or of a set it could not make, as the search ended (Memory or
+  /// Disk; NoPath for none). A pause's flush that cannot write a run takes
+  /// its failure back and loses only what it was to keep, so a search
+  /// paused and saved after one ends with none.
+  SlideOutcome storeFailure = SlideOutcome::NoPath;
   /// Out, for the level search: the stops inside a grid cell were searched
   /// as one (see grid). Then `visited` counts arrangements that may each
   /// stand for several.
