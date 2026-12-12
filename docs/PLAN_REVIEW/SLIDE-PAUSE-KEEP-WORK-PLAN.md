@@ -2148,8 +2148,8 @@ first); the main process asks the engine through the window's host,
 kept per folder against its size and time, never for a running search,
 the drop refused while it runs. New, Open, Open Recent, a drop and
 Import pause the runs in the page first, with the Saving dialog. The
-check-names guard learned the `'.bt'` selector D.7's Saving dialog
-uses. *Where this plan was wrong.* askResume (Saved Search Found)
+check-names guard learned the quoted button-class selector D.7's Saving
+dialog uses. *Where this plan was wrong.* askResume (Saved Search Found)
 carries the same search on, so it keeps the half-built move: only the
 switches drop it. A Cache Disk Full whose drop makes the room
 (`dropMakesRoom`, a free-disk stop) cannot be made in the app's e2e; the
