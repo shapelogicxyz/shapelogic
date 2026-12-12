@@ -5,8 +5,9 @@ or branch exists yet: stage 0 makes them.
 
 ## Context
 
-Written on 2026-12-12, on `feature/slide-pause-keep-work` at 2eb2d16b
-(SLIDE-PAUSE-KEEP-WORK-PLAN finished, not merged into main yet). The user
+Written on 2026-12-12, on `feature/slide-pause-keep-work` at 2eb2d16b;
+that branch is now merged into main, and this plan was committed there
+(2e2596d7). The user
 asked whether the software we take from npm and pip can be updated: a
 stray `npx` had fetched Playwright 1.66.0 while the project pins 1.64.0.
 
@@ -56,10 +57,9 @@ and the Status says so.
 
 1. Work only in the worktree stage 0 makes,
    `/Users/colin/git/shapelogic/feature_dependency-updates` (branch
-   `feature/dependency-updates`), made from
-   `feature/slide-pause-keep-work`; never in the main checkout (the
-   user's app runs from it) and never in
-   `/Users/colin/git/shapelogic/feature_slide-pause-keep-work`. Never
+   `feature/dependency-updates`), made from `main`; never in the main
+   checkout (the user's app runs from it, and other sessions' work sits
+   uncommitted there). Never
    read or write outside `/Users/colin/git/shapelogic/` and the agent's
    scratchpad. Run `npx` only from inside `web/`, `site/` or
    `site/challenge-api/` (from the repo base it fetches a package into
@@ -124,10 +124,10 @@ gate's table, the Playwright JSON, the failures' traces), git-ignored, and
 a one-line summary per run goes in the stage's Done paragraph.
 
 Known before the baseline (they should show in it, not be fixed by it):
-- `just site-build`'s "the demo is the current app" fails on the source
-  branch: the demo (`site/public/demo/`) is stale for the slide-pause
-  work and needs `just site-demo` (Emscripten) at the merge. Not part of
-  this plan.
+- The site demo was rebuilt on main (6fdca519), so `just site-build`'s
+  "the demo is the current app" should pass. If it fails in the baseline,
+  record it as a baseline failure; rebuilding the demo (`just site-demo`,
+  Emscripten) is not part of this plan.
 - E2E specs that click `#slvAdv` have been broken since 678c328 (the
   fold starts closed), and the 81-move hover test is a known flake.
 - Two C++ tests are load-flaky (`test_save_copy.cpp` "save point estimate:
@@ -166,15 +166,15 @@ Not built.
 
 ## Stage 0: the worktree (Opus 5.5, low)
 
-1. This plan is uncommitted in
-   `/Users/colin/git/shapelogic/feature_slide-pause-keep-work/docs/PLAN_REVIEW/`.
-   Check that worktree is otherwise clean and at 2eb2d16b or later.
+1. Check that `main` is at 2e2596d7 or later (`git log -1 main`; this
+   plan is committed there). Do not look at, stash or touch the main
+   checkout's uncommitted files: they belong to other sessions.
 2. `git worktree add -b feature/dependency-updates
-   /Users/colin/git/shapelogic/feature_dependency-updates
-   feature/slide-pause-keep-work`.
-3. Copy this plan into the new worktree's `docs/PLAN_REVIEW/`, then
-   delete the uncommitted copy in the source worktree (so the two branches
-   never both add it). The coordinator commits it on the new branch.
+   /Users/colin/git/shapelogic/feature_dependency-updates main`, and
+   write the commit it starts from (`git rev-parse HEAD` in the new
+   worktree) in stage 0's Done line: stage 7 diffs from it.
+3. The plan is already in the new worktree's `docs/PLAN_REVIEW/`, from
+   main; nothing to copy.
 4. `just build release` (the engine the app tests and the packaged app
    need), `just app-install`, then `node
    web/node_modules/electron/install.js` (a new worktree's install skips
@@ -184,7 +184,8 @@ Not built.
    `web/node_modules/electron/`), and CI's `NODE_VERSION`
    (`.github/workflows/release.yml`: `'24'` on 2026-12-12), for stage 3.
 
-**Commit message.** `Plan: npm updates, with a test baseline before and after`
+**Commit message.** None: the plan is on main already. Stage 0's Status
+and Done lines go into stage 1's commit.
 
 ## Stage 1: the baseline (Opus 5.5, medium)
 
@@ -311,7 +312,8 @@ updates: @electron/asar 4 and @electron/fuses 2`, if needed).
 
 ## Stage 7: audit (Opus 5.5, a fresh agent, high)
 
-Given the branch's diff from 2eb2d16b and this plan, not the stages'
+Given the branch's diff from the commit stage 0 started from (its Done
+line) and this plan, not the stages'
 reports. It looks for: a test that no longer runs (counts of tests per
 part against the baseline), a check loosened (eslint rules, tsconfig
 options, timeouts, skips), a version left inconsistent between
@@ -335,8 +337,10 @@ mv`.
 1. **Windows and Linux.** Only the release workflow runs them. Pushing
    the branch to run it is the user's call (stage 4); without it, Electron
    45 is merged tested on macOS only.
-2. **The site demo.** It needs Emscripten and is stale on the source
-   branch already; rebuilding it is the merge's job, not this plan's.
-3. **Merging.** This branch is made from `feature/slide-pause-keep-work`,
-   so it merges after that branch, or is rebased onto main once that one
-   is in.
+2. **The site demo.** Rebuilt on main (6fdca519). No update here changes
+   the engine, so it should stay current; a renderer change from Vite or
+   TypeScript that makes its check fail is noted, and `just site-demo`
+   (Emscripten) is run at the merge, not by this plan.
+3. **Merging.** This branch is made from `main`; if main moves on while
+   it is built, it is rebased onto main (the user's call) before it
+   merges.

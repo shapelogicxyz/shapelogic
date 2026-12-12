@@ -540,7 +540,8 @@ it all).
 - **Solutions** as a **List** (sortable columns: original search order,
   level / moves, pieces used…) or a **Slider** (one at a time).
 - **Disassembly player**: play/pause, one move back/forward, jump to
-  assembled / fully apart, seekbar; status lines ("Disassembly stored",
+  assembled / fully apart, seekbar; hidden after a solve without
+  Disassemble unless the shown solution has a stored disassembly; status lines ("Disassembly stored",
   "Level only — moves not stored", "Cannot be disassembled", "Disassembly not
   checked").
 - **Actions**: Analyse disassembly (for solutions stored without one),
@@ -1588,10 +1589,9 @@ tray's pieces lie flat and lift straight out"). **Pieces may be turned
 over** in Search Options, on at first, stored with the problem
 (`flipPieces`); off, each piece keeps to the four turns in the tray's
 plane and the search has no symmetry breaker. The tray's walls stand
-around the solution's pieces in the 3D view. The disassembly player says
-"A tilted tray's pieces lie flat and lift straight out: there is nothing
-to take apart." and offers no **Analyse disassembly** (nor on Spheres,
-whose grid has no disassembler). A solve that ends with no assembly says
+around the solution's pieces in the 3D view. The Solutions card shows no
+disassembly player (a tilted tray is solved Assemble Only, as are Spheres,
+whose grid has no disassembler) and offers no **Analyse disassembly**. A solve that ends with no assembly says
 "No assemblies found. The pieces do not fit the board where the grid lies
 now. Another placement of the grid in the tray may take them." with **Try
 every placement**, which opens the Placements dialog (13.5) for the

@@ -113,7 +113,7 @@ walls as dark blocks around the pieces, seen straight down at first.
 On the **Puzzle** workspace each problem chooses its pieces as usual; the
 result is always the board. The **Solver** finds every way the pieces fit:
 **Assemble Only**. The pieces lie flat and lift straight out, so there is
-nothing to take apart, and the disassembly player says so.
+nothing to take apart, and the Solutions card shows no disassembly player.
 
 **Pieces may be turned over**, in the Solver's **Search Options**, is on at
 first: a piece may be flipped face down, as on the Brick grid. Turn it off for

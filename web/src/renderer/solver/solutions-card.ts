@@ -751,7 +751,7 @@ export class SolutionsCard {
 
   // ---- the player (the mockup's renderSolverPlayer) ----
 
-  /** The player's controls for the solution shown. */
+  /** The player's controls for the solution shown; none after a solve without Disassemble. */
   renderPlayer(): void {
     const ws = this.ws;
     const pl = ws.player;
@@ -759,6 +759,14 @@ export class SolutionsCard {
     const head = (r = ''): string =>
       `<div class="ttlrow"><span class="ttl">Disassembly player</span>${r}</div>`;
     const row = pl.row;
+    // a solve without Disassemble (Find Solutions) has nothing to play: no
+    // player, unless an analysis kept the shown solution's disassembly
+    const none = !ws.options.disassemble && row?.disassembly !== 'tree';
+    el.hidden = none;
+    if (none) {
+      setHtml(el, '');
+      return;
+    }
     if (row === null) {
       const msg =
         (ws.pager?.total ?? 0) > 0
@@ -777,24 +785,17 @@ export class SolutionsCard {
     }
     if (row.disassembly !== 'tree') {
       const insep = ws.inseparable(row.id);
-      // a grid without a take-apart (Spheres) and a tilted tray, whose
-      // pieces lie flat, offer no analysis
+      // Disassemble is on here (the player is hidden otherwise), so the
+      // grid has a take-apart: Spheres and tilted trays never get this far
       const apart = canTakeApart(ws);
       const txt =
         ws.family !== 'brick'
-          ? // a start layout kept without its path to the goal (Find Solutions off)
-            'Find Solutions was not checked: no path to the goal was searched for this start.'
-          : ws.tilted
-            ? 'A tilted tray’s pieces lie flat and lift straight out: there is nothing to take apart.'
-            : !ws.canDisassemble
-              ? 'This space grid has no disassembler: the solver keeps the assemblies only.'
-              : insep
-                ? 'This assembly cannot be taken apart.'
-                : row.disassembly === 'summary'
-                  ? 'Only the level was kept for this solution — the moves were not stored.'
-                  : ws.options.disassemble
-                    ? 'No disassembly stored.'
-                    : 'Disassembly was not checked for this assembly.';
+          ? 'No path to the goal is stored for this start.'
+          : insep
+            ? 'This assembly cannot be taken apart.'
+            : row.disassembly === 'summary'
+              ? 'Only the level was kept for this solution — the moves were not stored.'
+              : 'No disassembly stored.';
       setHtml(
         el,
         head() +

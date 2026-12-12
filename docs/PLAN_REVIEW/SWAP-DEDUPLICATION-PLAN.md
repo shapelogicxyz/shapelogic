@@ -1,0 +1,448 @@
+# Plan: remove swaps of similar pieces (aggressive de-duplication)
+
+## Context
+
+Written on 2026-12-12 on `main` at 47f6484, for the user's request:
+
+> For the file tmp/SquareDissection-bevel1.xmpuzzle, compare each of the
+> 43 solutions with the rest to check whether two solutions are the same
+> except that two pieces have swapped places, leaving the same overall
+> shape (solutions 2 and 3: two pieces of the same width, 25, flipped in
+> position). Those are the same solution to me and only one should stay.
+> … Is this something we could code into the application? If so, add it
+> as an "aggressive de-duplication" feature.
+
+The first part was done by hand that day with scratch scripts. It reduced
+the 43 solutions to 11 and wrote them to
+`tmp/SquareDissection-bevel1-unique.xmpuzzle`. This plan turns that analysis
+into a feature of the core, the engine, the command line and the Solver
+tab. Nothing is built by it.
+
+`tmp/swap-dedupe/groups.py` recomputes the fixture's expected groups for the
+tests below (`python3 groups.py FILE 2|3 [all|rot|none]`). It is a check
+for this one file only: it compares pieces by bounding box, which is valid
+there because every piece is a rectangle that looks the same turned half
+way round.
+
+### The user's decisions (2026-12-12)
+
+1. **One piece moved counts too.** A solution that is another with one
+   piece moved (the rest identical) goes as well.
+2. **Two menu items.** In the **Manage solutions ▾** menu of the Solutions
+   card, the "Remove assemblies" section gets **Remove swaps of 2 similar
+   pieces** and **Remove swaps of 2 or 3 similar pieces**.
+3. **The first one stays.** When two solutions are found similar, the first
+   one stays.
+4. **Only the saved list changes**, as with the other Remove tools.
+5. **Three-piece shuffles** (such as #1 and #5, three pieces reordered)
+   count, but only in "Remove swaps of 2 or 3 similar pieces".
+
+## What the user gets
+
+On the Solver tab, the **Manage solutions ▾** menu's "Remove assemblies"
+section gains two items, after "All without a disassembly" and before
+"All solutions":
+
+- **Remove swaps of 2 similar pieces**: the limit is 2 (below).
+- **Remove swaps of 2 or 3 similar pieces**: the limit is 3.
+
+Choosing either:
+
+1. works out the groups of similar solutions (below);
+2. marks the rows that would go in the list (the menu's existing
+   `will-del` preview);
+3. asks, for the bevel file with the first item: *"Remove 32 solutions?
+   43 solutions form 11 groups of solutions that differ only by a swap of
+   2 similar pieces. The first solution of each group in the list stays.
+   Undo (Ctrl+Z) brings them back."* A **Details** fold lists each removed
+   solution and why, for example *"#3: #2 with 24 x 25 and 20 x 25
+   swapped"*, *"#34: #1 mirrored, with 18 x 25 and 18 x 20 swapped"* or
+   *"#5: #1 with 22 x 24, 24 x 25 and 22 x 25 rearranged"*;
+4. on **Remove**, deletes them as one undo step named "Remove swaps of 2
+   similar pieces" (or "… 2 or 3 …").
+
+When there is nothing to remove it flashes "No swapped solutions". Both
+items are hidden for sliding and stacking puzzles, whose solutions are
+move sequences, not layouts.
+
+The command line gets the same thing for a saved file (stage 3).
+
+## The rule
+
+### What "similar" means here
+
+With a **limit** k (2 or 3), two saved solutions of one problem are
+**similar** when one of them, after being turned by a symmetry the solver
+itself uses to drop duplicates (below), has **every piece but at most k
+lying exactly where it lies in the other** (the same cells, the same look).
+Each of the one to k pieces that differ is placed in both solutions.
+
+- Limit 2: one piece moved, or two pieces swapped.
+- Limit 3: the same, or three pieces rearranged.
+
+Why this captures "swapped, same overall shape": both solutions are
+complete assemblies of the same result. If all the other pieces fill the
+same cells in both, the k pieces fill what is left, which is the same
+region in both. So their overall shape is the same, apart from the small
+gaps a puzzle with holes or variable cells allows. "Similar pieces" needs
+no test of its own: pieces that can trade places within the same region
+are similar by definition (in the bevel file every swap is between pieces
+that share a side, 25 or 18).
+
+The user's file shows why the rule is not stricter. Its pieces are
+rectangles with their four corner cells cut off:
+
+- **The exact cells of the pieces differ.** When two pieces of width 25
+  stacked in a column trade places, the notches where they meet move. So
+  "the swapped pieces' cells together are the same" holds for none of its
+  33 swaps.
+- **Four swaps also shift the pieces sideways.** In solutions 7/8, 10/11,
+  17/18 and 32/33 each swapped piece also moves one cell sideways, which
+  the cut corners allow. The bounding boxes of the pair then differ too.
+  The user counted these as the same.
+
+A rule about bounding boxes would also only make sense for rectangles. The
+"everything else is identical" rule needs no shape knowledge and gives the
+user's answer.
+
+**One piece moved** can happen only where the result leaves room (holes or
+variable cells). None of the 43 solutions has one.
+
+**Pieces left out** (problems with piece ranges) must match exactly: a
+piece placed in one solution and unplaced in the other is a difference the
+rule does not forgive, even if another piece fills the same cells. That
+would be a different set of pieces, not a rearrangement.
+
+### Chains
+
+Links are joined into groups transitively (union-find): if A is similar to
+B and B to C, all three are one group, even when A and C differ in more
+pieces than the limit. In the user's file, group 6–11 is such a chain:
+two pieces of width 25 and two of height 18 swap independently. This is
+what the user asked for ("one at a time against all the rest").
+
+### Symmetry
+
+The turns applied are those of `solutionSymmetry(puzzle, problem)`
+(`core/shapelogic/app/merge_keys.h`): the result's rotations, plus its
+mirrors when the solver drops mirror images for this problem. A problem
+solved with **Keep rotations** or **Keep mirrors** stored therefore links
+only what that solve also treats as one. The solver had already dropped
+exact mirror images in the user's file, so "solution 1 mirrored, then two
+pieces swapped" (= solution 34) is similar exactly when the solver would
+have dropped that mirror image.
+
+### The fixture's groups
+
+`tests/data/puzzles/SquareDissection-bevel1.xmpuzzle` (stage 0), solutions
+numbered from 1 in the saved order:
+
+| Limit | Turns | Groups |
+|---|---|---|
+| 2 | as stored (rotations and mirrors) | 11: `{1,12,34,37} {2,3,13,14} {4,15,35,38} {5,16,36,39} {6,7,8,9,10,11} {17,18,32,33} {19,20,30,31} {21,22,24,25} {23} {26,27,28,29} {40,41,42,43}` |
+| 2 | `keepMirrors` stored (rotations only) | 16: `{1,12} {2,3,13,14} {4,15} {5,16} {6..11} {17,18} {19,20} {21,22,24,25} {23} {26..29} {30,31} {32,33} {34,37} {35,38} {36,39} {40..43}` |
+| 3 | as stored | 8: `{1,5,12,16,34,36,37,39} {2,3,6,7,8,9,10,11,13,14} {4,15,35,38} {17,18,32,33} {19,20,30,31} {21,22,24,25,26,27,28,29} {23} {40,41,42,43}` |
+| 3 | `keepMirrors` stored | 14: `{1,5,12,16} {2,3,13,14} {4,15} {6..11} {17,18} {19,20} {21,22,24,25} {23} {26..29} {30,31} {32,33} {34,36,37,39} {35,38} {40..43}` |
+
+`keepRotations` stored (no turns) gives the same as `keepMirrors` here: no
+rotation alone links two of its solutions.
+
+The three-piece links (limit 3) are #1–#5, #12–#16, #34–#36 and #37–#39
+(`22 x 24`, `24 x 25`, `22 x 25`, no turn); #6–#8 and #9–#11 (`18 x 25`,
+`22 x 25`, `18 x 23`, no turn); and #2–#6, #3–#9, #21–#26, #22–#28,
+#24–#27 and #25–#29 (`18 x 20`, `17 x 20`, `18 x 23`, after the diagonal
+mirror).
+
+### Which solution stays
+
+The first of each group **in the list's order** (user decision 3). The
+list's order is its current sort, so sorting by level or moves first keeps
+the hardest (or easiest) of each group.
+
+### What does not change
+
+- The problem's run counts (`assemblies`, `solutions` in the file;
+  `Problem::getNumSolutions`) stay as the run counted them. Only the saved
+  list shrinks, as with the other Remove tools (user decision 4). (The
+  hand-made `tmp/…-unique.xmpuzzle` set `assemblies="11"`; the feature does
+  not.)
+- Take-aparts play no part in the comparison. The same layout with and
+  without a disassembly is the same, as in `SolutionKeyer`.
+- Stale solutions (`SolutionKeyer::fits` false: the pieces were edited after
+  the solve) are never grouped; they stay.
+
+## How it is computed
+
+### Piece forms (reused from the merge)
+
+`SolutionKeyer` (`core/shapelogic/app/merge_keys.{h,cpp}`) already works out,
+for each placed piece, its **form**: the cells it fills and its look (the
+smallest transformation with that look). The form does not depend on the
+shape's hotspot, or on which of a symmetric piece's equivalent
+transformations the placement names. Its `Impl` computes it under each
+turn (`Image` rows, `rowsOf`). The merge key is the smallest sorted form
+over the turns.
+
+Stage 1 adds to `SolutionKeyer` a public
+`pieceForms(const Solution&) -> PieceForms`. For each turn of `symmetry()`
+(identity first), it gives the list of `(part, form)` of the placed pieces
+plus each part's unplaced count, or none when the turn gives no valid
+solution (as `key()` skips it). It reuses the cached `Image` rows, so no new
+geometry is written. The key code stays untouched; `key()` may be rewritten
+on top of `pieceForms` only if that is a clear simplification and
+`test_merge_keys` stays green.
+
+### Finding the links
+
+For n saved solutions, P placed pieces, T turns and the limit k:
+
+1. Mix each `(part, form)` into a 64-bit value `m(e)`. The multiset hash
+   of a solution under a turn is `H = Σ m(e)` (mod 2^64). This is
+   order-free, and identical pieces in one part are handled because the
+   multiset keeps both copies.
+2. **Identity side:** for each solution i, for every set R of 1 to k of its
+   entries, insert into a hash map the key `H − Σ_{e∈R} m(e)`, with i and R.
+   That is n·(C(P,1) + … + C(P,k)) entries.
+3. **Turned side:** for each turn t (identity included) and each solution j,
+   generate the same keys from j's entries under t, for sets of the same
+   size, and look each up. A hit (i, j) with i ≠ j is a **candidate**.
+4. **Verify** each candidate exactly: compare the multisets with R removed
+   on both sides (no trust in the hash) and check the unplaced counts are
+   equal. Then record the link (i, j, turn, the pieces that differ).
+5. Union-find over the links; groups in list order; keep the first of each.
+
+The map holds only the identity side and the turned side is streamed, so
+memory is O(n·P^k) and time O(n·T·P^k).
+
+| Case | Map entries | Lookups |
+|---|---|---|
+| Bevel file, limit 2 (n 43, P 9, T 8) | 1,935 | about 15,500 |
+| Bevel file, limit 3 | 5,547 | about 44,000 |
+| 10,000 solutions, 30 pieces, cube grid with mirrors (T 48), limit 2 | 4.65·10⁶ | 2.2·10⁸ |
+| The same, limit 3 | 4.5·10⁷ | 2.2·10⁹ |
+
+The last row is too slow to wait for, so the function takes an
+`sl::StopToken` (decision 0004) and a progress callback. Stage 2 runs it as
+a job with progress and Cancel when `n·T·(C(P,1)+…+C(P,k))` passes about
+10⁷. Typical saved lists (tens to thousands of solutions of under 15
+pieces) stay well under that.
+
+### The result
+
+```cpp
+namespace sl::app {
+/// Why one removed solution is in its group.
+struct SwapLink {
+  unsigned int solution;      // index in the saved list (removed)
+  unsigned int like;          // the index it was linked to
+  unsigned char turn;         // 0: as it is; else the symmetry applied
+  bool mirrored;              // the turn is a mirror
+  std::vector<unsigned int> pieces;  // the 1 to k pieces (problem piece order) that differ
+};
+/// The groups of similar saved solutions of a problem.
+struct SwapGroups {
+  std::vector<std::vector<unsigned int>> groups;  // indices, list order; [0] stays
+  std::vector<SwapLink> removed;                  // one per removed solution: the link that put it in its group
+};
+/// Groups the saved solutions that differ by at most `limit` (2 or 3) pieces.
+[[nodiscard]] Result<SwapGroups> findSwaps(const Puzzle&, const Problem&, unsigned int limit,
+                                           StopToken stop = {},
+                                           const std::function<void(double)>& progress = {});
+}
+```
+
+It lives in a new `core/shapelogic/app/solution_swaps.{h,cpp}`. For a sliding
+or stacking puzzle, or a problem with no valid result, it returns every
+solution as its own group. A limit other than 2 or 3 is an
+`invalid_argument` error.
+
+## Status
+
+| Stage | State |
+|---|---|
+| 0 Worktree | not started |
+| 1 Core | not started |
+| 2 Document and engine | not started |
+| 3 Command line | not started |
+| 4 Solver tab | not started |
+| 5 Documentation | not started |
+| A Audit | not started |
+
+## Stages
+
+**Commits:** commit after every finished stage, on the plan's branch
+only. Never push or merge to main until the user says so. The stage agent
+writes its commit message to `build/commit-msg-<stage>.txt`; the
+coordinator stages everything and commits with it.
+
+**Agents:**
+
+| Stage | What | Agent | Effort |
+|---|---|---|---|
+| 0 | Worktree and branch | Opus 5.5 (coordinator) | medium |
+| 1 | Core: piece forms, `findSwaps`, unit tests | Fable 5.2 (Opus 5.5 xhigh as fallback) | high |
+| 2 | Document command, engine API, contract tests | Opus 5.5 | high |
+| 3 | Command line | Opus 5.5 | medium |
+| 4 | Solver tab: menu items, dialog, preview | Opus 5.5 | high |
+| 5 | Decision record, guide, API docs, test times | Opus 5.5 | medium |
+| A | Audit of the rule and the whole feature | Fable 5.2 (Opus 5.5 xhigh as fallback) | high |
+
+Per the test-suite rule, tell the user the expected time (docs/TEST-SUITES.md)
+before each suite run, and run only the e2e specs a change touches.
+
+### Stage 0: worktree
+
+**Agent:** Opus 5.5, medium.
+
+- `git worktree add ../feature_swap-dedupe -b feature/swap-dedupe main`.
+- `just app-install` in it, then `node web/node_modules/electron/install.js`
+  (a new worktree's install skips Electron's script).
+- `just build dev`.
+- Copy `tmp/SquareDissection-bevel1.xmpuzzle` (1 KB, the user's puzzle) to
+  `tests/data/puzzles/SquareDissection-bevel1.xmpuzzle` as the fixture.
+
+### Stage 1: core
+
+**Agent:** Fable 5.2, high.
+
+- `SolutionKeyer::pieceForms` as above (merge_keys.{h,cpp}).
+- `app/solution_swaps.{h,cpp}` with `findSwaps`; add to the core's CMake
+  source list.
+- Unit tests `tests/unit/app/test_solution_swaps.cpp` (`[swaps]`):
+  - **The fixture:** the four rows of "The fixture's groups", exactly
+    (`keepMirrors` set through the stored Solver settings). Kept with
+    limit 2: 1 2 4 5 6 17 19 21 23 26 40; with limit 3: 1 2 4 17 19 21 23 40.
+    The link of #3 is #2 with `24 x 25` and `20 x 25`, turn 0; the link of
+    #34 or #37 is mirrored; with limit 2, #1 and #5 are in different groups.
+  - **The kept one follows the order:** the list sorted another way
+    (`Problem::sortSolutions`) keeps the first of each group in that order.
+  - Small made-up puzzles: two identical pieces (one part, count 2)
+    swapping with a third; one piece moved within a hole (linked at both
+    limits); a three-piece cycle (linked at 3, not at 2); a piece unplaced
+    in one solution and placed in the other (not linked); a stale solution
+    (stays alone); `keepRotations` stored (no turns); a sliding puzzle (all
+    alone); an empty list; one solution; limit 1 or 4 (error).
+  - **A hash-free cross-check:** a brute-force O(n²·T) comparison of the
+    multisets, for both limits, on the fixture and on a random shuffle of
+    its saved order, gives the same groups.
+  - Stop: a stopped token returns promptly with an error, no groups.
+- `test_merge_keys` stays green.
+- `docs/ARCHITECTURE.md`: a map line for `app/solution_swaps.{h,cpp}` and
+  the test file.
+- Done when `just test` passes (162 s) and `just check` passes (4.3 min)
+  with no new suppressions.
+
+### Stage 2: document and engine
+
+**Agent:** Opus 5.5, high.
+
+- `SolutionsToDelete::Swaps2` and `Swaps3` (`app/document.h`).
+  `deleteSolutions` computes `findSwaps` with the limit and removes every
+  index but each group's first, as one step "Remove swaps of 2 similar
+  pieces" or "Remove swaps of 2 or 3 similar pieces". Nothing to remove:
+  no step (as the other kinds).
+- Engine (`api/solution.json`, `engine/methods_solution.cpp`,
+  `engine/convert.cpp`):
+  - `solution.swaps` `{problem, limit: 2|3}` → `{groups: [[SolutionId…]…],
+    removed: [{solution, like, mirrored, turned, pieces: [shape names]}],
+    total, remove}`: read only, for the dialog. A long run is a job
+    reporting progress and taking Cancel, as `solution.analyse` does;
+    decide from stage 1's bound.
+  - `solution.delete` `which` gains `"swaps2"` and `"swaps3"`. The engine
+    recomputes rather than taking a list of ids, so a list edited between
+    the query and the delete cannot remove the wrong solutions.
+- Regenerate `web/src/engine/api.generated.ts`; `api-docs` stays green.
+- Tests in `test_document_solving.cpp`:
+  - one undo step for each limit;
+  - undo brings every removed solution back in its place;
+  - the counts are unchanged;
+  - save and reopen keeps 11 (limit 2) or 8 (limit 3) solutions.
+
+  Engine and contract tests for both methods on the fixture.
+
+### Stage 3: command line
+
+**Agent:** Opus 5.5, medium.
+
+- `shapelogic_cli FILE --swaps 2|3 [--problem N] [--out OUT] [--json]`:
+  prints each group (kept first) and each removed solution's reason, the
+  same lines the dialog's Details shows. With `--out` it writes the file
+  with them removed (FILE is only read). With `--json` it prints the
+  engine's `solution.swaps` result. Follow `--merge`'s pattern in
+  `cli/main.cpp` and `cli/options.cpp` (help text included).
+- A CLI test in `tests/cli/test_cli.py`: the fixture prints 11 groups with
+  `--swaps 2` and 8 with `--swaps 3`; `--out` writes a file with that many
+  saved solutions, which loads.
+
+### Stage 4: Solver tab
+
+**Agent:** Opus 5.5, high.
+
+- `web/src/renderer/solver/solutions-card.ts`, `MENU`'s "Remove assemblies"
+  section, after `nda`:
+  - `k: 'sw2'`, label "Remove swaps of 2 similar pieces", title "Remove
+    the solutions that are another solution with one piece moved or two
+    similar pieces swapped; the first of each stays", kb "Swaps 2";
+  - `k: 'sw3'`, label "Remove swaps of 2 or 3 similar pieces", title "The
+    same, also counting three similar pieces rearranged", kb "Swaps 3".
+
+  Shown only when the problem's family is brick (as `canTakeApart` reads
+  the family; tilted trays included).
+- `workspace.ts`: `RemoveWhich` gains `'swaps2'` and `'swaps3'`. Choosing
+  an item:
+  1. calls `solution.swaps`;
+  2. marks the removed rows `will-del`;
+  3. opens the confirm dialog with the text above and the Details fold.
+     Each removed solution reads "#k: #j [mirrored|turned,] with A and B
+     swapped", "with A moved" or "with A, B and C rearranged".
+
+  Remove calls `solution.delete` with the matching `which`. Cancel clears
+  the marks. "No swapped solutions" flashes when `remove` is 0.
+- Renderer edits reload the user's open window. If a solve is running
+  there, build and test in a scratch copy first.
+- Tests: a unit test for the dialog's text and Details lines; one e2e
+  spec `tests/e2e/solution-swaps.e2e.ts` (open the fixture; Manage
+  solutions ▸ Remove swaps of 2 similar pieces: 32 rows marked, Remove, 11
+  rows, Ctrl+Z, 43; then the 2-or-3 item: 35 marked, Remove, 8 rows). Run
+  that spec alone, not `just app-e2e`.
+
+### Stage 5: documentation
+
+**Agent:** Opus 5.5, medium.
+
+- A decision record `docs/decisions/00NN-remove-swapped-solutions.md` (the
+  next free number; 0064 is taken on feature/slide-pause-keep-work). It
+  records:
+  - the rule: all but at most 2 or 3 pieces identical, one moved piece
+    included;
+  - why not stricter: the bevel file's notches and one-cell shifts;
+  - chains;
+  - the symmetry, from `solutionSymmetry`;
+  - the first in list order stays;
+  - the counts are unchanged;
+  - the engine recomputes on delete;
+  - the user's five decisions.
+- The guide: `site/src/content/docs/docs/solver-tab.md`, the two new items
+  of the Manage solutions menu, with the bevel file as the example.
+- `docs/API.md` for the engine changes. In `docs/TEST-SUITES.md`, the new
+  unit cases, the CLI test and the e2e spec with their measured times.
+
+### Audit A
+
+**Agent:** Fable 5.2, high.
+
+Read the code and tests cold, without this plan's reasoning. Check:
+
+- **The rule matches the docs** for both limits: a piece unplaced on one
+  side never links, stale solutions stay, and the turns are exactly
+  `solutionSymmetry`'s.
+- **The hash cannot cause a false link.** Every candidate is verified.
+  Build a collision on purpose with a test hook.
+- **Delete removes exactly what the query showed** on an unchanged list,
+  and is safe on a changed one.
+- **Undo, save, reopen and the counts behave as documented.**
+- **Speed:** time `findSwaps` on a large made-up list (5,000 solutions, 20
+  pieces, cube grid with mirrors) at both limits, check that the job and
+  Cancel take over above the bound, and record the times in TEST-SUITES.md.
+
+Fixes go in as audit commits with tests.

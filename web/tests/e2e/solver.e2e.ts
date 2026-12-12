@@ -464,7 +464,8 @@ test('Analyse: what does not come apart is marked, the rest removed; a stop keep
     await expect(page.locator('#slvList .lrow .c5[title="Disassembly not checked"]')).toHaveCount(
       12,
     );
-    await expect(page.locator('#splayer .msg')).toContainText('Disassembly was not checked');
+    // solved without Disassemble: no player until a disassembly is stored
+    await expect(page.locator('#splayer')).toBeHidden();
     // a brick puzzle's Manage menu has the three analyses (cleanup item 6.5)
     await page.click('#slvAct [data-a="manage"]');
     await expect(page.locator('#pop [data-k^="ad"]')).toHaveCount(3);
@@ -481,7 +482,7 @@ test('Analyse: what does not come apart is marked, the rest removed; a stop keep
     );
     const bad = page.locator('#slvList .lrow:has(.c5.bad)').first();
     await bad.click();
-    await expect(page.locator('#splayer .msg')).toContainText('cannot be taken apart');
+    await expect(page.locator('#splayer')).toBeHidden();
     await manage(page, 'nda');
     await confirm(page, /^Delete the solutions without a disassembly\?$/, true);
     await solverSettled(page);
@@ -489,12 +490,13 @@ test('Analyse: what does not come apart is marked, the rest removed; a stop keep
       problem: p,
     });
     expect(rows.rows.map((r) => r.disassembly)).toEqual(['tree']);
+    await expect(page.locator('#splayer')).toBeVisible();
     await expect(page.locator('#splayer')).toHaveAttribute('data-ready', '1');
-    // its moves dropped, the level kept; analysed again, they come back
+    // its moves dropped, the level kept (no player again); analysed again, they come back
     await page.click('#slvList .lrow[data-i="0"]');
     await manage(page, 'ddc');
     await expect(page.locator('#slvList .lrow[data-i="0"]')).toHaveAttribute('data-da', 'summary');
-    await expect(page.locator('#splayer .msg')).toContainText('Only the level was kept');
+    await expect(page.locator('#splayer')).toBeHidden();
     await solverSettled(page);
     await manage(page, 'adc');
     await expect(page.locator('#slvList .lrow[data-i="0"]')).toHaveAttribute('data-da', 'tree');

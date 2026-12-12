@@ -929,6 +929,10 @@ jumps to any point. Keys: `Space` plays or pauses, `←` and `→` step one move
 A solution without stored moves shows **Analyse disassembly** instead, to
 work its moves out.
 
+The player is shown only after a solve with **Assemble and Disassemble**
+selected. After an **Assemble Only** solve it is hidden, until **Manage
+solutions** works out a solution's disassembly.
+
 ### Manage solutions
 
 ![The Manage solutions menu.](../../../assets/screens/guide/solutions-manage.png)

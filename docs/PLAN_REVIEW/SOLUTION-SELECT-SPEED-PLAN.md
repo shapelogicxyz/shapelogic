@@ -1,0 +1,480 @@
+# Plan: choosing a solution without the wait (faster piece meshes)
+
+**Not built (2026-12-12).** Nothing of this plan is built, and no worktree
+or branch exists yet: stage 0 makes them.
+
+## Context
+
+Written on 2026-12-12, on main at 2e2596d7. The user opened
+`tmp/SquareDissection-bevel1-unique.xmpuzzle` (9 flat plates of about 340
+to 600 cells in a 65 x 65 tray, 11 assemblies, no disassemblies stored)
+on the Solver tab. Each time they chose another assembly in the
+Solutions card, the view paused for a second or two before it showed it.
+
+What a choice costs, measured by driving the engine with the calls the
+Solver makes (`Player.show` → `loadAssembled` → `openPlayback` →
+`showPlayback`, in `web/src/renderer/solver/player.ts`), for each of the 11
+assemblies:
+
+| Engine | `shape.mesh` x 9 | `playback.open` | `playback.mesh` x 9 | A choice |
+|---|---|---|---|---|
+| `build/release` | 0.20 to 0.59 s | 0.08 to 0.25 s | 0.24 to 0.58 s | 0.6 to 1.3 s |
+| `build/dev` (Debug, what `just app-dev` runs) | 2.3 to 4.1 s | 0.64 to 1.3 s | 2.4 to 4.2 s | 5.5 to 9 s |
+
+`solution.get` takes under 1 ms. The time is the pieces' meshes, for
+three reasons:
+
+1. **Each piece's mesh is made three times per choice.** `shape.mesh` for
+   the assembled view (the renderer's `MeshCache` holds 48 entries, by
+   shape, style and transformation, so a new assembly's turned pieces
+   miss it); `playback.open`, whose `PlaybackSampler::make` makes a
+   whole drawing mesh of each piece only to find its center
+   (`meshCenter`, `core/shapelogic/app/playback.cpp`); and
+   `playback.mesh`, the same meshes again for the playback. The engine
+   keeps no mesh between calls.
+2. **One mesh is slow, and the time is not the geometry.** A profile of
+   the release engine making the 24 x 25 plate's drawing mesh (596 cells,
+   21,652 triangles, 48,072 vertices, about 1.8 MB of arrays; 15 ms):
+   `toDrawMesh`'s merge of vertices by position and normal in a
+   `std::map<std::array<float, 6>>` about 64%, `cellMesh`'s
+   `VertexList::get` (a `std::map<Vec3>`) most of the other 36%, the
+   corners themselves (`connectionFace`) about 1%, the reply about 3%.
+   The Debug build's `std::map` is why it is 7 times slower.
+3. **One core does it.** The engine runs one call at a time on its main
+   loop (`Engine::run`), so the 9 pieces (27 meshes) go one after another.
+
+And the meshes are big: the drawing style (ported from the original's
+`voxel_c::getDrawingMesh`) draws every cell as a beveled tile with a
+0.005 gap, 36 triangles a cell (top and bottom 4, 12 edge bevels 24, 8
+corner bevels 8). Cells with no empty neighbor are skipped, but a plate
+one cell thick has empty space above and below every cell. About a
+quarter of the triangles, the bevels along an edge between filled cells,
+are never seen. The tray's mesh is about 152,000 triangles (115 ms).
+
+The measuring scripts are in the main checkout's
+`tmp/select-timing/` (`time-select.ts`, `mesh-loop.ts`, the profile
+`sample.txt`); stage 1 turns them into a tool of the repo.
+
+**Targets.** On the release engine a choice on this puzzle under 0.3 s,
+and on the Debug engine under 1.5 s, measured as in stage 1. Stages 2 to
+5 are expected to reach them; stages 6 and 7 are built only if they do
+not (the checkpoint after stage 5).
+
+## Who runs each stage
+
+Every stage names its agent: Opus 5.5 or Fable 5.2, with its reasoning
+effort. Where Fable is not available its stage runs on Opus 5.5 at
+xhigh, and the Status says so.
+
+| Stage | What | Agent | Why |
+|---|---|---|---|
+| 0 | Worktree, branch, builds | Opus 5.5, low | Git and `just` recipes; nothing to decide. |
+| 1 | The timing tool and the baseline, engine and renderer | Opus 5.5, medium | A small tool and careful numbers to compare every stage with. |
+| 2 | Faster vertex merging in `cellMesh` and `toDrawMesh`, the same output | Opus 5.5, high | Hot-path C++; the output must stay byte for byte the same. |
+| 3 | The playback's piece centers without a mesh | Opus 5.5, xhigh | Must give the same numbers on every grid and every turn as `meshCenter` does. |
+| 4 | A mesh cache in the engine | Opus 5.5, high | The key must hold everything a mesh depends on; memory bounded. |
+| 5 | The renderer: meshes reused, superseded choices dropped | Opus 5.5, high | Player and view code with picking, styles and chips to keep working. |
+| — | Checkpoint: measure against the targets | the coordinator | Decides whether 6 and 7 are built. |
+| 6 | A choice's meshes built side by side (`shape.meshes`) | Opus 5.5, xhigh | An engine method on a thread pool; threading rules, the API's steps. |
+| 7 | Fewer triangles: the bevels nobody sees left out | Fable 5.2, high | Which faces can be seen, on every grid the cell mesher draws; departs from the original's mesh. |
+| 8 | Audit | Opus 5.5, a fresh agent, high | Looks for output that changed, a cache key that misses a field, a test loosened. |
+| 9 | Docs and the plan finished | Opus 5.5, low | ARCHITECTURE.md's map and rules, TEST-SUITES.md, the plan moved. |
+
+## Rules for every stage
+
+1. Work only in the worktree stage 0 makes,
+   `/Users/colin/git/shapelogic/feature_select-speed` (branch
+   `feature/select-speed`), made from main; never in the main checkout
+   (the user's app runs from it). Never read or write outside
+   `/Users/colin/git/shapelogic/` and the agent's scratchpad.
+2. Change only what the stage names. No test is skipped, deleted,
+   loosened or given a longer timeout. A recorded answer that changes
+   (`tests/data/app_dump.txt`, the fake engine's recordings, a reference
+   screenshot) changes only in stage 7 and only as its decision record
+   says.
+3. Each stage ends with the timing tool of stage 1 on the release and the
+   Debug engine, its numbers in the stage's Done paragraph beside the
+   baseline's, and with the finishing steps of AGENTS.md for what it
+   changed (below). Tell the expected time before each suite
+   (docs/TEST-SUITES.md): `just test` about 3 min, `just test-all` about
+   4.5 min, `just test-asan` about 15 min, `just test-tsan` about 7 min,
+   `just check` about 4.5 min, `just app-check` 16 s, `just app-test`
+   about 1.5 min.
+4. Timing runs one at a time, nothing else of this plan running beside
+   them, the machine as quiet as it gets (other sessions share it: note
+   the 1-minute load before each run).
+5. No test writes in the user's cache folder; a new suite that starts an
+   engine sets `SHAPELOGIC_SLIDE_DIR` and `SHAPELOGIC_PANEX_DIR` as
+   AGENTS.md says.
+6. Stages commit as they go: each finished stage is committed by the
+   coordinator on the plan's branch, with the message the stage's agent
+   writes to a file in its scratchpad (one commit per stage; stage 6 makes
+   two, `Engine: shape.meshes` first). Agents never commit, stage or `git
+   stash`. Nothing is pushed or merged into main until the user says.
+7. A stage that turns out much bigger than written stops and says so.
+
+## Status
+
+Not built.
+
+- [ ] Stage 0: worktree, branch, builds — Opus 5.5, low
+- [ ] Stage 1: timing tool and baseline — Opus 5.5, medium
+- [ ] Stage 2: faster vertex merging — Opus 5.5, high
+- [ ] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
+- [ ] Stage 4: engine mesh cache — Opus 5.5, high
+- [ ] Stage 5: renderer reuse, superseded choices dropped — Opus 5.5, high
+- [ ] Checkpoint: targets met? — the coordinator
+- [ ] Stage 6: `shape.meshes`, side by side (if needed) — Opus 5.5, xhigh
+- [ ] Stage 7: fewer triangles (if needed) — Fable 5.2, high
+- [ ] Stage 8: audit — Opus 5.5, a fresh agent, high
+- [ ] Stage 9: docs, plan finished — Opus 5.5, low
+
+## Order
+
+```
+0 ──> 1 ──> 2 ──> 3 ──> 4 ──> 5 ──> checkpoint ──> (6) ──> (7) ──> 8 ──> 9
+```
+
+- The baseline first, so every gain is measured, not guessed.
+- Stage 2 before the cache: it speeds every mesh the cache cannot save
+  (the first of each, the editor's, the tray's, the exports), and its
+  output must be checked identical while nothing else has moved.
+- Stage 3 before 4: with the centers no longer a mesh, the cache holds
+  only the meshes that are sent.
+- Stage 5 after 4: the renderer's changes are then measured on top of an
+  engine that already shares its meshes.
+- Stage 6 needs stage 4's cache to be safe from more than one thread.
+  Stage 7 changes what is drawn and the recorded meshes, so it comes
+  last and only if the numbers ask for it.
+- One worktree, so the stages run one after another.
+
+## Stage 0: the worktree (Opus 5.5, low)
+
+**Agent:** Opus 5.5, low.
+
+1. This plan is uncommitted in the main checkout's `docs/PLAN_REVIEW/`.
+   Check that main is at 2e2596d7 or later (leave other sessions'
+   uncommitted files in the main checkout alone).
+2. `git worktree add -b feature/select-speed
+   /Users/colin/git/shapelogic/feature_select-speed main`.
+3. Copy this plan into the new worktree's `docs/PLAN_REVIEW/`, then
+   delete the uncommitted copy in the main checkout. The coordinator
+   commits it on the new branch.
+4. `just build dev`, `just build release`, `just app-install`, then `node
+   web/node_modules/electron/install.js` (a new worktree's install skips
+   Electron's download).
+
+**Commit message.** `Plan: choosing a solution without the wait (faster
+piece meshes)`
+
+## Stage 1: the timing tool and the baseline (Opus 5.5, medium)
+
+**Agent:** Opus 5.5, medium.
+
+1. Copy `tmp/SquareDissection-bevel1-unique.xmpuzzle` from the main
+   checkout to `tests/data/puzzles/perf/square-dissection-plates.xmpuzzle`
+   (or the folder the perf fixtures use; it is 1 KB gzipped). It is the
+   fixture every stage times.
+2. Write `web/tools/time-select.ts` from the main checkout's
+   `tmp/select-timing/time-select.ts` and `mesh-loop.ts`: for an engine
+   and a puzzle, open it, and for every solution of its first problem
+   time `solution.get`, `shape.mesh` for each placed piece (its shape and
+   transformation as `piecesOf` in player.ts finds them, not by piece
+   number), `playback.open` and `playback.mesh`, as the Solver asks them
+   (the meshes all at once); then the per-mesh time of the biggest piece
+   alone over 50 turns. Print a table with the median and the worst; a
+   `--json` switch writes it for comparing. It runs with `node
+   web/tools/time-select.ts <engine> <puzzle>` like the other tools.
+3. The renderer's share, which was not measured: in a scratch copy of the
+   app started with the release engine (not the user's), time from a
+   click on a row of the Solutions card to the assembled view drawn and
+   to the playback shown, with `performance.mark` around `loadAssembled`,
+   `buildMesh` and `showPlayback`, read through the Playwright Electron
+   driver in a one-off script under `tmp/` (not a test: only the timed
+   e2e project may assert on time). Note the bytes a choice moves over
+   IPC (9 meshes of about 1.8 MB, twice).
+4. Record the baseline in the Done paragraph: engine table for release
+   and Debug, renderer times, and the triangles and vertices of each
+   piece and of the tray.
+5. Change no source file but the tool and the fixture.
+
+**Commit message.** `Tools: time-select.ts, what choosing a solution costs
+the engine; a plates fixture to time`
+
+## Stage 2: faster vertex merging, the same output (Opus 5.5, high)
+
+**Agent:** Opus 5.5, high.
+
+1. `VertexList` (`core/shapelogic/mesh/polyhedron.{h,cpp}`): replace the
+   `std::map<Vec3, int>` with a hash map. Two points must count as the
+   same vertex exactly when the map's `Vec3` ordering said so (check
+   how it treats -0.0 and 0.0 before keying on bit patterns, and say in
+   a comment). Indices stay in first-seen order, so the polyhedron is
+   the same, vertex for vertex. Reserve from the cell count where the
+   caller knows it.
+2. `toDrawMesh` (`core/shapelogic/mesh/draw_mesh.cpp`): the same for the
+   `std::map<std::array<float, 6>, std::uint32_t>`. Reserve the output
+   arrays from the polyhedron's face and half-edge counts.
+3. Look at what else the profile shows in these two functions
+   (`std::vector` inserts of three floats, the per-face `std::vector<int>`
+   in `addCornerFace` and `Polyhedron::addFace`); change only what the
+   profile shows to matter, and keep the output identical.
+4. Tests: `tests/unit/app/test_app_dump.cpp` passes unchanged (its
+   "ordered" hash covers the polyhedron's vertex order). Add a `[mesh]`
+   test that keeps the old `std::map` versions in the test file as the
+   reference and compares the new `toDrawMesh` with it, array for array,
+   for every shape of a fixture of each grid (`web/tests/helpers/
+   fixtures.ts`'s `SWEEP` names one per grid) in every style. The web
+   recordings (`npm run record`) must not change: run it and check `git
+   diff` is empty.
+5. Profile the release engine again on the plates fixture (`sample` on
+   macOS, as in the Context) and write the new split in the Done
+   paragraph.
+6. Finishing: `just test-all`, `just test-asan`, `just check` on the
+   changed files, `just app-test`; the timing tool.
+
+**Commit message.** `Meshes: vertices merged in hash maps, the same meshes
+several times faster`
+
+## Stage 3: the playback's piece centers without a mesh (Opus 5.5, xhigh)
+
+**Agent:** Opus 5.5, xhigh.
+
+`PlaybackSampler::make` and `Piece::orient` call `meshCenter`, which
+makes a whole drawing polyhedron of the turned piece to take the middle
+of the bounding box of its outer faces. The center depends only on the
+cells and the grid's cell geometry, not on the bevels: a bevel or gap is
+inset the same on both sides of the box, so it does not move its
+middle.
+
+1. Find the cheapest way that gives the same numbers: the bounding box of
+   the filled cells' corners from the grid's geometry
+   (`core/shapelogic/mesh/grid_geometry*.cpp`, `cell_geometry.cpp`), or
+   `mesh::calculateSize` and `recalcSpaceCoordinates` as the rest of
+   playback.cpp uses. Check it on the grids where a cell is not a cube
+   (triangular prisms, rhombic dodecahedra, the spheres grid, the new
+   grids of `tests/data/puzzles/new-grids/`) as well as bricks.
+2. A `[playback]` test: for every shape of a fixture of each grid and
+   every transformation it takes, the new center equals `meshCenter`'s.
+   Keep `meshCenter` in the test as the reference. Equal means bit for bit
+   if it can be; if the float sums differ in the last place, the
+   tolerance the app dump's playback lines already allow, and say so.
+3. `test_app_dump.cpp`'s playback lines pass unchanged; so do the engine
+   and e2e tests of the player.
+4. Finishing: `just test-all`, `just test-asan`, `just check` on the
+   changed files, `just app-test`; the timing tool (`playback.open`
+   should drop to a few milliseconds).
+
+**Commit message.** `Playback: a piece's center from its cells, not a
+mesh made only for it`
+
+## Stage 4: a mesh cache in the engine (Opus 5.5, high)
+
+**Agent:** Opus 5.5, high.
+
+1. A cache of `DrawMesh` in the engine's `State` (engine/, not core:
+   core keeps no global state), used by `shape.mesh` and `playback.mesh`
+   alike: the playback's mesh in its assembly orientation is
+   `orientedMesh(shape, trans0, style)`, the same call `shape.mesh` with
+   a transformation makes.
+2. The key holds everything the mesh depends on, compared in full (not
+   only a hash): the shape's cells and colors, its size, the grid's type
+   and parameters, the hotspot (`shapeDrawMesh` sets it), the pictures
+   (`imageUv`), the transformation and the style. A content key, not the
+   document's revision: a running solve changes the revision and must not
+   empty the cache, and the playback's shape is a copy that outlives
+   edits. If a field is missed, an edit shows a stale mesh, so write a
+   test for each one.
+3. Bounded by bytes, least recently used first out (start at 256 MB;
+   measure the tray's and the plates' sizes and choose; say why in a
+   comment). `document.open`, `document.new` and closing a document
+   empty it.
+4. Only the main loop touches it now. Stage 6 may build meshes from a
+   pool, so keep the interface one that a mutex can guard later (get,
+   put) and write that rule in ARCHITECTURE.md's engine section.
+5. Tests in `tests/unit/engine/`: a second `shape.mesh` of the same shape,
+   turn and style is served from the cache (a counter the test can read,
+   not a time); a `playback.mesh` after the `shape.mesh` of the same
+   piece is too; an edit of cells, color, hotspot or picture, and a grid
+   change, gives a new mesh. The contract suite passes; the replies are
+   the same bytes as before.
+6. Finishing: `just test-all`, `just test-asan`, `just check` on the
+   changed files, the contract tests, `just app-test`; the timing tool
+   (a second visit to an assembly should cost almost nothing in the
+   engine).
+
+**Commit message.** `Engine: meshes kept by content, so a piece's mesh is
+made once`
+
+## Stage 5: the renderer: meshes reused, superseded choices dropped (Opus 5.5, high)
+
+**Agent:** Opus 5.5, high.
+
+1. **The playback from the assembled view's meshes.** `showPlayback`
+   asks `playback.mesh` for every piece although `loadAssembled` just
+   built the same meshes (same shape, turn and style). Reuse those
+   `BuiltMesh`es for the playback, so a choice moves its meshes over IPC
+   once instead of twice. Picking and hover tell a playback's mesh by its
+   tag (`{ kind: 'playback', handle, piece }` in `buildMesh`); keep
+   whatever they need working (`picking.e2e.ts`, the chips' solid → wire
+   frame → hidden in `cycle`, `restyle`, Show all). Ask `playback.mesh`
+   only where the reuse cannot serve (a style the assembled view did not
+   build, a mesh the cache dropped).
+2. **A bigger renderer cache.** `MeshCache` holds 48 entries
+   (`web/src/renderer/view3d/meshcache.ts`): 9 pieces of 11 assemblies are
+   99 keys, so going back to an earlier assembly misses. Bound it by
+   bytes (the meshes' array sizes) instead of a count, and choose the
+   bound from stage 1's numbers.
+3. **Superseded choices dropped.** Holding an arrow key or dragging the
+   slider asks for every assembly passed over; the engine builds each
+   one's meshes in order before the last one's. Wait until the choice
+   rests (as `OPEN_AFTER_MS` already does for the playback; a short
+   delay, measured, not guessed) before asking for the meshes, or drop
+   the asks of a choice left before they are sent (the client's
+   `coalesce` already drops a request overtaken before it is sent; use
+   it or the same idea). A single click must not wait longer than now.
+4. Tests: unit tests in `web/tests/unit/` with the scripted transport (a
+   choice asks no `playback.mesh` when the assembled meshes serve; a run
+   of choices asks meshes only for the last). The e2e specs this touches
+   (`picking.e2e.ts`, `view.e2e.ts`, `explore.e2e.ts`, `tilted.e2e.ts`,
+   and the Solver specs that play a disassembly; `npx playwright test
+   tests/e2e/<file>` in `web/` after `npm run build`), not the whole
+   suite. Another tilt's assembly (`tilt !== null`) has no playback:
+   leave its path as it is.
+5. Finishing: `just app-check`, `just app-test`, the specs above; the
+   timing tool and stage 1's renderer measurement again.
+
+**Commit message.** `Solver: the playback draws the assembled view's
+meshes, and a choice passed over asks for none`
+
+## Checkpoint: the targets (the coordinator)
+
+Run the timing tool on the release and the Debug engine, and stage 1's
+renderer measurement, and compare with the targets in the Context. Write
+the numbers in the Status.
+
+- Both met: stages 6 and 7 are not built. Mark them "not needed" with
+  the numbers, and go on to stage 8.
+- Not met: build stage 6, measure; then stage 7 only if the targets are
+  still not met, or if the renderer's share (building and uploading
+  the triangles) is the larger part of what is left.
+
+## Stage 6: a choice's meshes built side by side (Opus 5.5, xhigh)
+
+**Agent:** Opus 5.5, xhigh. Only if the checkpoint says so.
+
+1. **The engine method first, a commit of its own** (AGENTS.md: `Engine:
+   <method>`, following api/README.md's "Adding a method"):
+   `shape.meshes`, a list of `{shape, style, transformation}` in one
+   call, one MeshFrame per item in the reply. The meshes the cache lacks
+   are built side by side on an `sl::ThreadPool` the engine owns (passed
+   in, never global; threads clamped to `kMaxThreads`, and fewer while a
+   solve runs so it is not slowed), then put in the cache under its
+   mutex. The schema entry in `api/shape.json`, a contract call that
+   succeeds, `python3 api/gen_api_md.py`, `just app-gen`.
+2. **The renderer**: `loadAssembled` asks the whole choice in one
+   `shape.meshes`, through `MeshCache` (its entries filled from the
+   reply).
+3. Tests: a `[parallel]` engine case that builds a list with repeats and
+   checks every mesh equals the one-at-a-time mesh, byte for byte; run
+   `just test-tsan`. The contract and engine tests.
+4. Finishing: `just test-all`, `just test-asan`, `just test-tsan`, `just
+   check` on the changed files, the contract tests, `npm run record` if
+   the recordings take the new method, `just app-check`, `just app-test`,
+   the e2e specs of stage 5; the timing tool.
+
+**Commit messages.** `Engine: shape.meshes, a list of meshes built side by
+side`, then `Solver: a choice's meshes asked in one call`
+
+## Stage 7: fewer triangles, the bevels nobody sees left out (Fable 5.2, high)
+
+**Agent:** Fable 5.2, high (Opus 5.5 xhigh if Fable is not available).
+Only if the checkpoint says so.
+
+The drawing mesh (`cellMesh(v, 0.03, 0.005, true)`,
+`core/shapelogic/mesh/voxel_mesh.cpp`) gives every cell all its bevel
+faces (`connectionFace` with negative numbers). A bevel along an edge or
+at a corner where every cell around it is filled sits inside the solid,
+seen at most through the 0.005 gap. On the plates fixture those are about
+a quarter of the triangles.
+
+1. **A decision record first** (`docs/decisions/0065-…md` or the next
+   number): the drawing mesh departs from the original's, which faces it
+   leaves out and why, and what the app dump compares from now on. The
+   meshes of `tests/data/app_dump.txt` are the original's
+   (`oracle.py app-dump`, decision 0007): the drawing lines are recorded
+   again from this engine with `--update` (or the test compares the
+   drawing mesh before the trim), and the wireframe and flat lines stay
+   the original's. Write the record before the code and keep to it.
+2. The rule: for each bevel face, which cells meet along its edge or
+   corner, from the grid's neighbor tables (the cell mesher draws the
+   bricks grid and the other grids `GridMesher::Cubes` and `Minkowski`
+   cover: check each, and leave a grid as it is where the rule cannot be
+   shown right). Leave a face out only when every one of those cells is
+   filled. The wireframe style (`fast` false) is not changed.
+3. Nothing the app reads may change but the triangles left out: picking
+   (each triangle's `voxel` and `voxelFace`; bevels carry -1), the light
+   and dark checker (`kFaceColorLight`), colors, the variable marks,
+   pictures (`imageUv`). The existing mesh tests pass: closed meshes
+   where they were closed, or the record says why not.
+4. Look at it: the reference screenshots the change touches (the
+   `bricks-colors-*` set and the Solver's) taken again and reviewed one by
+   one beside the old ones, close up as well (a zoomed view of a plate's
+   top, where the grooves are). Any difference other than none goes in
+   the Done paragraph with the pictures, and the user reviews it before
+   the commit.
+5. Finishing: `just test-all`, `just test-asan`, `just check` on the
+   changed files, `npm run record` (the meshes change), `just app-test`,
+   the e2e specs with screenshots that changed; the timing tool, with the
+   triangle counts before and after.
+
+**Commit message.** `Meshes: the drawing style leaves out the bevels inside
+a solid (decision 0065)`
+
+## Stage 8: audit (Opus 5.5, a fresh agent, high)
+
+**Agent:** Opus 5.5, high, a fresh agent that did not build the stages.
+
+Read the plan's diff against main. Look for:
+- an output that changed where the plan says it must not (meshes before
+  stage 7, the replies' bytes, the recordings, the app dump);
+- a cache key that misses something a mesh depends on (try each edit the
+  editor offers on a shape whose mesh is cached, in the engine tests);
+- memory: the caches' bounds hold with a big puzzle open (the tray of
+  this fixture, a 3D puzzle of many pieces);
+- a test skipped, loosened or timed;
+- with stage 6: shared state outside the mutex, a pool started per call,
+  a solve slowed by mesh building;
+- the renderer: a mesh disposed while still drawn, or never disposed
+  (reused meshes now have two users); picking and the chips after a
+  choice, a restyle and a tilt tab.
+
+Fix what is found, as a commit of its own after the audit's report in
+the Done paragraph.
+
+**Commit message.** `Audit fixes: choosing a solution without the wait`
+(or no commit, said in the Status).
+
+## Stage 9: docs and the plan finished (Opus 5.5, low)
+
+**Agent:** Opus 5.5, low.
+
+1. `docs/ARCHITECTURE.md`: map lines for the files added (the timing
+   tool, any new source file), and the rules changed: the engine keeps
+   meshes by content (and the mutex rule if stage 6 was built); the
+   playback's centers come from cells; with stage 7, the drawing mesh's
+   rule.
+2. `docs/TEST-SUITES.md`: any suite time that moved (the tests added).
+3. The Status and Done lines complete, with the final numbers beside
+   the baseline. Move this plan to `docs/PLAN_FINISHED/` and fix links
+   to it.
+4. The work stays on `feature/select-speed`; merging into main is the
+   user's to ask for.
+
+**Commit message.** `Docs: choosing a solution without the wait, the plan
+finished`
+
+## Done
+
+(Each stage writes its paragraph here: what it changed, the timing
+tool's numbers beside the baseline, the suites run and their results.)
