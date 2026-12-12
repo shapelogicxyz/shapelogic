@@ -107,6 +107,36 @@ export function pausedAtOnce(
   };
 }
 
+/**
+ * What a close's pauses at once hold (Workspace.pauseAll's), in a
+ * document: its own runs, the moves they cut and the switches of the long
+ * search's notice it held; carried on if the close is given up.
+ */
+export interface HeldPauses<S> {
+  generation: number;
+  mine: string[];
+  cut: CutMove[];
+  switches: Map<string, S>;
+}
+
+/**
+ * A second close's pauses (a shutdown's or the window's while New's are
+ * written: Audit D's M7) added to what the first's hold, so that a close
+ * given up carries on all that either paused or held: each run and move
+ * once, the first's switch kept where both name a problem.
+ */
+export function joinPauses<S>(first: HeldPauses<S>, second: HeldPauses<S>): HeldPauses<S> {
+  return {
+    generation: first.generation,
+    mine: [...new Set([...first.mine, ...second.mine])],
+    cut: [
+      ...first.cut,
+      ...second.cut.filter((c) => !first.cut.some((d) => d.name === c.name && d.level === c.level)),
+    ],
+    switches: new Map([...second.switches, ...first.switches]),
+  };
+}
+
 /** The wait of one close, its waits asked by `ask`, the other runs paused by `pauseOthers`. */
 export class CloseWait {
   private readonly host: CloseWaitHost;

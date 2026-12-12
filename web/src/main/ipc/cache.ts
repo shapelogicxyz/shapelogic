@@ -64,12 +64,12 @@ export interface CacheIpc {
   engineUse(): Promise<RunUse>;
   /**
    * A window's engine's answers of a saved search's folder in the cache
-   * folder: its half-built move (sliding.halfBuilt; null with none, or no
-   * engine running), and the drop (sliding.dropHalfBuilt, its errors
-   * thrown).
+   * folder: its half-built move (sliding.halfBuilt; null with none; thrown
+   * with no engine running, so that it is asked again), and the drop
+   * (sliding.dropHalfBuilt: what it freed; its errors thrown).
    */
   halfBuilt(window: number, folder: string): Promise<CacheHalfBuilt | null>;
-  dropHalfBuilt(window: number, folder: string): Promise<void>;
+  dropHalfBuilt(window: number, folder: string): Promise<number>;
   /** A window's renderer by its id (its web contents' id), or null when it is gone. */
   contents(window: number): Pick<WebContents, 'send'> | null;
   /** Show Solve: a window brought forward (not in the tests' background mode). */

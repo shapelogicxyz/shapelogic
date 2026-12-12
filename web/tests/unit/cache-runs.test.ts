@@ -724,17 +724,50 @@ describe('the half-built move of a paused search (D.8)', () => {
     expect(failed[0]?.halfBuilt).toBeUndefined();
   });
 
+  it('asks again after an ask that failed, and keeps a true none (Audit D’s M5)', async () => {
+    const cache = new HalfBuiltCache();
+    const items = [item('a', ['/c/sliding/slide-a'])];
+    // the engine does not answer (its window closing mid-call), or is not
+    // running (main/index.ts throws then): none shown, nothing kept
+    expect(
+      (await cache.with(items, () => Promise.reject(new Error('disconnected'))))[0]?.halfBuilt,
+    ).toBeUndefined();
+    expect(
+      (await cache.with(items, () => Promise.reject(new Error('The engine is not running.'))))[0]
+        ?.halfBuilt,
+    ).toBeUndefined();
+    // the next update, the folder as it was: asked again, and told
+    let asked = 0;
+    const told = await cache.with(items, () => {
+      asked++;
+      return Promise.resolve(half('/c/sliding/slide-a'));
+    });
+    expect(asked).toBe(1);
+    expect(told[0]?.halfBuilt).toEqual([half('/c/sliding/slide-a')]);
+    // a true none is kept while the folder stands as it was
+    const other = [item('b', ['/c/sliding/slide-b'])];
+    await cache.with(other, () => Promise.resolve(null));
+    asked = 0;
+    const again = await cache.with(other, () => {
+      asked++;
+      return Promise.resolve(half('/c/sliding/slide-b'));
+    });
+    expect(asked).toBe(0);
+    expect(again[0]?.halfBuilt).toBeUndefined();
+  });
+
   it('drops it by an engine, the search kept, refused while a solve runs', async () => {
     const paused = item('a', ['/c/sliding/slide-a'], { halfBuilt: [half('/c/sliding/slide-a')] });
     const dropped: string[] = [];
     const relisted: (readonly string[])[] = [];
-    const h = (items: CacheItem[], drop?: (f: string) => Promise<void>): DropHalfBuilt => ({
+    const h = (items: CacheItem[], drop?: (f: string) => Promise<number>): DropHalfBuilt => ({
       list: () => Promise.resolve(items),
       drop:
         drop ??
         ((f) => {
           dropped.push(f);
-          return Promise.resolve();
+          // (what the engine freed, not the listed row's bytes)
+          return Promise.resolve(21e9);
         }),
       relist: (folders) => {
         relisted.push(folders);
@@ -744,7 +777,7 @@ describe('the half-built move of a paused search (D.8)', () => {
     const r = await dropHalfBuilt('a', h([paused]));
     expect(dropped).toEqual(['/c/sliding/slide-a']);
     expect(relisted).toEqual([['/c/sliding/slide-a']]);
-    expect(r).toMatchObject({ ok: true });
+    expect(r).toMatchObject({ ok: true, freedBytes: 21e9 });
     // gone meanwhile
     expect(await dropHalfBuilt('x', h([paused]))).toMatchObject({ ok: false });
     // a running search's item: pause first, nothing asked

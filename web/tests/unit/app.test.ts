@@ -8,7 +8,8 @@
 // renderer takes), the bridge's checks, the stored settings read back, the
 // convert dialog's fields, and the windows' closes and the quit (a close
 // held while it waits for the end of a move, the quit's order, an OS
-// shutdown).
+// shutdown: a window whose page took it closed once its engine has told no
+// work for a while, none opening after it began).
 
 import {
   chmodSync,
@@ -54,6 +55,7 @@ import {
 } from '../../src/main/export-file.ts';
 import { commandItems, menuTemplate, NO_STATE, recentLabel } from '../../src/main/menu.ts';
 import { PathOwners } from '../../src/main/path-owners.ts';
+import { STOP_QUIET_MS } from '../../src/main/stop-progress.ts';
 import { delayShutdown, WindowCloses } from '../../src/main/window-closes.ts';
 import type { ClosableWindow } from '../../src/main/window-closes.ts';
 import { isTempOf, replaceFile, replaceFileSync, tempName } from '../../src/main/replace-file.ts';
@@ -472,6 +474,8 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
     native = true;
     dead = false;
     gone = false;
+    /** When its engine last told work (a Date.now() time), null before any did. */
+    workAt: number | null = null;
     private readonly id: string;
     private readonly all: Fake;
 
@@ -504,6 +508,10 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
 
     destroyed(): boolean {
       return this.gone;
+    }
+
+    lastWorkAt(): number | null {
+      return this.workAt;
     }
   }
 
@@ -727,7 +735,8 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
     closes.taken('c');
     closes.allow('b');
     expect(log).toEqual(['closed b']);
-    // its button meanwhile asks nothing again, and no timer closes a page that took it
+    // its button meanwhile asks nothing again, and no timer closes a page
+    // that took it while its engine is not quiet for long
     win('a').close();
     expect(win('a').asked).toEqual([false, 'shutdown']);
     await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
@@ -759,6 +768,72 @@ describe('the windows’ closes and the quit (window-closes.ts)', () => {
     expect(log).toEqual(['closed b', 'closed c']);
     await vi.advanceTimersByTimeAsync(1);
     expect(log).toEqual(['closed b', 'closed c', 'closed a', 'app.quit']);
+    expect(win('a').nativeAsks).toBe(0);
+  });
+
+  it('closes at an OS shutdown a window whose page took it and then waits on an engine that tells nothing (Audit D’s S2), held while its engine tells work', async () => {
+    const { closes, win, log } = make('a', 'b');
+    const quiet = STOP_QUIET_MS + TAKEN_MS;
+    closes.shutdown();
+    // both pages take it at once (files.ts closeForShutdown), then await
+    // their solve.pause calls: a's engine never answers nor tells work, b's
+    // writes the work of its move, telling it every 5 s for 40 s
+    closes.taken('a');
+    closes.taken('b');
+    // (b's Saving dialog tells the main process it waits: taken again)
+    closes.waits('b');
+    for (let t = 5_000; t <= 40_000; t += 5_000) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      win('b').workAt = Date.now();
+      if (t === quiet - (quiet % 5_000)) {
+        // a's page has not closed it: still open, its native question never asked
+        expect(log).toEqual([]);
+      }
+    }
+    // a: closed once its engine had told nothing for the quiet time, without a question
+    expect(log).toEqual(['closed a']);
+    expect(win('a').nativeAsks).toBe(0);
+    // b: held while its engine told work, closed the quiet time after the last
+    await vi.advanceTimersByTimeAsync(quiet - 1);
+    expect(log).toEqual(['closed a']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
+    expect(win('b').nativeAsks).toBe(0);
+  });
+
+  it('closes at an OS shutdown a window whose page told it waits before taking it, then hung', async () => {
+    const { closes, win, log } = make('a');
+    // a close begun before the shutdown: its Saving dialog shows after it
+    // (closeWaits, stopping the taken timer), and the page hangs before it
+    // takes the shutdown
+    win('a').close();
+    closes.taken('a');
+    closes.shutdown();
+    closes.waits('a');
+    await vi.advanceTimersByTimeAsync(STOP_QUIET_MS + TAKEN_MS - 1);
+    expect(log).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(log).toEqual(['closed a', 'app.quit']);
+    expect(win('a').nativeAsks).toBe(0);
+  });
+
+  it('opens no window once an OS shutdown has begun, and one added anyway closes without its page (Audit D’s S3)', async () => {
+    const { closes, win, log, open } = make('a');
+    closes.shutdown();
+    closes.taken('a');
+    // (main/index.ts's createWindow reads it, and opens nothing)
+    expect(closes.shuttingDown).toBe(true);
+    // a window added meanwhile (a file opened from the Finder, a second
+    // start): its page was told nothing of the shutdown
+    const b = open('b');
+    expect(b.asked).toEqual([]);
+    closes.allow('a');
+    expect(log).toEqual(['closed a']);
+    // its close goes through at once, and the app quits after it
+    b.close();
+    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
+    expect([b.asked, b.nativeAsks]).toEqual([[], 0]);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(win('a').nativeAsks).toBe(0);
   });
 

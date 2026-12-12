@@ -45,9 +45,10 @@
 // where it stopped and not a copy behind the run (Audit S, finding 5); a
 // sliding search's pause keeps the work of the move it cut short, and
 // while that is written the Saving dialog shows (SLIDE-PAUSE-KEEP-WORK-PLAN
-// D.7, solver/saving-dialog.ts: Continue to Wait, Drop This Move and Quit
+// D.7, solver/saving-wait.ts: Continue to Wait, Drop This Move and Quit
 // Now), the window telling the main process it waits (`closeWaits`: a
-// quit goes on to the next window). An OS shutdown asks nothing
+// quit goes on to the next window); no wait outlasts 15 s with no work
+// told (close-pauses.ts). An OS shutdown asks nothing
 // (`closeForShutdown`): the runs pause at once, as Close Now pauses them,
 // and the window closes once they have ended. The engine's replacing of
 // the document (New, Open) pauses the runs left. At the End of the Move
@@ -111,6 +112,9 @@ import {
 } from '../solver/move-end-text.ts';
 import type { CloseVerb, CutMove, MoveEndSolve } from '../solver/move-end-text.ts';
 import { CloseBanner } from './close-banner.ts';
+import { closeForShutdown, pauseBeforeClosing, pauseBeforeSave } from './close-pauses.ts';
+import type { ClosePausesHost } from './close-pauses.ts';
+import type { SavingAsk, SavingEnd } from '../solver/saving-wait.ts';
 import type { SaveTextContext } from '../solver/save-text.ts';
 import { familyOf } from '../solver/settings.ts';
 import { showChanges } from './changes-list.ts';
@@ -171,15 +175,11 @@ export interface FilesSolver {
   /**
    * Pauses every solve under way at once and waits for each run's end (a
    * close's Save writes them paused), keeping what it paused for
-   * `closeGivenUp`; a refusal is thrown. With `saving` the Saving dialog
-   * shows while the pauses write the work of their moves, and the end
-   * says how the wait ended (Workspace.pauseAll).
+   * `closeGivenUp`; a refusal is thrown. The Saving dialog shows while the
+   * pauses write the work of their moves, and the end says how the wait
+   * ended (Workspace.pauseAll; close-pauses.ts).
    */
-  pauseAll(saving?: {
-    verb: CloseVerb;
-    leaves: boolean;
-    shown?: () => void;
-  }): Promise<'ended' | 'dropped' | 'hung' | 'gone'>;
+  pauseAll(saving: SavingAsk): Promise<SavingEnd | 'gone'>;
   /**
    * The wait of a close answered Close at End of Move (solver/close-wait.ts),
    * nothing asked yet: `asked` the solves the question was asked about.
@@ -763,26 +763,10 @@ export class Files {
     if (!this.ready()) {
       return false;
     }
-    if (this.solver.runsUnderWay()) {
-      let end: 'ended' | 'dropped' | 'hung' | 'gone';
-      try {
-        end = await this.solver.pauseAll({
-          verb: ending.verb,
-          leaves: false,
-          ...this.savingShown(ending.verb),
-        });
-      } catch (e) {
-        this.giveUp(ending, errorText(e, 'Pause'));
-        return false;
-      }
-      if (end === 'hung') {
-        this.giveUp(ending, 'The solves did not stop: nothing was heard of them for 15 seconds');
-        return false;
-      }
-      if (end === 'gone') {
-        this.giveUp(ending, null);
-        return false;
-      }
+    const paused = await pauseBeforeSave(this.pauses(), ending.verb);
+    if (!paused.write) {
+      this.giveUp(ending, paused.why);
+      return false;
     }
     const end = await this.write(target);
     if (end.saved && this.savedForGood()) {
@@ -842,66 +826,44 @@ export class Files {
   }
 
   /**
-   * Close Now (the short form's Close, Quit Now; SLIDE-PAUSE-KEEP-WORK-PLAN
-   * D.7): every run under way paused before the window goes, so that a
-   * sliding search's pause writes the work of the move it cut short while
-   * the window waits, the Saving dialog showing where that takes more than
-   * about 2 s (Drop This Move and Quit Now lets the window go at once). The
-   * window goes whatever happens: a refused pause, a run that hangs, an
-   * engine gone (its end pauses the runs, as it always did). Before New or
-   * Open (`replace`, D.8) the same, the puzzle closing once the runs ended.
+   * Close Now (the short form's Close, Quit Now), and New or Open without a
+   * Save (`replace`): every run under way paused before the window or the
+   * puzzle goes, the Saving dialog showing while their pauses write
+   * (close-pauses.ts).
    */
-  private async pauseBeforeClosing(verb: CloseVerb): Promise<void> {
-    if (!this.store.running || !this.solver.runsUnderWay()) {
-      return;
-    }
-    try {
-      // (the puzzle's close for New or Open waits for the runs' end: the
-      // engine would wait for it as the document is replaced)
-      await this.solver.pauseAll({ verb, leaves: verb !== 'replace', ...this.savingShown(verb) });
-    } catch (e) {
-      console.error('files: a pause before the window closes was refused', e);
-    }
-  }
-
-  /**
-   * What the Saving dialog does as it shows: a window's close tells the
-   * main process it waits (a quit goes on to the next window meanwhile,
-   * and no native question comes); a puzzle's close for New or Open
-   * nothing.
-   */
-  private savingShown(verb: CloseVerb): { shown?: () => void } {
-    return verb === 'replace'
-      ? {}
-      : {
-          shown: () => {
-            this.app.closeWaits();
-          },
-        };
+  private pauseBeforeClosing(verb: CloseVerb): Promise<void> {
+    return pauseBeforeClosing(this.pauses(), verb);
   }
 
   /**
    * An OS shutdown or logout (the main process's `shutdown`): nothing is
-   * asked. A close waiting for the end of the move pauses its runs now
-   * (Close Now: the work of their moves kept); every run is paused, the
-   * Saving dialog showing while they write; then the window closes, the
-   * rescue copy kept as the main process's shutdown always kept it (any
-   * question that was open goes with the window).
+   * asked; every run paused, then the window closes (close-pauses.ts).
    */
-  private async closeForShutdown(): Promise<void> {
-    this.app.closeTaken();
-    const w = this.waiting;
-    if (w !== null) {
-      await w.wait.now();
-    }
-    if (this.store.running && this.solver.runsUnderWay()) {
-      try {
-        await this.solver.pauseAll({ verb: 'quit', leaves: true });
-      } catch (e) {
-        console.error('files: a pause at the shutdown was refused', e);
-      }
-    }
-    this.app.closeWindow();
+  private closeForShutdown(): Promise<void> {
+    return closeForShutdown(this.pauses());
+  }
+
+  /** What a close's pauses need of the window (close-pauses.ts). */
+  private pauses(): ClosePausesHost {
+    const store = this.store;
+    return {
+      get running() {
+        return store.running;
+      },
+      runsUnderWay: () => this.solver.runsUnderWay(),
+      pauseAll: (saving) => this.solver.pauseAll(saving),
+      waiting: () => this.waiting?.wait ?? null,
+      closeTaken: () => {
+        this.app.closeTaken();
+      },
+      closeWaits: () => {
+        this.app.closeWaits();
+      },
+      closeWindow: () => {
+        this.app.closeWindow();
+      },
+      errorText: (e) => errorText(e, 'Pause'),
+    };
   }
 
   /**

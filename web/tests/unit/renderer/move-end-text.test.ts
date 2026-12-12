@@ -770,6 +770,50 @@ describe('a pause that keeps the move’s work (SLIDE-PAUSE-KEEP-WORK-PLAN D.8)'
     );
   });
 
+  it('says what Now does to each of several moves by what its pause keeps and where it is, and its tip the same (Audit D’s M10)', () => {
+    // askAfter 0: every move worth the question, a flush too
+    const q = fullQuestion(
+      'quit',
+      [
+        keeps({}, { name: 'Problem 1' }),
+        { ...visited(), name: 'Problem 2' },
+        sliding({ level: 40, lostMs: 5 * MIN, runningMs: 5 * MIN }, { name: 'Problem 3' }),
+      ],
+      0,
+    );
+    expect(q.paragraphs.find((p) => p.startsWith('Quit Now'))).toBe(
+      'Quit Now quits at once. The work on that move (5 min on move 40 of Problem 3) is thrown away and done again at Continue; the expansion of that move is kept, its merge into the arrangements already seen done again at Continue (about 3 min on move 179 of Problem 2); the work so far of move 179 of Problem 1 (23.0 GB) is saved for Continue, which goes on with it; the moves before them are kept.',
+    );
+    expect(q.buttons.find((b) => b.key === 'now')?.tip).toBe(
+      'Quit at once, throwing away the work on the move under way',
+    );
+    // every move kept in its expansion: its work saved, nothing thrown away
+    const saved = fullQuestion(
+      'close',
+      [keeps({}, { name: 'Problem 1' }), keeps({ level: 12 }, { name: 'Problem 2' })],
+      0,
+    );
+    expect(saved.paragraphs.find((p) => p.startsWith('Close Now'))).toBe(
+      'Close Now closes at once. The work so far of move 179 of Problem 1 (23.0 GB) and move 12 of Problem 2 (23.0 GB) is saved for Continue, which goes on with it; the moves before them are kept.',
+    );
+    expect(saved.buttons.find((b) => b.key === 'now')?.tip).toBe(
+      'Close at once, saving the work so far of the moves under way for Continue',
+    );
+    // one kept in its expansion: its tip says its work is saved, not its expansion kept
+    expect(fullQuestion('pause', [keeps()], 0).buttons.find((b) => b.key === 'now')?.tip).toBe(
+      'Pause at once, saving the work so far of the move under way for Continue',
+    );
+    // both kinds kept
+    const mixed = fullQuestion(
+      'pause',
+      [keeps({}, { name: 'Problem 1' }), { ...visited(), name: 'Problem 2' }],
+      0,
+    );
+    expect(mixed.buttons.find((b) => b.key === 'now')?.tip).toBe(
+      'Pause at once, saving the work so far of the moves under way for Continue; a merge into the arrangements already seen is done again',
+    );
+  });
+
   it('says what Pause Now keeps while a pause waits', () => {
     expect(text(pendingQuestion('pause', keeps()))).toContain(
       'Pause Now pauses at once, saving move 179’s work so far, 23.0 GB, for Continue, which goes on with it.',

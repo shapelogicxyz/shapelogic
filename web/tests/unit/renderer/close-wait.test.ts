@@ -11,11 +11,12 @@
 // its wait (its Save failed) carrying on what it paused and saying the
 // moves it cut (finding 1); and never carrying on a run the user had
 // paused, or asked to pause, before the close (finding 2). A fake Solver
-// stands in for workspace.ts.
+// stands in for workspace.ts. Audit D's M7: a second close's pauses at
+// once added to what the first's hold.
 
 import { describe, expect, it } from 'vitest';
 
-import { CloseWait, pausedAtOnce } from '../../../src/renderer/solver/close-wait.ts';
+import { CloseWait, joinPauses, pausedAtOnce } from '../../../src/renderer/solver/close-wait.ts';
 import type {
   CarryOn,
   CloseWaitHost,
@@ -474,5 +475,44 @@ describe('the runs a close pauses at once', () => {
         { name: 'Problem 3', level: 179 },
       ],
     });
+  });
+});
+
+describe('a second close’s pauses at once, while the first’s are written (Audit D’s M7)', () => {
+  it('add to what the first holds: each run and move once, the first’s switches kept', () => {
+    const first = {
+      generation: 3,
+      mine: ['p1', 'p2'],
+      cut: [{ name: 'Problem p1', level: 179 }],
+      switches: new Map([['p1', 'first switch of p1']]),
+    };
+    // the shutdown's, while New's Saving dialog shows: the first had
+    // emptied the switches, so it holds none; it paused p3 as well
+    const second = {
+      generation: 3,
+      mine: ['p2', 'p3'],
+      cut: [
+        { name: 'Problem p1', level: 179 },
+        { name: 'Problem p3', level: 12 },
+      ],
+      switches: new Map([
+        ['p1', 'second switch of p1'],
+        ['p4', 'switch of p4'],
+      ]),
+    };
+    const joined = joinPauses(first, second);
+    expect(joined.generation).toBe(3);
+    expect(joined.mine).toEqual(['p1', 'p2', 'p3']);
+    expect(joined.cut).toEqual([
+      { name: 'Problem p1', level: 179 },
+      { name: 'Problem p3', level: 12 },
+    ]);
+    expect([...joined.switches]).toEqual([
+      ['p1', 'first switch of p1'],
+      ['p4', 'switch of p4'],
+    ]);
+    // the second holding nothing (as a close after New's pauses does) keeps the first's whole
+    const none = joinPauses(first, { generation: 3, mine: [], cut: [], switches: new Map() });
+    expect(none).toEqual(first);
   });
 });

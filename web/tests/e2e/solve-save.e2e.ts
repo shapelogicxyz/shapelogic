@@ -511,8 +511,9 @@ test('opening another puzzle during an assembly solve asks first (closing the pu
     await page.locator('#discard [data-x="drop"]').click();
     await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle');
     await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', before ?? '');
-    // the engine's replacing of the document paused the run: no call of the app's
-    expect(stops(r.log)).toEqual([]);
+    // the puzzle's close pauses the run first, as Close Now does
+    // (SLIDE-PAUSE-KEEP-WORK-PLAN D.8), and saves nothing
+    expect(stops(r.log)).toEqual(['solve.pause']);
   } finally {
     await finish(r);
   }

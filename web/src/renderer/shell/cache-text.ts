@@ -437,6 +437,17 @@ export function dropHalfQuestion(item: CacheItem): { title: string; text: string
   };
 }
 
+/**
+ * Drop Half-Built Move's flash once it is done: what the engine freed
+ * (sliding.dropHalfBuilt's freedBytes, not the listed row's bytes, which
+ * may be stale), or that nothing was left to drop.
+ */
+export function droppedHalfFlash(title: string, freedBytes: number): string {
+  return freedBytes > 0
+    ? `Half-built move dropped: ${title} (${sizeText(freedBytes)} freed)`
+    : `No half-built move was left to drop: ${title}`;
+}
+
 /** One row of the details' list, as a part. */
 const row = (key: string, name: string, value: string): { key: string; html: string } => ({
   key,

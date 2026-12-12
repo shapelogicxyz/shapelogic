@@ -451,17 +451,11 @@ export function fullQuestion(
     );
   } else {
     const named = long.map((s) => `move ${n(s.move?.level ?? 0)} of ${s.name}`);
-    const lost = long.map(
-      (s) =>
-        `${timeText(s.move?.lostMs ?? 0)} on move ${n(s.move?.level ?? 0)} of ${s.name}${s.move?.kept == null ? '' : ', its merge into the arrangements already seen, its expansion kept'}`,
-    );
     const after = afterEnd(verb, others === '' ? 'each solve' : 'those solves too', 'them');
     paragraphs.push(
       `${v.atEnd} ${others}waits until each of these moves is done (${listText(named)}), then ${after}.`,
     );
-    paragraphs.push(
-      `${v.now} ${v.does} at once. The work on those moves (${listText(lost)}) is thrown away and done again at Continue; the moves before them are kept.`,
-    );
+    paragraphs.push(`${v.now} ${v.does} at once. ${severalNow(long)}`);
   }
   return {
     title: `${v.title} Now or at the End of the Move?`,
@@ -473,10 +467,7 @@ export function fullQuestion(
         label: v.now,
         kind: 'danger',
         default: def === 'now',
-        tip:
-          long.length > 0 && long.every((s) => s.move?.kept != null)
-            ? `${v.plain} at once, keeping the expansion of the move under way; its merge into the arrangements already seen is done again`
-            : `${v.plain} at once, throwing away the work on the move under way`,
+        tip: nowTip(v.plain, long),
       },
       {
         key: 'atEnd',
@@ -486,6 +477,64 @@ export function fullQuestion(
       },
     ],
   };
+}
+
+/**
+ * What Now does to the moves of several solves worth waiting for, by what
+ * each pause keeps and where its move is (Audit D's M10): the work thrown
+ * away, the merges into the arrangements already seen done again (their
+ * expansions kept), and the work so far saved for Continue.
+ */
+function severalNow(long: readonly MoveEndSolve[]): string {
+  const name = (s: MoveEndSolve): string => `move ${n(s.move?.level ?? 0)} of ${s.name}`;
+  const lost: string[] = [];
+  const merges: string[] = [];
+  const saved: string[] = [];
+  for (const s of long) {
+    const m = s.move;
+    if (m === null) {
+      continue;
+    }
+    if (m.kept === null) {
+      lost.push(`${timeText(m.lostMs)} on ${name(s)}`);
+    } else if (movePhase(m, s.phase) === 'visited') {
+      merges.push(`about ${timeText(m.lostMs)} on ${name(s)}`);
+    } else {
+      saved.push(`${name(s)} (${bytesText(m.kept.bytes)})`);
+    }
+  }
+  const said: string[] = [];
+  if (lost.length > 0) {
+    said.push(
+      `The work on ${lost.length === 1 ? 'that move' : 'those moves'} (${listText(lost)}) is thrown away and done again at Continue`,
+    );
+  }
+  if (merges.length > 0) {
+    said.push(
+      `${said.length === 0 ? 'The' : 'the'} expansion${merges.length === 1 ? ' of that move is' : 's of those moves are'} kept, ${merges.length === 1 ? 'its' : 'their'} merge into the arrangements already seen done again at Continue (${listText(merges)})`,
+    );
+  }
+  if (saved.length > 0) {
+    said.push(
+      `${said.length === 0 ? 'The' : 'the'} work so far of ${listText(saved)} is saved for Continue, which goes on with it`,
+    );
+  }
+  return `${said.join('; ')}; the moves before them are kept.`;
+}
+
+/** Now's tip: what it does to the moves under way of the solves worth waiting for. */
+function nowTip(plain: string, long: readonly MoveEndSolve[]): string {
+  const kept = long.filter((s) => s.move?.kept != null);
+  if (long.length === 0 || kept.length < long.length) {
+    return `${plain} at once, throwing away the work on the move under way`;
+  }
+  const visited = kept.filter((s) => s.move !== null && movePhase(s.move, s.phase) === 'visited');
+  if (visited.length === kept.length) {
+    return `${plain} at once, keeping the expansion of the move under way; its merge into the arrangements already seen is done again`;
+  }
+  return visited.length === 0
+    ? `${plain} at once, saving the work so far of the move${kept.length === 1 ? '' : 's'} under way for Continue`
+    : `${plain} at once, saving the work so far of the moves under way for Continue; a merge into the arrangements already seen is done again`;
 }
 
 /** "a, b and c". */

@@ -99,6 +99,37 @@ export interface SwitchOffer {
   halfBuilt?: HalfBuiltAdvice | null;
 }
 
+/**
+ * The flash of a switch made by itself at the stop's note (Settings ▸
+ * Solver's "When the disk fills: Switch by itself"): from which move it
+ * goes on, as the relaxed puzzle or not, and the half-built move it drops
+ * (Audit D's M10: the question says a switch drops it, so does the flash).
+ */
+export function switchedFlash(
+  move: number,
+  relaxed: boolean,
+  halfBuilt: HalfBuiltAdvice | null,
+): string {
+  const dropped =
+    halfBuilt === null ? '' : `; ${halfBuiltName(halfBuilt)} is dropped, the move made again`;
+  return `The cache disk is full: going on from move ${n(move)} keeping only the newest moves${relaxed ? ', as the relaxed puzzle' : ''}${dropped} (Settings ▸ Solver ▸ When the disk fills)`;
+}
+
+/**
+ * A Cache Disk Full answer at the stop's note that could not carry the
+ * solve on, a solve call being under way meanwhile (a close's pauses):
+ * what was done all the same, and that Continue goes on (Audit D's M10).
+ */
+export function notCarriedOnFlash(k: 'freeDisk' | 'dropHalfBuilt' | 'offload'): string {
+  const done =
+    k === 'dropHalfBuilt'
+      ? 'The half-built move is dropped, but the solve stays paused'
+      : k === 'offload'
+        ? 'Keep Going (Slower) is set, but the solve stays paused'
+        : 'The solve stays paused, not switched';
+  return `${done}: another solve call was under way. Press Continue to go on.`;
+}
+
 /** The half-built move's room, where Continue stopped before it and it does not fit: the drop is offered then. */
 function dropOffered(o: SwitchOffer): HalfBuiltAdvice | null {
   const h = o.halfBuilt ?? null;

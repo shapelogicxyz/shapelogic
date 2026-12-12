@@ -499,6 +499,10 @@ export function isCacheLink(v: unknown): v is CacheLink {
 /** The answer to deleting a cache item: the items now there, or why not. */
 export type CacheDeleteResult = { ok: true; items: CacheItem[] } | { ok: false; error: string };
 
+/** The answer to Drop Half-Built Move: the items now there and what the engine freed (sliding.dropHalfBuilt's freedBytes), or why not. */
+export type CacheDropResult =
+  { ok: true; items: CacheItem[]; freedBytes: number } | { ok: false; error: string };
+
 /**
  * Why a save backup was kept (main/save-backups.ts): File ▸ Save, Save As,
  * the cleanup save on open, or the file as it was before a save wrote over
@@ -1126,7 +1130,7 @@ export interface AppChannels {
   'sl:cache-drop-half-built': {
     kind: 'invoke';
     args: [id: string];
-    result: CacheDeleteResult | null;
+    result: CacheDropResult | null;
   };
   'sl:cache-show': { kind: 'send'; args: [window: number, problem: string] };
   'sl:cache-request': { kind: 'event'; args: [request: CacheRequest] };
@@ -1400,10 +1404,10 @@ export interface SlApp {
   /**
    * Drop Half-Built Move: the paused search's half-built moves dropped
    * (sliding.dropHalfBuilt, asked of this window's engine), the search
-   * kept, then the items listed again; refused while a solve of it runs
-   * ("Pause the solve first").
+   * kept, then the items listed again with what the engine freed; refused
+   * while a solve of it runs ("Pause the solve first").
    */
-  dropHalfBuiltCacheItem(id: string): Promise<CacheDeleteResult>;
+  dropHalfBuiltCacheItem(id: string): Promise<CacheDropResult>;
   /** These search folders belong to this puzzle and problem: the cache manager names them so. */
   linkCacheFolders(link: CacheLink): void;
   /** The window's runs of sliding and stacking problems under way, all of them (none: an empty list). */

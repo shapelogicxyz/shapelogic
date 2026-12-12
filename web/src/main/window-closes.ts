@@ -33,10 +33,17 @@
 // once its runs have ended (or are dropped, or hang). A page that does not
 // take it within CLOSE_TAKEN_MS, a crashed one and one loaded again
 // meanwhile are closed at once (their engines pause their solves as they
-// end, held while they tell work: engine-host.ts, engine-stops.ts). The
-// app quits once the last window has closed; nothing gives a shutdown up.
+// end, held while they tell work: engine-host.ts, engine-stops.ts). One
+// that took it is waited for while its engine tells work, and its window
+// closed here all the same once that engine has told none for
+// STOP_QUIET_MS and the taken time (the page's own guard, the same 15 s of
+// silence, comes first: Audit D's S2, a call its engine never answers). A
+// window cannot open once a shutdown has begun (main/index.ts refuses it;
+// one added anyway closes without its page). The app quits once the last
+// window has closed; nothing gives a shutdown up.
 
 import { CLOSE_TAKEN_MS } from './renderer-watch.ts';
+import { HeldDeadline, STOP_QUIET_MS } from './stop-progress.ts';
 
 /** What the closes need of a window. */
 export interface ClosableWindow {
@@ -53,6 +60,8 @@ export interface ClosableWindow {
   close(): void;
   /** Whether it is gone. */
   destroyed(): boolean;
+  /** When its engine's runs last told work (EngineHost.lastWorkAt; a Date.now() time), null before any did. */
+  lastWorkAt?(): number | null;
 }
 
 /** A window's close as it stands. */
@@ -64,6 +73,8 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   /** Its page's close waits for the end of a move. */
   waits: boolean;
+  /** Its page took a shutdown: the window is closed here once its engine has told no work for a while. */
+  held: HeldDeadline | null;
 }
 
 /** What the closes need of the app. */
@@ -92,9 +103,13 @@ export class WindowCloses<K> {
     this.takenMs = app.takenMs ?? CLOSE_TAKEN_MS;
   }
 
-  /** A window opened. */
+  /**
+   * A window opened. Once a shutdown has begun none should (main/index.ts
+   * refuses it): one added anyway closes without its page, which nothing
+   * told of the shutdown.
+   */
   add(id: K, w: ClosableWindow): void {
-    this.entries.set(id, { w, allowed: false, timer: null, waits: false });
+    this.entries.set(id, { w, allowed: this.down, timer: null, waits: false, held: null });
   }
 
   /**
@@ -129,6 +144,7 @@ export class WindowCloses<K> {
     const e = this.entries.get(id);
     if (e !== undefined) {
       this.stopTimer(e);
+      this.holdDown(e);
     }
   }
 
@@ -143,6 +159,7 @@ export class WindowCloses<K> {
       return;
     }
     this.stopTimer(e);
+    this.holdDown(e);
     e.waits = true;
     if (this.quitting) {
       this.next();
@@ -194,6 +211,7 @@ export class WindowCloses<K> {
     const e = this.entries.get(id);
     if (e !== undefined) {
       this.stopTimer(e);
+      e.held?.cancel();
       this.entries.delete(id);
     }
     if (this.quitting) {
@@ -263,7 +281,9 @@ export class WindowCloses<K> {
    * (`ask` with `shutdown`), each closing its window once its solves have
    * paused (those waiting for their moves too: Close Now); one that does
    * not take it within the taken time closes at once, as does a crashed
-   * one; then the app quits. Once only: a second call does nothing.
+   * one, and one that took it once its engine has told no work for
+   * STOP_QUIET_MS and the taken time (`holdDown`); then the app quits.
+   * Once only: a second call does nothing.
    */
   shutdown(): void {
     if (this.down) {
@@ -342,9 +362,31 @@ export class WindowCloses<K> {
     return e === undefined || e.allowed || e.w.destroyed();
   }
 
+  // A page that took a shutdown: its window waited for while its engine
+  // tells work, then closed without it (the page's own guard gives up
+  // after the same silence, so this comes only when the page cannot: a
+  // call it awaits that its engine never answers). Armed once.
+  private holdDown(e: Entry): void {
+    if (!this.down || e.allowed || e.held !== null) {
+      return;
+    }
+    const quiet = STOP_QUIET_MS + this.takenMs;
+    e.held = new HeldDeadline(
+      quiet,
+      () => e.w.lastWorkAt?.() ?? null,
+      () => {
+        e.held = null;
+        this.let(e);
+      },
+      quiet,
+    );
+  }
+
   // A close let through: the window closes without its page.
   private let(e: Entry): void {
     this.stopTimer(e);
+    e.held?.cancel();
+    e.held = null;
     e.allowed = true;
     e.waits = false;
     if (!e.w.destroyed()) {

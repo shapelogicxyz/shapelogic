@@ -8,7 +8,10 @@
 // none of the paused search ask "Saved Search Found" (resumeAdvice's found):
 // Continue as <Type> sets the boxes and carries it on as it was made, Start
 // Over answers so, Cancel leaves it; and Solve on a problem that is not
-// paused tells the saved searches it would throw away. (In tests/unit/dom:
+// paused tells the saved searches it would throw away. Audit D's M10: the
+// relaxed switch question names the board's own search's half-built move,
+// a switch made by itself says it drops it, and an answer at the stop's
+// note that cannot carry the solve on says so. (In tests/unit/dom:
 // it imports renderer code that names the DOM's types, so tsconfig.e2e.json
 // checks it, not tsconfig.node.json.)
 
@@ -23,6 +26,8 @@ import type { SearchOptions } from '../../../src/renderer/solver/settings.ts';
 
 const asked: string[] = [];
 const flashed: string[] = [];
+/** The words each question was asked with, by its id. */
+const texts: Record<string, string> = {};
 /** The extras each question was asked with, by its id. */
 const extras: Record<string, unknown> = {};
 /** The buttons each question was asked with, by its id. */
@@ -37,8 +42,9 @@ const shown: Record<string, Shown[]> = {};
 let answers: Record<string, string | null> = {};
 
 vi.mock('../../../src/renderer/shell/dialog.ts', () => ({
-  askChoice: (id: string, _title: string, _text: string, buttons: Shown[], x: unknown) => {
+  askChoice: (id: string, _title: string, text: string, buttons: Shown[], x: unknown) => {
     asked.push(id);
+    texts[id] = text;
     shown[id] = buttons;
     extras[id] = x;
     return Promise.resolve(answers[id] ?? null);
@@ -61,6 +67,7 @@ vi.mock('../../../src/renderer/shell/settings.ts', () => ({
 }));
 
 const { RunQuestions } = await import('../../../src/renderer/solver/run-questions.ts');
+const { prefs } = await import('../../../src/renderer/shell/prefs.ts');
 type Host = ConstructorParameters<typeof RunQuestions>[0];
 
 const room: SlideFreeDisk = {
@@ -452,5 +459,126 @@ describe('Saved Search Found at Solve', () => {
     answers = { dropSaved: 'startOver' };
     const { host: h } = host(null, advice({}), null, { ...DEFAULT_SLIDING }, [folder]);
     expect(await new RunQuestions(h).askDropSaved([folder])).toBe(true);
+  });
+});
+
+describe('the half-built move in the switch questions (Audit D’s M10)', () => {
+  type HalfBuilt = NonNullable<ResumeAdvice['halfBuilt']>;
+  const half = (move: number, room: HalfBuilt['room'] = null): HalfBuilt => ({
+    folder: `/cache/sliding/slide-${String(move)}`,
+    move,
+    end: 'start',
+    bytes: 23e9,
+    passes: 1,
+    passesDone: 0,
+    blockKeys: 5,
+    levelKeys: 10,
+    share: 0.5,
+    workMs: null,
+    room,
+  });
+  const noRoom = {
+    fits: false,
+    byLimit: false,
+    dropMakesRoom: true,
+    needBytes: 40e9,
+    freeBytes: 30e9,
+  };
+
+  afterEach(() => {
+    prefs.slideWhenFull = 'Ask';
+  });
+
+  /** The host, with what an answer at the stop's note does: a call under way or not, the carry-ons made, the drops. */
+  function noteHost(
+    resume: (options: SolveOptions) => ResumeAdvice,
+    calling: boolean,
+  ): { host: Host; carried: string[]; dropped: string[] } {
+    const base = host(null, resume).host as unknown as Record<string, unknown>;
+    const carried: string[] = [];
+    const dropped: string[] = [];
+    const engine = (base.store as { engine: { call: (m: string, p: unknown) => Promise<unknown> } })
+      .engine;
+    const call = (method: string, params: { folder?: string }): Promise<unknown> => {
+      if (method === 'sliding.dropHalfBuilt') {
+        dropped.push(params.folder ?? '');
+        return Promise.resolve({ dropped: true, freedBytes: 23e9 });
+      }
+      return engine.call(method, params);
+    };
+    const h = {
+      ...base,
+      store: { generation: 1, engine: { call } },
+      calling: () => calling,
+      carryOn: (p: string) => {
+        carried.push(`carryOn ${p}`);
+        return Promise.resolve();
+      },
+      carryOnWith: (p: string) => {
+        carried.push(`carryOnWith ${p}`);
+        return Promise.resolve();
+      },
+      optionsOf: () => ticked,
+    } as unknown as Host;
+    return { host: h, carried, dropped };
+  }
+
+  it('names the board’s own search’s half-built move in the relaxed switch question, not the ticked box’s', async () => {
+    answers = { switchRelaxed: null };
+    // the ticked box's advice finds a search of its own with a move 55
+    // half-built; the box off finds the board's own, the paused one, with 179
+    const { host: h } = host(null, (o) =>
+      o.sliding?.relaxed === true && o.sliding.freeDisk !== true
+        ? advice({ halfBuilt: half(55) })
+        : advice({ halfBuilt: half(179) }),
+    );
+    expect(await new RunQuestions(h).askContinue('P1', ticked)).toBeNull();
+    expect(asked).toEqual(['switchRelaxed']);
+    expect(texts.switchRelaxed).toContain('The pause kept move 179’s work so far');
+    expect(texts.switchRelaxed).not.toContain('move 55');
+  });
+
+  it('names it in the relaxed switch question of a search keeping its newest moves', async () => {
+    answers = { switchRelaxed: null };
+    const { host: h } = host(null, advice({ savedAs: 'window', halfBuilt: half(179) }));
+    await new RunQuestions(h).askContinue('P1', ticked);
+    expect(texts.switchRelaxed).toContain(
+      'The pause kept move 179’s work so far (23.0 GB): Continue goes on with it, while a switch drops it',
+    );
+  });
+
+  it('says a switch made by itself at the stop’s note drops the half-built move', async () => {
+    prefs.slideWhenFull = 'Switch by itself';
+    const { host: h, carried } = noteHost(() => advice({ halfBuilt: half(140) }), false);
+    expect(await new RunQuestions(h).offerSwitch('P1', null, diskStop, 140, 'note', ticked)).toBe(
+      true,
+    );
+    expect(asked).toEqual([]);
+    expect(flashed).toEqual([
+      'The cache disk is full: going on from move 140 keeping only the newest moves; move 140’s work so far (23.0 GB) is dropped, the move made again (Settings ▸ Solver ▸ When the disk fills)',
+    ]);
+    expect(carried).toEqual(['carryOnWith P1']);
+  });
+
+  it('says so when Drop the Half-Built Move and Continue cannot carry the solve on, a call being under way', async () => {
+    answers = { diskFull: 'dropHalfBuilt' };
+    const busy = noteHost(() => advice({ halfBuilt: half(140, noRoom) }), true);
+    expect(
+      await new RunQuestions(busy.host).offerSwitch('P1', null, diskStop, 140, 'note', ticked),
+    ).toBe(true);
+    expect(busy.dropped).toEqual(['/cache/sliding/slide-140']);
+    expect(busy.carried).toEqual([]);
+    expect(flashed).toEqual([
+      'The half-built move is dropped, but the solve stays paused: another solve call was under way. Press Continue to go on.',
+    ]);
+    // with none under way: dropped and carried on, nothing flashed
+    flashed.length = 0;
+    const idle = noteHost(() => advice({ halfBuilt: half(140, noRoom) }), false);
+    await new RunQuestions(idle.host).offerSwitch('P1', null, diskStop, 140, 'note', ticked);
+    expect([idle.dropped, idle.carried, flashed]).toEqual([
+      ['/cache/sliding/slide-140'],
+      ['carryOn P1'],
+      [],
+    ]);
   });
 });

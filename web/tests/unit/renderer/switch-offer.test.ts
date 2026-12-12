@@ -14,10 +14,12 @@ import type { SlideFreeDisk } from '../../../src/engine/api.generated.ts';
 import type { SlideDiskStop } from '../../../src/renderer/solver/offload-offer.ts';
 import {
   nextFits,
+  notCarriedOnFlash,
   relaxedOffer,
   switchButtons,
   switchByItself,
   switchDefault,
+  switchedFlash,
   switchText,
   switchTitle,
 } from '../../../src/renderer/solver/switch-offer.ts';
@@ -435,6 +437,24 @@ describe('the half-built move at Continue (SLIDE-PAUSE-KEEP-WORK-PLAN D.8)', () 
     // the work's time not known (a file saved by an earlier version)
     expect(switchText(atContinue({ ...half(null), workMs: null }))).toContain(
       'The pause kept move 179’s work so far (23.0 GB)',
+    );
+  });
+
+  it('says so when a switch made by itself drops it, and when an answer could not carry the solve on (Audit D’s M10)', () => {
+    expect(switchedFlash(140, false, null)).toBe(
+      'The cache disk is full: going on from move 140 keeping only the newest moves (Settings ▸ Solver ▸ When the disk fills)',
+    );
+    expect(switchedFlash(140, true, half(null))).toBe(
+      'The cache disk is full: going on from move 140 keeping only the newest moves, as the relaxed puzzle; move 179’s work so far (1 h 10 min, 23.0 GB) is dropped, the move made again (Settings ▸ Solver ▸ When the disk fills)',
+    );
+    expect(notCarriedOnFlash('dropHalfBuilt')).toBe(
+      'The half-built move is dropped, but the solve stays paused: another solve call was under way. Press Continue to go on.',
+    );
+    expect(notCarriedOnFlash('freeDisk')).toBe(
+      'The solve stays paused, not switched: another solve call was under way. Press Continue to go on.',
+    );
+    expect(notCarriedOnFlash('offload')).toMatch(
+      /^Keep Going \(Slower\) is set, but the solve stays paused: /,
     );
   });
 });

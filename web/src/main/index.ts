@@ -24,8 +24,9 @@
 // waits for its move closes itself, the quit going on meanwhile), a Cancel
 // stops the quit, and the app quits once the last has closed. An OS
 // shutdown or logout asks nothing: each window pauses its solves, as
-// Close Now does, and closes once they have ended (`shutdownNow`). One
-// app runs at a time for a data directory: a second
+// Close Now does, and closes once they have ended (`shutdownNow`) or its
+// engine has told no work for a while; no window opens once it has begun.
+// One app runs at a time for a data directory: a second
 // start hands its files to the first, and one without files (Shift-click
 // on the taskbar, the launcher again) opens a new window in it.
 //
@@ -849,6 +850,13 @@ async function copyDiagnosticsFromMenu(): Promise<void> {
 }
 
 function createWindow(first?: AppCommand): void {
+  if (closes.shuttingDown) {
+    // the system shuts down: a window opened now (a file opened from the
+    // Finder, a second start) would hold the shutdown and the quit, its
+    // page told nothing of it (window-closes.ts; Audit D's S3)
+    appLog.info('app', 'Window Refused', 'the system shuts down: no window opens now');
+    return;
+  }
   const bounds = store.bounds;
   const icon = join(WEB_DIR, 'packaging', 'icon.png');
   const width = bounds?.width ?? 1280;
@@ -896,6 +904,8 @@ function createWindow(first?: AppCommand): void {
       }
     },
     destroyed: () => win.isDestroyed(),
+    // (an OS shutdown's window is waited for while its engine tells work)
+    lastWorkAt: () => hosts.get(id)?.lastWorkAt() ?? null,
   });
   // Windows: the session is about to end (a shutdown, a restart, a
   // logoff): no question. With a sliding or stacking search running, or an
@@ -1542,7 +1552,8 @@ void app.whenReady().then(async () => {
     halfBuilt: async (window, folder) => {
       const host = hosts.get(window);
       if (host?.status.state !== 'running') {
-        return null;
+        // not known: asked again at the next listing (cache-runs.ts)
+        throw new Error('The engine of this window is not running.');
       }
       const { halfBuilt } = await host.call('sliding.halfBuilt', { folder });
       return halfBuilt === null
@@ -1554,7 +1565,7 @@ void app.whenReady().then(async () => {
       if (host?.status.state !== 'running') {
         throw new Error('The engine of this window is not running.');
       }
-      await host.call('sliding.dropHalfBuilt', { folder });
+      return (await host.call('sliding.dropHalfBuilt', { folder })).freedBytes;
     },
     contents: (window) => {
       const c = windows.get(window)?.win.webContents;

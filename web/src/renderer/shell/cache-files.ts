@@ -49,6 +49,7 @@ import {
   detailParts,
   detailTitle,
   dropHalfQuestion,
+  droppedHalfFlash,
   endedNote,
   followSelection,
   heldOf,
@@ -542,8 +543,7 @@ class CacheFilesView {
       cacheDeleted();
       if (r.ok) {
         this.show(r.items);
-        const bytes = (item.halfBuilt ?? []).reduce((a, h) => a + h.bytes, 0);
-        flash(`Half-built move dropped: ${item.title} (${sizeText(bytes)} freed)`, 5000);
+        flash(droppedHalfFlash(item.title, r.freedBytes), 5000);
       } else {
         this.error(r.error);
       }

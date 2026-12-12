@@ -13,8 +13,10 @@
 // The time left is each run's flush and save left at their rates (the
 // engine's slideStop: the bytes written of the bytes to write), the first
 // estimates FLUSH_BYTES_PER_S and SAVE_BYTES_PER_S until a run's own rate
-// is measured; the longest of the runs, counted down between two
-// progresses. A wait in which no run tells work (engine/work-mark.ts) for
+// is measured; the longest of the runs, reckoned again only when a run
+// tells work and counted down between (the dialog reads the runs every
+// tick, and a progress told again unchanged does not hold the countdown:
+// Audit D's M6). A wait in which no run tells work (engine/work-mark.ts) for
 // SAVING_HANG_MS is hung: the window closes all the same (the main
 // process's own guard, main/stop-progress.ts, ends such an engine). DOM-free,
 // for the unit tests; solver/saving-dialog.ts shows it.
@@ -58,11 +60,16 @@ interface Since {
 
 /** What is known of a run's writing. */
 interface RunWriting {
+  /** Its work mark at the last update. */
   mark: string;
+  /** What its time left was last reckoned from (the work mark and the totals to write). */
+  reckoned: string;
   flushFrom: Since | null;
   saveFrom: Since | null;
   flushRate: number | null;
   saveRate: number | null;
+  /** Its time left as last reckoned, and when (counted down from then); null where nothing tells it. */
+  left: { ms: number; at: number } | null;
 }
 
 /** The rate (bytes a second) from `from` to `bytes` now, once long enough; null before. */
@@ -93,15 +100,17 @@ export function stopLeftMs(
 }
 
 /**
- * The runs' writing, from their progress as it comes (`update`): the time
- * left, counted down between two (`leftMs`), whether the dialog shows,
- * whether the wait is hung, and the moves whose work is written.
+ * The runs' writing, from their progress as it comes (`update`, as often
+ * as the caller likes): the time left, reckoned when a run tells work and
+ * counted down between (`leftMs`), whether the dialog shows, whether the
+ * wait is hung, and the moves whose work is written.
  */
 export class SavingWatch {
   private readonly started: number;
   private lastWorkAt: number;
   private readonly runs = new Map<string, RunWriting>();
-  private estimate: { leftMs: number; at: number } | null = null;
+  /** The runs of the last update that told a progress. */
+  private current: RunWriting[] = [];
   private moves_: number[] = [];
   private count = 0;
 
@@ -115,25 +124,40 @@ export class SavingWatch {
   update(runs: readonly SavingRun[], now: number): void {
     this.count = runs.length;
     const moves = new Set<number>();
-    let longest: number | null = null;
+    const current: RunWriting[] = [];
     for (const r of runs) {
       const p = r.progress;
       if (p === null) {
         continue;
       }
       const mark = workMark(p);
+      const stop = p.slideStop;
+      const reckoned = JSON.stringify([mark, stop?.totalBytes, stop?.flushTotalBytes]);
       let w = this.runs.get(r.problem);
       if (w === undefined) {
-        w = { mark, flushFrom: null, saveFrom: null, flushRate: null, saveRate: null };
+        w = {
+          mark,
+          reckoned: '',
+          flushFrom: null,
+          saveFrom: null,
+          flushRate: null,
+          saveRate: null,
+          left: null,
+        };
         this.runs.set(r.problem, w);
       } else if (w.mark !== mark) {
         w.mark = mark;
         this.lastWorkAt = now;
       }
-      const stop = p.slideStop;
+      current.push(w);
       if (stop?.move != null) {
         moves.add(stop.move);
       }
+      if (w.reckoned === reckoned) {
+        // nothing new told: its time left counts down from the last reckoning
+        continue;
+      }
+      w.reckoned = reckoned;
       if (stop?.flushing === true) {
         w.flushFrom ??= { bytes: stop.flushDoneBytes, at: now };
         w.flushRate = rateSince(w.flushFrom, stop.flushDoneBytes, now) ?? w.flushRate;
@@ -147,26 +171,29 @@ export class SavingWatch {
         w.flushRate ?? FLUSH_BYTES_PER_S,
         w.saveRate ?? SAVE_BYTES_PER_S,
       );
-      if (left !== null && (longest === null || left > longest)) {
-        longest = left;
+      w.left = left === null ? null : { ms: left, at: now };
+    }
+    this.current = current;
+    this.moves_ = [...moves].sort((a, b) => a - b);
+  }
+
+  /** The time left at `now`: the longest run's, counted down since it was reckoned (0 once it has run out); null when not known. */
+  leftMs(now: number): number | null {
+    let longest: number | null = null;
+    for (const w of this.current) {
+      if (w.left !== null) {
+        const ms = Math.max(0, w.left.ms - (now - w.left.at));
+        longest = longest === null ? ms : Math.max(longest, ms);
       }
     }
-    this.moves_ = [...moves].sort((a, b) => a - b);
-    this.estimate = longest === null ? null : { leftMs: longest, at: now };
+    return longest;
   }
 
-  /** The time left at `now`, counted down since the last estimate (0 once it has run out); null when not known. */
-  leftMs(now: number): number | null {
-    return this.estimate === null
-      ? null
-      : Math.max(0, this.estimate.leftMs - (now - this.estimate.at));
-  }
-
-  /** Whether the dialog shows at `now`: the writing will take more than SAVING_SHOW_MS, or has taken that long. */
+  /** Whether the dialog shows at `now`: the writing will take more than SAVING_SHOW_MS by a run's last reckoning, or has taken that long. */
   shows(now: number): boolean {
     return (
       now - this.started >= SAVING_SHOW_MS ||
-      (this.estimate !== null && this.estimate.leftMs > SAVING_SHOW_MS)
+      this.current.some((w) => w.left !== null && w.left.ms > SAVING_SHOW_MS)
     );
   }
 

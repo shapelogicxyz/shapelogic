@@ -36,6 +36,7 @@ import { resolve } from 'node:path';
 import type {
   CacheAbortOutcome,
   CacheDeleteResult,
+  CacheDropResult,
   CacheHalfBuilt,
   CacheItem,
   CacheItemRun,
@@ -634,7 +635,9 @@ const isSearchFolder = (folder: string): boolean => fileName(folder).startsWith(
  * engine (sliding.halfBuilt, `ask`: the app never reads partial.bin), and
  * kept by folder while the item's size and last write are as they were,
  * so the update every few seconds asks again only what changed. A folder
- * the engine does not answer for is taken to have none.
+ * the engine does not answer for (the ask fails: no engine running, a
+ * window closing mid-call) shows none and is not kept: the next update
+ * asks again (Audit D's M5).
  */
 export class HalfBuiltCache {
   private kept = new Map<string, { stamp: string; h: CacheHalfBuilt | null }>();
@@ -662,14 +665,17 @@ export class HalfBuiltCache {
         for (const folder of i.folders.filter(isSearchFolder)) {
           const key = resolve(folder);
           const was = this.kept.get(key);
-          let h: CacheHalfBuilt | null;
+          let h: CacheHalfBuilt | null | undefined;
           if (was?.stamp === stamp) {
             h = was.h;
           } else {
-            h = await ask(folder).catch(() => null);
+            // (undefined: not known, asked again next time)
+            h = await ask(folder).catch(() => undefined);
           }
-          next.set(key, { stamp, h });
-          if (h !== null) {
+          if (h !== undefined) {
+            next.set(key, { stamp, h });
+          }
+          if (h != null) {
             found.push(h);
           }
         }
@@ -684,8 +690,8 @@ export class HalfBuiltCache {
 /** What Drop Half-Built Move needs: the items listed, a folder's move dropped by an engine, the items listed again with those folders walked again. */
 export interface DropHalfBuilt {
   list(): Promise<CacheItem[]>;
-  /** sliding.dropHalfBuilt of a folder (its errors thrown, an EngineError's errc kept). */
-  drop(folder: string): Promise<void>;
+  /** sliding.dropHalfBuilt of a folder: what it freed (its errors thrown, an EngineError's errc kept). */
+  drop(folder: string): Promise<number>;
   relist(folders: readonly string[]): Promise<CacheItem[]>;
 }
 
@@ -695,11 +701,13 @@ export const PAUSE_FIRST = 'Pause the solve first: its search is running.';
 /**
  * Drop Half-Built Move of an item: each of its folders' half-built moves
  * dropped by an engine (sliding.dropHalfBuilt), the search kept, then the
- * items listed again. Refused for an item a running solve uses or holds,
- * and where the engine refuses it (invalid_state: a solve of that problem
- * runs, in any window or engine): "Pause the solve first".
+ * items listed again, with what the engine freed (not the listed row's
+ * bytes, which may be stale: Audit D's M10). Refused for an item a running
+ * solve uses or holds, and where the engine refuses it (invalid_state: a
+ * solve of that problem runs, in any window or engine): "Pause the solve
+ * first".
  */
-export async function dropHalfBuilt(id: string, h: DropHalfBuilt): Promise<CacheDeleteResult> {
+export async function dropHalfBuilt(id: string, h: DropHalfBuilt): Promise<CacheDropResult> {
   const item = (await h.list()).find((i) => i.id === id);
   if (item === undefined) {
     return { ok: false, error: GONE };
@@ -708,9 +716,10 @@ export async function dropHalfBuilt(id: string, h: DropHalfBuilt): Promise<Cache
     return { ok: false, error: PAUSE_FIRST };
   }
   const folders = (item.halfBuilt ?? []).map((x) => x.folder);
+  let freedBytes = 0;
   for (const folder of folders) {
     try {
-      await h.drop(folder);
+      freedBytes += await h.drop(folder);
     } catch (e) {
       const errc = (e as { errc?: unknown }).errc;
       return {
@@ -719,5 +728,5 @@ export async function dropHalfBuilt(id: string, h: DropHalfBuilt): Promise<Cache
       };
     }
   }
-  return { ok: true, items: await h.relist(folders) };
+  return { ok: true, items: await h.relist(folders), freedBytes };
 }

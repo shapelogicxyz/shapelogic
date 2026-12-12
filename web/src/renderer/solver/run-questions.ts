@@ -52,9 +52,11 @@ import type { SearchType } from './search-type.ts';
 import { freeDiskOptions, withRelaxed, withStorage } from './settings.ts';
 import type { Family, SearchOptions } from './settings.ts';
 import {
+  notCarriedOnFlash,
   relaxedOffer,
   switchButtons,
   switchByItself,
+  switchedFlash,
   switchText,
   switchTitle,
 } from './switch-offer.ts';
@@ -247,10 +249,7 @@ export class RunQuestions {
       const text = `${note === null ? '' : `${note}\n\n`}${switchText(offer)}`;
       k = await askChoice('diskFull', switchTitle(offer), text, switchButtons(offer));
     } else {
-      flash(
-        `The cache disk is full: going on from move ${move.toLocaleString('en-US')} keeping only the newest moves${k === 'freeDiskRelaxed' ? ', as the relaxed puzzle' : ''} (Settings ▸ Solver ▸ When the disk fills)`,
-        6000,
-      );
+      flash(switchedFlash(move, k === 'freeDiskRelaxed', halfBuilt), 6000);
     }
     if (gen !== this.host.store.generation) {
       return null;
@@ -267,7 +266,9 @@ export class RunQuestions {
       if (at === 'continue') {
         return o;
       }
-      if (!this.host.calling()) {
+      if (this.host.calling()) {
+        flash(notCarriedOnFlash('freeDisk'), 8000);
+      } else {
         await this.host.carryOnWith(problem, o);
       }
       return true;
@@ -285,7 +286,10 @@ export class RunQuestions {
       if (at === 'continue') {
         return 'asIs';
       }
-      if (!this.host.calling()) {
+      if (this.host.calling()) {
+        // (the move is dropped all the same, as asked)
+        flash(notCarriedOnFlash('dropHalfBuilt'), 8000);
+      } else {
         await this.host.carryOn(problem);
       }
       return true;
@@ -302,8 +306,12 @@ export class RunQuestions {
       reportError(e, 'The setting was not taken');
       return null;
     }
-    if (at === 'note' && !this.host.calling()) {
-      await this.host.carryOn(problem);
+    if (at === 'note') {
+      if (this.host.calling()) {
+        flash(notCarriedOnFlash('offload'), 8000);
+      } else {
+        await this.host.carryOn(problem);
+      }
     }
     return true;
   }
@@ -485,9 +493,11 @@ export class RunQuestions {
         if (own?.savedAs === 'full' && own.fromStartAlone) {
           o = withStorage(withRelaxed(options, false), 'full');
         } else if (own?.savedAs === 'full') {
+          // (the half-built move of that search, the board's own: its
+          // advice with the box off, not the ticked box's)
           const r = asked
             ? await this.asItWas(problem, options, 'full')
-            : await this.askRelaxed(problem, options, 'full', move, advise, advice.halfBuilt);
+            : await this.askRelaxed(problem, options, 'full', move, advise, own.halfBuilt);
           if (r === null) {
             return null;
           }

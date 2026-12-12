@@ -120,6 +120,10 @@ original GUI decides (section 7).
   the Move?** (`#moveEndClose`; "Quit …", "Close the Puzzle …"), worded and
   defaulted as Pause's (section 8.3), one line a solve: **Cancel**, **Close
   Now** (danger), **Close at End of Move** (Quit Now, Quit at End of Move).
+  With several such solves its text and Close Now's tip say what Now does
+  to each move: work thrown away and done again, a visited wait's merge
+  done again (its expansion kept), or "move 179 of Board 1 (23.0 GB)"
+  saved for Continue.
   Otherwise the short form **A Solve Is Running** (**Solves Are Running**),
   a line a solve saying what closing does to it (an assembly solve "pauses
   it where it stands" and is kept only by a save, which the text asks for; a
@@ -180,12 +184,21 @@ original GUI decides (section 7).
     "Drop This Move" where a Save follows; "Close Now" once nothing of a
     move is left to drop). Drop tells each run still stopping
     `solve.pause {dropMove: true}`: the engine keeps nothing of the move
-    and saves the search at its last whole move, and the window goes at
-    once. The dialog closes itself, and the window with it, when the runs
-    have ended; with no work told for 15 s the window goes all the same.
+    and saves the search at its last whole move, and the window goes once
+    those calls are answered (2 s at most). The dialog closes itself, and
+    the window with it, when the runs have ended; with no work told for
+    15 s, counted from before the pauses answer, the window goes all the
+    same (a close's Save is given up instead: "The solves did not stop:
+    nothing was heard of them for 15 seconds"). A second close meanwhile
+    joins the dialog, worded for the stronger (a quit over a close over
+    closing the puzzle for another), each going on as it asked.
     While it shows, a quit goes on to the next window, and the main
     process holds an engine still writing for 15 s past its last progress
-    (its 10 s grace and the quit's 15 s cap).
+    (its 10 s grace and the quit's 15 s cap). At a shutdown a window
+    whose page took it is closed by the main process 15 s (plus the 4 s
+    a page has to take a close) after its engine last told work, so a
+    page waiting on an engine that hangs never holds the shutdown; no
+    window opens once a shutdown has begun.
   - **Closing the puzzle for another** (New, Open, Open Recent, a drop,
     Import; D.8) goes the same way: the runs are paused first, the
     Saving dialog in a close's words while their work is written ("Drop
@@ -969,11 +982,19 @@ where the problem's counts are.
   gains **Drop the Half-Built Move (23.0 GB) and Continue**, the default
   when dropping it makes the room (`dropMakesRoom`): `sliding.dropHalfBuilt`,
   then Continue. The switch questions (Continue as Relaxed, Use Less Disk)
-  say that the switch drops the half-built move, with its size and work.
+  say that the switch drops the half-built move, with its size and work,
+  and so does the flash of a switch made by itself ("…; move 179’s work so
+  far (2 h 10 min, 23.0 GB) is dropped, the move made again"). Where a solve call
+  under way keeps the answer at the note (Drop the Half-Built Move and
+  Continue, Free Disk and Continue, the offload) from carrying the solve
+  on, a flash says so ("…: another solve call was under way. Press
+  Continue to go on.").
   In View ▸ Manage Cache and Autosave Files a paused search's row has,
   under its size, **Half-built move** "Move 179’s work so far, kept by its
   pause: 23 GB of it" and **Drop Half-Built Move** (asks
-  `#cacheDropHalf`, Cancel the default; the flash says what was freed).
+  `#cacheDropHalf`, Cancel the default; the flash says what was freed, or
+  "No half-built move was left to drop"). A failed ask is asked again at
+  the next listing.
   The main process asks the engine (`sliding.halfBuilt`; the app never
   reads `partial.bin`); the line is never shown for a running search, and
   the drop is refused while it runs ("Pause the solve first").

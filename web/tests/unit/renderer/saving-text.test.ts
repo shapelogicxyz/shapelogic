@@ -187,6 +187,53 @@ describe('the Saving dialog’s timer', () => {
     expect(w.moves).toEqual([]);
   });
 
+  it('counts down while the dialog reads the same progress on every tick, and reckons again only on work told (Audit D’s M6)', () => {
+    const w = new SavingWatch(0);
+    // a save of 750 MB at the first estimate, 75 MB a second: 10 s
+    const p = progress(stop({ saving: true, totalBytes: 750e6, move: 12 }));
+    for (let t = 0; t <= 4000; t += 250) {
+      // (saving-wait.ts reads every run's last progress on each tick)
+      w.update([{ problem: 'p1', progress: { ...p, elapsedMs: t } }], t);
+    }
+    expect(w.leftMs(4000)).toBeCloseTo(6000);
+    expect(savingLine(w.leftMs(4000))).toBe('About 0:06 left.');
+    // run out with nothing told since: "Taking longer than estimated."
+    w.update([{ problem: 'p1', progress: p }], 10_500);
+    expect(savingLine(w.leftMs(10_500))).toBe('Taking longer than estimated.');
+    // bytes told: reckoned again from them, at the run's own rate
+    // (100 MB in 11 s), and counted down from then
+    w.update(
+      [
+        {
+          problem: 'p1',
+          progress: progress(stop({ saving: true, doneBytes: 1e8, totalBytes: 750e6, move: 12 })),
+        },
+      ],
+      11_000,
+    );
+    const left = (650e6 / (1e8 / 11)) * 1000;
+    expect(w.leftMs(11_000)).toBeCloseTo(left);
+    expect(w.leftMs(12_000)).toBeCloseTo(left - 1000);
+    // the totals told later (the save's, once the flush has begun) reckon it again too
+    const flush = progress(stop({ flushing: true, flushTotalBytes: 0, move: 12 }), 5);
+    const v = new SavingWatch(0);
+    v.update([{ problem: 'p1', progress: flush }], 0);
+    expect(v.leftMs(0)).toBe(0);
+    v.update(
+      [
+        {
+          problem: 'p1',
+          progress: progress(
+            stop({ flushing: true, flushTotalBytes: 3e9, totalBytes: 75e6, move: 12 }),
+            5,
+          ),
+        },
+      ],
+      500,
+    );
+    expect(v.leftMs(500)).toBeCloseTo(4000);
+  });
+
   it('gives the wait up as hung once no run has told work for 15 s, its clock alone going on', () => {
     const w = new SavingWatch(0);
     const at = (done: number): SolveProgress =>

@@ -2241,6 +2241,39 @@ of its own), and the kept time of a pause whose flush failed in a pass
 taken up or a later pass, which still counts that run's time
 (`SolveSession::keepSlideCut`).
 
+*Audit D's app fixes (Opus 5.5, 2026-12-12).* S2: the Saving wait
+(`renderer/solver/saving-wait.ts`, out of the workspace) starts its hang
+guard as the pause calls are sent, not once they are answered, so a close
+or a shutdown whose engine never answers gives up after 15 s with no work
+told; the shutdown no longer awaits the waiting close's own pauses
+(`renderer/shell/close-pauses.ts`); and the main process closes a window
+whose page took the shutdown once its engine has told no work for 15 s
+plus the 4 s a page has to take a close (`WindowCloses.holdDown`, the
+host's `lastWorkAt`). No call of `client.ts` times out: some run long, a
+late reply would break the order, and the engine goes on anyway; the
+header says so. S3: no window opens once a shutdown has begun, and one
+added then is let close at once. M5: a failed half-built ask is asked
+again (`HalfBuiltCache`). M6: `SavingWatch` reckons a run again only when
+its work mark or totals change, and counts the time left down between.
+M7: `pauseAll` is re-entrant: a second close joins the wait under way (one
+dialog, in the strongest verb's words; each ends as it asked; its pauses
+added to what the first holds, `joinPauses`). M8: a close's Save giving up
+after 15 s of silence follows the rule; it is now counted from before the
+pauses answer, and the error says so. M10: the cache window's flash says
+the bytes the engine freed (`freedBytes`) or that none was left; the
+switch made by itself says it drops the half-built move; an answer at the
+note that a call under way keeps from carrying the solve on says so; the
+relaxed question names the board's own search's half-built move; several
+moves' Now text and tip say each move by what its pause keeps. Tests: the
+audit's cases 1 and 2 in `app.test.ts`; `saving-wait.test.ts`,
+`close-pauses.test.ts` and `dom/saving-dialog.test.ts` new; M26c to M26e
+and E5 to E9, E14 and E21 killed, with 33 mutations in all, every one
+killed (the scratch runner's table). Two specs found on the way:
+`solve-save.e2e.ts`'s Open during an assembly solve still expected no
+pause, which D.8 changed (it failed on the commit before these fixes too),
+and `files.e2e.ts`'s change list now allows the run's time, told only when
+the solve took a millisecond or more (a flake, about one run in six).
+
 ## Stage E: decision record, docs, guide
 
 **E.1 (Opus 5.5, medium).** A decision record for what was built (what a

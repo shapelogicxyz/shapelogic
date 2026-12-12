@@ -63,8 +63,8 @@ import type { View3D } from '../view3d/view.ts';
 import { problemChipStyle } from '../puzzle/counts.ts';
 import { Explorer } from '../explore/explorer.ts';
 import { Autosave } from './autosave.ts';
-import { CloseWait, pausedAtOnce } from './close-wait.ts';
-import type { CarryOn, CloseWaitRun } from './close-wait.ts';
+import { CloseWait, joinPauses, pausedAtOnce } from './close-wait.ts';
+import type { CarryOn, CloseWaitRun, HeldPauses } from './close-wait.ts';
 import { ABORT_KEPT_FLASH, abortKeeps, abortText, carriedFlash, freedFlash } from './carry-text.ts';
 import type { AbortKeeps } from './carry-text.ts';
 import { LivePreview } from './live-preview.ts';
@@ -83,15 +83,10 @@ import {
   pauseStep,
   pauseWaits,
 } from './move-end-text.ts';
-import type {
-  CloseVerb,
-  CutMove,
-  MoveEndChoice,
-  MoveEndSolve,
-  PauseWish,
-} from './move-end-text.ts';
-import { waitWhileSaving } from './saving-dialog.ts';
-import type { SavingEnd } from './saving-dialog.ts';
+import type { CutMove, MoveEndChoice, MoveEndSolve, PauseWish } from './move-end-text.ts';
+import { savingDialog } from './saving-dialog.ts';
+import { pauseEvery, SavingWait, SavingWaits } from './saving-wait.ts';
+import type { SavingAsk, SavingEnd } from './saving-wait.ts';
 import {
   CHANGE_CHOICE_DIALOG,
   changeChoiceButtons,
@@ -300,20 +295,18 @@ export class SolverWorkspace {
   /**
    * What the last close's Save paused at once (`pauseAll`), in this
    * document: its own runs, the moves it cut, and the switches of the long
-   * search's notice it held; carried on if the close is given up
+   * search's notice it held (with a second close's while the first's are
+   * written: `joinPauses`); carried on if the close is given up
    * (`closeGivenUp`: its Save failed), else gone with the window or the
    * document.
    */
-  private savePauses: {
-    generation: number;
-    mine: string[];
-    cut: CutMove[];
-    switches: Map<string, SwitchUnderWay>;
-  } | null = null;
+  private savePauses: HeldPauses<SwitchUnderWay> | null = null;
+  /** The `pauseAll` calls under way (a second joins the first's wait, and adds to what it holds). */
+  private pausingAll = 0;
   /** The last close that waited for the end of the move (`closeWait`), or null. */
   private closeLive: CloseWait | null = null;
-  /** A close's wait while its pauses write the work of their moves (the Saving dialog), while one runs: a second joins it. */
-  private savingWait: Promise<SavingEnd | 'gone'> | null = null;
+  /** A close's wait while its pauses write the work of their moves (the Saving dialog), one at a time in a document: a second joins it. */
+  private readonly savingWaits = new SavingWaits();
   /** The long search's notices due and not yet shown: the mark crossed, by problem. */
   private readonly longDue = new Map<string, number>();
   /** The problem whose long search's notice is being made or is open, or null. */
@@ -2515,21 +2508,20 @@ export class SolverWorkspace {
    * close given up carries it on again (`closeGivenUp`: Audit B's finding
    * 1). A refusal other than a run already ended is thrown.
    *
-   * With `saving` (a close's: Close Now, a quit that closes at once, an OS
-   * shutdown; SLIDE-PAUSE-KEEP-WORK-PLAN D.7) the wait for the runs' end
-   * shows the Saving dialog while their pauses write the work of their
-   * moves (saving-dialog.ts), and says how it ended: `ended`; `dropped`
-   * (Drop This Move and Quit Now where the window goes at once, `leaves`:
-   * the runs told to keep nothing of their moves, and not waited for);
-   * `hung` (no run told work for 15 s: not waited for either); `gone`
-   * (another document meanwhile: the engine died). `shown` is called when
-   * the dialog shows.
+   * For a close (Close Now, a quit that closes at once, an OS shutdown, a
+   * close's Save, New or Open; SLIDE-PAUSE-KEEP-WORK-PLAN D.7, D.8) the wait
+   * for the runs' end shows the Saving dialog while their pauses write the
+   * work of their moves (saving-wait.ts), and says how it ended: `ended`;
+   * `dropped` (Drop This Move and Quit Now where the close may go at once,
+   * `leaves`: the runs told to keep nothing of their moves, and not waited
+   * for); `hung` (no run told work for 15 s, counted from before the pause
+   * calls, so an engine that answers none of them does not hold the close:
+   * Audit D's S2); `gone` (another document meanwhile: the engine died).
+   * `shown` is called when the dialog shows. A second call while the first
+   * waits (a shutdown's or the window's beside New's) joins its wait and
+   * adds to what it holds (Audit D's M7).
    */
-  async pauseAll(saving?: {
-    verb: CloseVerb;
-    leaves: boolean;
-    shown?: () => void;
-  }): Promise<SavingEnd | 'gone'> {
+  async pauseAll(saving: SavingAsk): Promise<SavingEnd | 'gone'> {
     const gen = this.store.generation;
     const runs = this.runningProblems();
     // the solves are saved where they pause: no switch carries one on now
@@ -2546,83 +2538,70 @@ export class SolverWorkspace {
       this.closeRuns().filter((r) => runs.includes(r.problem)),
       (p) => this.pauseWaiting(p) && !held.has(p),
     );
-    this.savePauses = { generation: gen, mine, cut, switches: held };
+    const now: HeldPauses<SwitchUnderWay> = { generation: gen, mine, cut, switches: held };
+    const was = this.savePauses;
+    this.savePauses = this.pausingAll > 0 && was?.generation === gen ? joinPauses(was, now) : now;
     if (runs.length === 0) {
       return 'ended';
     }
+    this.pausingAll++;
     this.calling = true;
     this.runCard.render();
-    try {
-      await Promise.all(
-        runs.map(async (problem) => {
-          this.autosave.hold(problem);
-          try {
-            await this.edits.track(this.store.engine.call('solve.pause', { problem }));
-          } catch (e) {
-            // ended meanwhile: nothing to pause (decision 0011: never retried)
-            if (!(e instanceof EngineError && e.errc === 'invalid_state')) {
-              throw e;
-            }
-          }
-        }),
-      );
-    } finally {
+    const paused = pauseEvery(runs, (problem) => {
+      this.autosave.hold(problem);
+      return this.edits.track(this.store.engine.call('solve.pause', { problem }));
+    }).finally(() => {
       this.calling = false;
       this.render();
+    });
+    try {
+      // the hang guard runs from now, before the calls are answered
+      const end = await this.savingWaitOf(gen).join(saving, runs, paused);
+      return gen === this.store.generation ? end : 'gone';
+    } finally {
+      this.pausingAll--;
     }
-    if (saving !== undefined) {
-      const end = await this.waitWhileSaving(gen, runs, saving);
-      if (end !== 'ended') {
-        return end;
-      }
-    }
-    let rev = -1;
-    for (const problem of runs) {
-      rev = Math.max(rev, await this.solves.whenEnded(problem));
-    }
-    if (gen !== this.store.generation) {
-      return 'gone';
-    }
-    await this.store.whenRevision(rev);
-    return 'ended';
   }
 
   /**
    * The wait while the runs a close paused write the work of their moves,
-   * with the Saving dialog (`pauseAll`); one at a time: a second close's
-   * (a shutdown's beside a close's) joins the first.
+   * with the Saving dialog (`pauseAll`); one at a time in a document: a
+   * second close's joins the first.
    */
-  private waitWhileSaving(
-    gen: number,
-    runs: readonly string[],
-    saving: { verb: CloseVerb; leaves: boolean; shown?: () => void },
-  ): Promise<SavingEnd | 'gone'> {
-    if (this.savingWait !== null) {
-      return this.savingWait;
-    }
+  private savingWaitOf(gen: number): SavingWait {
     const mine = (): boolean => gen === this.store.generation;
-    const wait = waitWhileSaving({
-      verb: saving.verb,
-      leaves: saving.leaves,
-      runs: () => {
-        if (!mine()) {
-          return [];
-        }
-        const active = this.runningProblems();
-        return runs
-          .filter((problem) => active.includes(problem))
-          .map((problem) => ({ problem, progress: this.solves.peek(problem)?.progress ?? null }));
-      },
-      ended: Promise.all(runs.map((problem) => this.solves.whenEnded(problem))),
-      drop: () => (mine() ? this.dropMoves(runs) : Promise.resolve()),
-      ...(saving.shown === undefined ? {} : { shown: saving.shown }),
-    })
-      .then((end): SavingEnd | 'gone' => (mine() ? end : 'gone'))
-      .finally(() => {
-        this.savingWait = null;
-      });
-    this.savingWait = wait;
-    return wait;
+    return this.savingWaits.of(
+      gen,
+      (over) =>
+        new SavingWait(
+          {
+            runs: (problems) => {
+              if (!mine()) {
+                return [];
+              }
+              const active = this.runningProblems();
+              return problems
+                .filter((problem) => active.includes(problem))
+                .map((problem) => ({
+                  problem,
+                  progress: this.solves.peek(problem)?.progress ?? null,
+                }));
+            },
+            ended: async (problems) => {
+              let rev = -1;
+              for (const problem of problems) {
+                rev = Math.max(rev, await this.solves.whenEnded(problem));
+              }
+              if (mine()) {
+                await this.store.whenRevision(rev);
+              }
+            },
+            drop: (problems) => (mine() ? this.dropMoves(problems) : Promise.resolve()),
+          },
+          savingDialog(),
+          over,
+        ),
+    );
   }
 
   /**

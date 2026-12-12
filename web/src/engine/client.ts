@@ -9,6 +9,14 @@
 // that order, so a reply for a later call means the earlier ones' replies
 // were lost. A reply is settled before the events behind it are dispatched
 // (dispatch.ts). Calls can be coalesced by a key (CallOptions).
+//
+// No call has a timeout, on purpose: the engine answers one call at a time
+// and some take long by right (a large file opened or saved, a document
+// replaced while its solves' pauses write their work), a call given up here
+// would go on in the engine all the same, and its late reply would break
+// the order the replies are matched by. A wait that must end is bounded
+// where it is made, by the work the engine tells (the closes' pauses,
+// solver/saving-wait.ts; the hosts' held deadlines, main/stop-progress.ts).
 
 import { ERROR_CODES } from './api.generated.ts';
 import type { Methods } from './api.generated.ts';

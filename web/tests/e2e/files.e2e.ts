@@ -806,7 +806,8 @@ test('the question lists what changed, the lost first; undone: no question, or i
     await expect(region.locator('h4')).toHaveText(['Lost if you don’t save (2)', 'Changes (1)']);
     await expect(region.locator('li')).toHaveText([
       'Problem P1: 2 solutions found',
-      'Problem P1: solve finished',
+      // the run's time only when it took a millisecond or more
+      /^Problem P1: solve finished( \(under a second\))?$/,
       'Shape “Domino”: name changed (1 edit)',
     ]);
     await expect(list.locator('.chg-lost li')).toHaveCount(2);

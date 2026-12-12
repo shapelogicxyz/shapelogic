@@ -22,6 +22,7 @@ import {
   detailHtml,
   detailParts,
   dropHalfQuestion,
+  droppedHalfFlash,
   endedNote,
   followSelection,
   halfBuiltText,
@@ -370,5 +371,13 @@ describe('a paused search’s half-built move (D.8)', () => {
       title: 'Drop the Half-Built Move?',
       text: 'The pause kept the work of move 179 done so far, 23 GB, beside “Paused sliding solve of Fifteen.xmpuzzle, Main”. Dropping it deletes that work from the disk, which cannot be undone: the search is kept, and Continue makes move 179 again from its start.',
     });
+  });
+
+  it('says once dropped what the engine freed, or that nothing was left (Audit D’s M10)', () => {
+    expect(droppedHalfFlash('Fifteen', 21.5e9)).toBe(
+      'Half-built move dropped: Fifteen (22 GB freed)',
+    );
+    // a row gone stale meanwhile: the engine had nothing left to drop
+    expect(droppedHalfFlash('Fifteen', 0)).toBe('No half-built move was left to drop: Fifteen');
   });
 });

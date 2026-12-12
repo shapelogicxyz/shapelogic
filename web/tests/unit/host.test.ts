@@ -9,12 +9,14 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { SolveProgress } from '../../src/engine/api.generated.ts';
 import type { ClientProblem } from '../../src/engine/client.ts';
 import type { EngineStatus } from '../../src/engine/client-types.ts';
 import { EngineError } from '../../src/engine/errors.ts';
 import { EngineStartError } from '../../src/engine/spawn-failure.ts';
 import { NodeTransport } from '../../src/engine/node-transport.ts';
 import type { Transport } from '../../src/engine/transport.ts';
+import { workMark } from '../../src/engine/work-mark.ts';
 import { WasmTransport } from '../../src/demo/wasm-transport.ts';
 import { EngineLines, logEngineProblems, teeStderr } from '../../src/main/app-log.ts';
 import { EngineHost } from '../../src/main/engine-host.ts';
@@ -785,6 +787,72 @@ describe('an ending engine given the time its work takes (SLIDE-PAUSE-KEEP-WORK-
     // the flush over, the save begun
     w.seen('solve.progress', progressOf('p1', { doneBytes: 0 }));
     expect(w.lastWorkAt).toBe(7_000);
+  });
+
+  it('marks every counter a phase may move alone, and none of the times (engine/work-mark.ts; Audit D’s M26c to M26e)', () => {
+    const base = {
+      stage: 'assembling',
+      elapsedMs: 1000,
+      usedMs: 5000,
+      piece: 3,
+      iterations: 10,
+      assemblies: 1,
+      solutions: 1,
+      disasmCompleted: 4,
+      searched: 100,
+      searchDepth: 12,
+      searchTraced: 2,
+      prepare: { pass: 1, done: 5, total: 9, placements: 7, removed: 0, passMs: 30 },
+      slideMove: {
+        level: 12,
+        part: 1,
+        parts: 1,
+        done: 50,
+        runningMs: 400,
+        leftMs: 900,
+        lostMs: 400,
+      },
+      slidePhase: { part: 'visited', done: 20, total: 90 },
+      slideRewrite: { written: 3 },
+      slideStop: null,
+    } as unknown as SolveProgress;
+    const mark = workMark(base);
+    // one counter moved, the rest as they were: work done
+    const moved: Record<string, (p: Record<string, unknown>) => void> = {
+      'slidePhase.done': (p) => {
+        p.slidePhase = { part: 'visited', done: 21, total: 90 };
+      },
+      'slideMove.done': (p) => {
+        p.slideMove = { ...(p.slideMove as object), done: 51 };
+      },
+      disasmCompleted: (p) => {
+        p.disasmCompleted = 5;
+      },
+      iterations: (p) => {
+        p.iterations = 11;
+      },
+      searched: (p) => {
+        p.searched = 101;
+      },
+      'prepare.done': (p) => {
+        p.prepare = { ...(p.prepare as object), done: 6 };
+      },
+      'slideRewrite.written': (p) => {
+        p.slideRewrite = { written: 4 };
+      },
+    };
+    for (const [name, move] of Object.entries(moved)) {
+      const p = structuredClone(base) as unknown as Record<string, unknown>;
+      move(p);
+      expect(workMark(p as unknown as SolveProgress), name).not.toBe(mark);
+    }
+    // the clock alone: no work
+    const later = structuredClone(base) as unknown as Record<string, unknown>;
+    later.elapsedMs = 9000;
+    later.usedMs = 13_000;
+    later.slideMove = { ...(base.slideMove as object), runningMs: 8400, leftMs: 100, lostMs: 8400 };
+    later.prepare = { ...(base.prepare as object), passMs: 8030 };
+    expect(workMark(later as unknown as SolveProgress)).toBe(mark);
   });
 
   it('holds a deadline until STOP_QUIET_MS after the last work, and never past it', () => {
