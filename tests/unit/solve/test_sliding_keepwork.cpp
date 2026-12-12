@@ -3399,7 +3399,9 @@ TEST_CASE("sliding: a move carried on whose rest does not fit stops for the disk
 // only where a search carried on would take it up; dropped
 // (dropHalfBuilt), the saved search as it was and the move made again, but
 // never while a solve of the search's problem runs (it holds the problem's
-// lock).
+// lock; one of the caller's own that runs without it is named), nor where
+// that lock cannot be taken (here a folder in its file's place); and never
+// a file the state names, whatever the sidecar names.
 TEST_CASE("sliding: a saved search's half-built move is told, and dropped",
           "[sliding][resume][keepwork][parallel]") {
   const GridBoard wide = wideHeartBoard(true, 3);
@@ -3445,6 +3447,45 @@ TEST_CASE("sliding: a saved search's half-built move is told, and dropped",
     CHECK(halfBuiltIn(p.folder.string()).has_value());
     CHECK(keptIn(p, namesIn(p.folder)));
   }
+  const std::string lockPath = solveLockPath(wide.puz, wide.pr(), dir.string());
+  {
+    INFO("refused while a solve of the caller's own runs without the lock");
+    const Result<SlideDropped> refused =
+        dropHalfBuilt(p.folder.string(), dir.string(), {"elsewhere.lock", lockPath});
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().code == Errc::InvalidState);
+    CHECK(halfBuiltIn(p.folder.string()).has_value());
+    CHECK(keptIn(p, namesIn(p.folder)));
+  }
+  {
+    INFO("refused where the lock cannot be taken");
+    std::filesystem::create_directories(lockPath);
+    const Result<SlideDropped> refused = dropHalfBuilt(p.folder.string(), dir.string());
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().code == Errc::IoError);
+    CHECK(refused.error().message.find("could not be taken") != std::string::npos);
+    CHECK(halfBuiltIn(p.folder.string()).has_value());
+    CHECK(keptIn(p, namesIn(p.folder)));
+    std::filesystem::remove(lockPath);
+  }
+  {
+    INFO("a sidecar that names the state's files: they stay, the runs go");
+    const auto [named, namedFolder] = copyOfWork(dir, p.folder, "names-state-files");
+    SavedParts spoilt = p.side;
+    for (const std::string& name : p.ofState) {
+      if (name != "state.bin") {
+        spoilt.blocks->runs.emplace_back(name, 1);
+      }
+    }
+    REQUIRE(spoilt.blocks->runs.size() > p.side.blocks->runs.size());
+    REQUIRE(writeSavedParts(namedFolder, spoilt));
+    REQUIRE(halfBuiltIn(namedFolder.string()).has_value());
+    const Result<SlideDropped> d = dropHalfBuilt(namedFolder.string(), named.string());
+    REQUIRE(d.has_value());
+    CHECK(d->dropped);
+    CHECK(namesIn(namedFolder) == p.ofState);
+    CHECK((savedSets(namedFolder, p.keyWidth) == p.was));
+  }
   const Result<SlideDropped> dropped = dropHalfBuilt(p.folder.string(), dir.string());
   REQUIRE(dropped.has_value());
   CHECK(dropped->dropped);
@@ -3466,4 +3507,107 @@ TEST_CASE("sliding: a saved search's half-built move is told, and dropped",
   CHECK(on.blocksTakenUp == 0);
   CHECK(on.keysTakenUp == 0);
   checkSameAsNever(wide, carried, ownSearch(scratch.path() / "whole"));
+}
+
+// Carried on asked to drop it (SlideSettings::dropHalfBuilt, the CLI's
+// --slide-drop-half-built), a saved search takes up nothing of what a pause
+// kept of the move it cut short: the sidecar and its runs go as it is taken
+// up, the log says so, and the move is made again from its start, to what
+// the search never paused comes to.
+TEST_CASE("sliding: a search carried on asked to drop its half-built move makes the move again",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard wide = wideHeartBoard(true, 3);
+  const ScratchDir scratch("slidekeepdropasked");
+  const std::filesystem::path dir = scratch.path() / "paused";
+  const PausedSearch p = pausedIn(wide, ownSearch, dir);
+  REQUIRE(halfBuiltIn(p.folder.string()).has_value());
+  SlideSearch s = ownSearch(dir);
+  s.dropHalfBuilt = true;
+  s.maxDepth = kSwitchMove + 1;
+  std::mutex logMutex;
+  std::vector<std::string> log;
+  s.onLog = [&](LogLevel level, const std::string& line) {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    if (level == LogLevel::Info) {
+      log.push_back(line);
+    }
+  };
+  CHECK_FALSE(findSlidePath(wide.puz, wide.pr(), *wide.start, s).has_value());
+  INFO(s.error);
+  CHECK(s.resumed);
+  CHECK(s.depth == kSwitchMove + 1);
+  CHECK(s.blocksTakenUp == 0);
+  CHECK(s.keysTakenUp == 0);
+  CHECK(s.partsTakenUp == 0);
+  CHECK(says(log, "The work a pause kept of move " + std::to_string(kSwitchMove + 1) + " (" +
+                      bytesText(p.keptBytes) + ") is dropped, as asked: that move is made again "
+                                               "from its start."));
+  // (the move made, every file there is the state's: the runs' names may
+  // be the new levels' now)
+  CHECK_FALSE(std::filesystem::exists(p.folder / kSidecar));
+  CHECK_THAT(unnamedFiles(p.folder), Catch::Matchers::IsEmpty());
+  CHECK_FALSE(halfBuiltIn(p.folder.string()).has_value());
+  SlideSearch on = ownSearch(dir);
+  const SearchEnd carried = runToEnd(wide, on);
+  CHECK(on.resumed);
+  checkSameAsNever(wide, carried, ownSearch(scratch.path() / "whole"));
+}
+
+// The sidecar that names what a pause kept is written last, beside the
+// state; where it cannot be (here a folder in the way of its temporary
+// file), the work is not kept after all, though the stop told it as kept:
+// a Warning says so, the stop no longer tells the move
+// (SlideStopProgress::move), the runs go, and the next run makes the move
+// again, to the end the search never paused comes to.
+TEST_CASE("sliding: a pause whose sidecar cannot be written says the move's work is not kept",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard small = settledHeartBoard(284);
+  const ScratchDir scratch("slidekeepsidecarfails");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SlideSearch s = nestedIn(dir, 0);
+  s.stopAtGrab = kInFirstPass;
+  s.maxDepth = static_cast<unsigned int>(kInFirstPass.move + 1);
+  SlideStopProgress stop;
+  s.stopProgress = &stop;
+  const std::filesystem::path folder = dir / searchName(small.puz, small.pr(), *small.start, s).folder;
+  const std::filesystem::path blocker = folder / (kSidecar + ".tmp");
+  std::uint64_t toldMove = 0;
+  s.onKeptSave = [&](SlideKeptStep step) {
+    if (step == SlideKeptStep::StateWritten) {
+      toldMove = stop.move.load();
+      std::filesystem::create_directories(blocker);
+    }
+  };
+  std::mutex logMutex;
+  std::vector<std::pair<LogLevel, std::string>> log;
+  s.onLog = [&](LogLevel level, const std::string& line) {
+    const std::lock_guard<std::mutex> lock(logMutex);
+    log.emplace_back(level, line);
+  };
+  CHECK_FALSE(findSlidePath(small.puz, small.pr(), *small.start, s).has_value());
+  std::filesystem::remove(blocker);
+  REQUIRE(s.grabStopped.has_value());
+  CHECK(s.outcome == SlideOutcome::Stopped);
+  CHECK(s.saved);
+  CHECK(s.savedAsStopped);
+  CHECK(s.depth == kInFirstPass.move);
+  CHECK(toldMove == kInFirstPass.move + 1);
+  CHECK(stop.move.load() == 0);
+  const std::string warned = "The work of move " + std::to_string(kInFirstPass.move + 1) +
+                             " could not be kept (" + kSidecar +
+                             " could not be written beside the search's state): the search is "
+                             "saved at its last whole move, and that move is made again when it "
+                             "is carried on.";
+  CHECK(std::ranges::count(log, std::pair{LogLevel::Warning, warned}) == 1);
+  CHECK((!s.blocksKept.has_value() || !s.blocksKept->saved));
+  CHECK(s.partsKept == 0);
+  CHECK_FALSE(std::filesystem::exists(folder / kSidecar));
+  CHECK_THAT(unnamedFiles(folder), Catch::Matchers::IsEmpty());
+  checkAsBetween(savedSets(folder, s.keyWidth), stoppedAt(bothEnds(small), kInFirstPass.move));
+  SlideSearch on = nestedIn(dir, 0);
+  const SearchEnd carried = runToEnd(small, on);
+  CHECK(on.resumed);
+  CHECK(on.blocksTakenUp == 0);
+  CHECK(on.keysTakenUp == 0);
+  checkSameAsNever(small, carried, nestedIn(scratch.path() / "whole", 0));
 }

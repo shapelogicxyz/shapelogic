@@ -2197,6 +2197,24 @@ build left; fill the disk at the stop and at resume; keep a checkpoint
 across a switch or conversion; and slow the search where nothing pauses.
 Go, no-go, or go with fixes.
 
+*Audit D's engine fixes (Opus 5.5, 2026-12-12).* The verdict was go with
+fixes. M1: the time told of a half-built move (`resumeAdvice.halfBuilt.workMs`,
+`slideMove.kept.workMs`) is the time held in the work still kept
+(`SlideCutTime::keptMs`, saved as `slideCutKeptMs`, read only beside that
+work): a pause that keeps nothing zeroes it, a run that went on from the
+kept work adds to it, and the move's whole time (A.3) stays.
+M2: `sliding.dropHalfBuilt` is refused beside the asking engine's own active
+solve of that problem, lock or no lock, and with `io_error` where the lock
+cannot be taken. M3 (D.6's line): a sidecar that cannot be written is a
+Warning, and the stop no longer names the move. M4: the CLI's
+`--slide-drop-half-built` drops the move as the search is taken up, and a
+disk stop before such a move names it where making the move again fits.
+The older gap: the CLI's disk-stop advice names what held the search (the
+free space, or the disk space it may use). New tests kill mutations 19, 50,
+24 and 60. Mutation 58 stays alive: while a run is active it holds the
+problem's pending starts, so `pendingHalfBuilt` finds nothing with or
+without the check, which keeps the read off what the run writes.
+
 ## Stage E: decision record, docs, guide
 
 **E.1 (Opus 5.5, medium).** A decision record for what was built (what a

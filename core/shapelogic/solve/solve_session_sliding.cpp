@@ -1023,26 +1023,35 @@ void SolveSession::onSlideDepth(std::uint64_t depth) {
 
 // Under resultsMutex_. The move being timed as it would be kept if the
 // search stopped at `at`, cutting it: the time earlier runs spent on it and
-// what this run has, to `at`. Nothing new where no move is timed.
+// what this run has, to `at`; the time held in the work kept of it as it
+// is on the disk (keptMs: the earlier runs' kept work, which this run's
+// carried-on search leaves in place until the move's expansion ends).
+// Nothing new where no move is timed.
 SlideCutTime SolveSession::slideCutAt(std::chrono::steady_clock::time_point at) const {
   SlideCutTime cut = problem_.getSlideCut();
   if (!slide_.levelTiming) {
     return cut;
   }
   const std::uint64_t move = problem_.getSlideLevelMs().size() + 1;
-  return SlideCutTime{move, (cut.move == move ? cut.ms : 0) + msBetween(slide_.levelStart, at)};
+  const bool same = cut.move == move;
+  return SlideCutTime{move, (same ? cut.ms : 0) + msBetween(slide_.levelStart, at),
+                      same ? cut.keptMs : 0};
 }
 
 // Under resultsMutex_, as a slide search comes back. A pause that cut the
 // move under way short, the search saved as it stopped (so that Continue
-// makes that move again from its start): the move's time so far is kept,
-// to the moment the pause was asked for (the save after it is no work on
-// the move), as SlideMove::lostMs counts it. Anything else keeps what the
-// problem had: a stop that cut nothing (the move ended, and its time was
-// added), a pause while the saved search was taken up (no move was timed
-// yet), an abort (which drops the times), and a search not saved as it
-// stopped or whose ends had met (carried on from elsewhere: the next run's
-// first depth drops it).
+// goes on with that move): the move's time so far is kept, to the moment
+// the pause was asked for (the save after it is no work on the move), as
+// SlideMove::lostMs counts it; and the time held in what the save kept of
+// it (keptMs): this run's, with the earlier runs' kept work it went on
+// from (a sidecar taken up: their keptMs), or 0
+// where the save kept nothing (dropMove, a sidecar not written, nothing to
+// keep). Anything else keeps what the problem had: a stop that cut nothing
+// (the move ended, and its time was added), a pause while the saved search
+// was taken up (no move was timed yet; its kept work as it was), an abort
+// (which drops the times), and a search not saved as it stopped or whose
+// ends had met (carried on from elsewhere: the next run's first depth
+// drops it).
 void SolveSession::keepSlideCut(const sliding::SlideSearch& search) {
   if (search.outcome != sliding::SlideOutcome::Stopped || !search.levelCut ||
       !search.savedAsStopped || search.meeting.has_value() || !slide_.levelTiming ||
@@ -1059,7 +1068,18 @@ void SolveSession::keepSlideCut(const sliding::SlideSearch& search) {
       at = when;
     }
   }
-  problem_.setSlideCut(slideCutAt(at));
+  const SlideCutTime before = problem_.getSlideCut();
+  SlideCutTime cut = slideCutAt(at);
+  // (a run goes on from kept work in its first move alone, the one the
+  // saved state names: a later one has no earlier time, cut when the move
+  // before it was made)
+  const bool wentOn = search.partsTakenUp != 0 || search.blocksTakenUp != 0;
+  const bool kept = (search.blocksKept.has_value() && search.blocksKept->saved) ||
+                    search.partsKept > 0;
+  cut.keptMs = !kept ? 0
+                     : (wentOn && before.move == cut.move ? before.keptMs : 0) +
+                           msBetween(slide_.levelStart, at);
+  problem_.setSlideCut(cut);
 }
 
 // A pause wished for the end of the level becomes the save point's request

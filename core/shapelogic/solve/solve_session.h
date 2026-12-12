@@ -830,7 +830,8 @@ class SolveSession {
   /// Under resultsMutex_, of a slide search that came back: a pause that
   /// cut the move under way short keeps the move's time so far on the
   /// problem (Problem::getSlideCut), added to the move's time once a later
-  /// run makes it.
+  /// run makes it, and the time held in the work its save kept of it
+  /// (SlideCutTime::keptMs).
   void keepSlideCut(const sliding::SlideSearch& search);
   /// Under resultsMutex_: the cut time the problem would keep if the move
   /// being timed were cut at `at` (the problem's own where none is).
@@ -838,7 +839,8 @@ class SolveSession {
   /// Of progress(): what the slide search tells of itself. `timing`: a
   /// move of it is being timed (SlideRun::levelTiming), so that
   /// p.slideLevelRunningMs is the move under way's; `earlierMs`, the time
-  /// runs before this one spent on that move (the problem's cut time).
+  /// held in the work runs before this one kept of that move (the
+  /// problem's cut time's keptMs).
   void slidingProgress(SolveProgress& p, SolveState st, bool stopping, bool timing,
                        std::uint64_t earlierMs) const;
 

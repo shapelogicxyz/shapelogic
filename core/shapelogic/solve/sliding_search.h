@@ -964,6 +964,18 @@ struct SlideSettings {
   /// after any switch. No part of a search's name: it says where a search
   /// begins.
   bool relaxedFromWindow = false;
+  /// A saved search carried on drops the work a pause kept of the move it
+  /// cut short (its half-built move: partial.bin, then the runs and parts
+  /// it names that the state does not) as it is taken up, and makes that
+  /// move again from its first pass, as where that work does not fit
+  /// (CLI --slide-drop-half-built; the app drops it with
+  /// sliding.dropHalfBuilt before Continue). Made again in more passes, the
+  /// move may have the room where going on from the kept work has not
+  /// (SlideHalfBuiltFit::dropMakesRoom). Done by the run that holds the
+  /// problem's lock, and a run killed after it makes the move again. No
+  /// part of a search's name: it says what becomes of a move's work, not
+  /// which search this is.
+  bool dropHalfBuilt = false;
   /// Ranked keys where they fit, and only there (decision 0053's follow-up;
   /// what a solve's searches with nested slides on a grid get without
   /// Efficiency mode: slideSettingsFor): a new search that goes from both
@@ -3134,10 +3146,16 @@ struct SlideDropped {
 /// dropSavedParts); the saved search stays, and Continue makes the move
 /// again. Done holding the lock of the search's problem (solveLockPath), so
 /// never while a solve of it runs, in this program or another: refused then
-/// (InvalidState). Nothing kept there: nothing is done. IoError where a file
-/// stays.
+/// (InvalidState); refused too where `running`, the locks of the caller's
+/// own solves under way (solveLockPath of each, in workDir), names it, for
+/// a solve that went on without its lock (a file system without locks).
+/// Where the lock cannot be taken (FileLock::Outcome::Failed: no locks
+/// there, a lock file that cannot be made), refused (IoError): nothing
+/// tells whether a solve elsewhere works in the folder. Nothing kept
+/// there: nothing is done. IoError where a file stays.
 [[nodiscard]] Result<SlideDropped> dropHalfBuilt(const std::string& folder,
-                                                 const std::string& workDir);
+                                                 const std::string& workDir,
+                                                 const std::vector<std::string>& running = {});
 
 /// The corner points, as shifts from the start, of the route the moving
 /// pieces take on step `step` of path, start and end included, with the

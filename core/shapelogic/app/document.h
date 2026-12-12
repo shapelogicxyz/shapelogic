@@ -258,8 +258,10 @@ struct SearchFolderUse {
 struct SlideHalfBuiltInfo {
   /// What is kept, and where (sliding::halfBuiltIn).
   sliding::SlideHalfBuilt move;
-  /// The time the problem's runs spent on that move (Problem::getSlideCut,
-  /// where it is of that move); none where the problem does not keep it.
+  /// The time held in that work: the problem's runs' work on that move
+  /// that the kept work holds (Problem::getSlideCut's keptMs, where it is
+  /// of that move: a run's work that a pause or a drop let go not in it);
+  /// none where the problem does not keep it.
   std::optional<std::uint64_t> workMs;
   /// Where the problem's last run stopped for the disk before the move went
   /// on from it (SlideDiskStop::halfBuilt, of the same folder and move): its
@@ -1025,6 +1027,19 @@ class Document {
   /// run is active, and on the other grids.
   [[nodiscard]] Result<std::optional<SlideHalfBuiltInfo>> slideHalfBuilt(
       Id problem, const sliding::SlidingOptions& options) const;
+
+  /// Drops the half-built move of the saved search in `folder`, in
+  /// slideDir (sliding::dropHalfBuilt, sliding.dropHalfBuilt): refused
+  /// (InvalidState) while a solve of this document's of that search's
+  /// problem is active, whether or not it holds the problem's lock (one
+  /// that could not take it goes on without: SolveSession::lockSearches),
+  /// as while a solve anywhere holds it; IoError where the lock cannot be
+  /// taken. The document is left as it is: its problems' cut time
+  /// (SlideCutTime) is read for kept work only beside a sidecar of that
+  /// move, or by a run that took that work up, and neither is there once
+  /// it is dropped.
+  [[nodiscard]] Result<sliding::SlideDropped> slideDropHalfBuilt(const std::string& folder,
+                                                                 const std::string& slideDir) const;
 
   /// Whether Continue would search a sliding problem all over again, as
   /// Solve would (sliding::pausedWithNothingSaved): paused with its starts

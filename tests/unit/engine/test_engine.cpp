@@ -2632,6 +2632,15 @@ TEST_CASE("engine: a paused search's half-built move is told, and dropped",
   CHECK(h.errc("sliding.halfBuilt", {{"folder", (scratch.path() / "elsewhere").string()}}) ==
         "invalid_argument");
   CHECK(h.errc("sliding.dropHalfBuilt", {{"folder", work.string()}}) == "invalid_argument");
+  // (and in it, only one named as a search's folder is: slide-…)
+  for (const char* name : {"other", "slides"}) {
+    INFO(name);
+    std::filesystem::create_directories(work / name);
+    CHECK(h.errc("sliding.halfBuilt", {{"folder", (work / name).string()}}) ==
+          "invalid_argument");
+    CHECK(h.errc("sliding.dropHalfBuilt", {{"folder", (work / name).string()}}) ==
+          "invalid_argument");
+  }
   {
     // refused while a solve of the search's problem holds its lock
     FileLock lock;
@@ -2836,4 +2845,345 @@ TEST_CASE("engine: the end of input pauses the solves and tells their stop",
   }
   CHECK(flushTold);
   CHECK(last == "paused");
+}
+
+// ---- a half-built move's time, and its drop beside a run (SLIDE-PAUSE-KEEP-WORK-PLAN, Audit D)
+
+namespace {
+
+// The milliseconds since `from`.
+std::uint64_t msSince(std::chrono::steady_clock::time_point from) {
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::steady_clock::now() - from)
+                                        .count());
+}
+
+}  // namespace
+
+// The time told of a half-built move (resumeAdvice.halfBuilt.workMs, and a
+// run's slideMove.kept.workMs) is the time held in the work still kept:
+// the first run works 400 ms on the move and keeps it; another engine (the
+// other window's) drops it; the second run makes the move anew, about 60
+// ms of it, and keeps that: what is told then is the second run's time
+// alone, while the move's time (A.3) keeps all of it. This engine's drop
+// leaves the document as it is too (the kept time it holds is read only
+// beside a sidecar, or by a run that took that work up); a run that goes
+// on from kept work adds to it, and the move once made counts the whole.
+TEST_CASE("engine: the time told of a half-built move counts only the work still kept",
+          "[engine][resume][keepwork][parallel]") {
+  const ScratchDir scratch("engine_kept_time");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+  const auto cutNow = [&]() { return d.puzzle().getProblem(0).getSlideCut(); };
+
+  // One thread; at a grab 8 moves deep or more with two grabs to spare
+  // (or any, with `anyGrab`), `waitMs` later, held (at `holdAt`: a hold is
+  // let go once) or paused; with `pauseAt`, paused once that move is made.
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  std::atomic<int> waitMs{400};
+  std::atomic<Hold*> holdAt{nullptr};
+  std::atomic<bool> anyGrab{false};
+  std::atomic<std::uint64_t> pauseAt{0};
+  Hold hold2;
+  Hold hold4;
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+      if (pauseAt.load() != 0 && depth >= pauseAt.load()) {
+        (void)s.pause();
+      }
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (at.load() >= 8 && (anyGrab.load() || end + 16 < blocks) && !claimed.exchange(true)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(waitMs.load()));
+        if (Hold* hold = holdAt.load(); hold != nullptr) {
+          hold->arrive();
+        } else {
+          (void)s.pause();
+        }
+      }
+    };
+  });
+  const Json plain = {{"disassemble", true}, {"threads", 1}};
+  const auto advised = [&]() {
+    return h.result("sliding.resumeAdvice", {{"problem", p}, {"options", plain}})["halfBuilt"];
+  };
+
+  // run 1: 400 ms in the move, kept, all of the move's time in it
+  h.result("solve.start", {{"problem", p}, {"options", plain}});
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const std::uint64_t move = at.load() + 1;
+  const std::string folder = searchFoldersOf(h, p)["folders"][0];
+  const SlideCutTime first = cutNow();
+  CHECK(first.move == move);
+  CHECK(first.ms >= 400);
+  CHECK(first.keptMs == first.ms);
+  const Json advice1 = advised();
+  REQUIRE(advice1.is_object());
+  CHECK(advice1["move"] == move);
+  CHECK(advice1["workMs"] == first.ms);
+
+  // dropped by another engine on the same folders: this document's kept
+  // time stays, and none is told, for no work is kept
+  Harness other;
+  other.result("settings.set", {{"slideFolder", work.string()}});
+  CHECK(other.result("sliding.dropHalfBuilt", {{"folder", folder}})["dropped"] == true);
+  CHECK(cutNow() == first);
+  CHECK(advised().is_null());
+
+  // run 2: the move from its start (nothing to go on from), held 60 ms
+  // into it; the kept time a pause would keep is this run's alone
+  claimed.store(false);
+  waitMs.store(60);
+  holdAt.store(&hold2);
+  const auto began2 = std::chrono::steady_clock::now();
+  {
+    const LetGo letGo({&hold2}, d, id);
+    h.result("solve.continue", {{"problem", p}});
+    REQUIRE(hold2.awaitArrival(d, id));
+    const Json g = h.result("solve.status", {{"problem", p}})["progress"];
+    const std::uint64_t sofar = msSince(began2);
+    INFO(g["slideMove"].dump());
+    REQUIRE(g["slideMove"].is_object());
+    CHECK(g["slideMove"]["level"] == move);
+    REQUIRE(g["slideMove"]["kept"].is_object());
+    CHECK(g["slideMove"]["kept"]["workMs"] == g["slideMove"]["runningMs"]);
+    CHECK(g["slideMove"]["kept"]["workMs"].get<std::uint64_t>() <= sofar);
+    (void)s.pause();
+    hold2.release();
+    settled(h, id);
+  }
+  const std::uint64_t ran2 = msSince(began2);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  REQUIRE(at.load() + 1 == move);
+  // the move's time holds both runs', the kept time the second's
+  const SlideCutTime second = cutNow();
+  CHECK(second.move == move);
+  CHECK(second.ms > first.ms);
+  CHECK(second.keptMs == second.ms - first.ms);
+  const Json advice2 = advised();
+  REQUIRE(advice2.is_object());
+  CHECK(advice2["workMs"] == second.keptMs);
+  CHECK(advice2["workMs"].get<std::uint64_t>() <= ran2);
+
+  // dropped by this engine: the document as it was, none told
+  CHECK(h.result("sliding.dropHalfBuilt", {{"folder", folder}})["dropped"] == true);
+  CHECK(cutNow() == second);
+  CHECK(advised().is_null());
+
+  // run 3 makes it anew and keeps 60 ms of it; run 4 goes on from that
+  // work, held at its first grab (the kept time told adds to run 3's), and
+  // is paused there: what it keeps holds both runs' time
+  claimed.store(false);
+  holdAt.store(nullptr);
+  h.result("solve.continue", {{"problem", p}});
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  REQUIRE(at.load() + 1 == move);
+  const SlideCutTime third = cutNow();
+  CHECK(third.keptMs == third.ms - second.ms);
+  REQUIRE(advised()["workMs"] == third.keptMs);
+  claimed.store(false);
+  waitMs.store(0);
+  holdAt.store(&hold4);
+  anyGrab.store(true);
+  {
+    const LetGo letGo({&hold4}, d, id);
+    h.result("solve.continue", {{"problem", p}});
+    REQUIRE(hold4.awaitArrival(d, id));
+    const Json st4 = h.result("solve.status", {{"problem", p}});
+    const Json& g = st4["progress"];
+    INFO(st4.dump());
+    REQUIRE(g["slideMove"].is_object());
+    CHECK(g["slideMove"]["level"] == move);
+    REQUIRE(g["slideMove"]["kept"].is_object());
+    CHECK(g["slideMove"]["kept"]["workMs"] ==
+          third.keptMs + g["slideMove"]["runningMs"].get<std::uint64_t>());
+    (void)s.pause();
+    hold4.release();
+    settled(h, id);
+  }
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  REQUIRE(at.load() + 1 == move);
+  const SlideCutTime fourth = cutNow();
+  CHECK(fourth.keptMs == third.keptMs + (fourth.ms - third.ms));
+  CHECK(advised()["workMs"] == fourth.keptMs);
+
+  // run 5 makes the move: its time counts every run's, the dropped ones too
+  pauseAt.store(move);
+  h.result("solve.continue", {{"problem", p}});
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const std::vector<std::uint64_t>& times = d.puzzle().getProblem(0).getSlideLevelMs();
+  REQUIRE(times.size() >= move);
+  CHECK(times[move - 1] >= fourth.ms);
+  h.result("solve.abort", {{"problem", p}});
+  CHECK_FALSE(h.engine.busy());
+}
+
+// A pause sent with dropMove is of that run alone: the next run's plain
+// pause keeps the work of the move it cuts short.
+TEST_CASE("engine: a drop asked with a pause is not asked of the next run",
+          "[engine][resume][keepwork][parallel]") {
+  const ScratchDir scratch("engine_drop_once");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}, {"log", "info"}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  std::atomic<bool> drop{true};
+  Hold hold;
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (at.load() >= 8 && end + 16 < blocks && !claimed.exchange(true)) {
+        if (drop.load()) {
+          hold.arrive();
+        } else {
+          (void)s.pause();
+        }
+      }
+    };
+  });
+  const Json plain = {{"disassemble", true}, {"threads", 1}};
+  {
+    const LetGo letGo({&hold}, d, id);
+    h.result("solve.start", {{"problem", p}, {"options", plain}});
+    REQUIRE(hold.awaitArrival(d, id));
+    CHECK(h.result("solve.pause", {{"problem", p}, {"dropMove", true}}) == Json::object());
+    hold.release();
+    settled(h, id);
+  }
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const std::string folder = searchFoldersOf(h, p)["folders"][0];
+  const std::filesystem::path sidecar = std::filesystem::path(folder) / "partial.bin";
+  CHECK_FALSE(std::filesystem::exists(sidecar));
+  CHECK(h.log.str().find("is dropped, as asked") != std::string::npos);
+
+  drop.store(false);
+  claimed.store(false);
+  h.result("solve.continue", {{"problem", p}});
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  CHECK(std::filesystem::exists(sidecar));
+  const Json told = h.result("sliding.halfBuilt", {{"folder", folder}})["halfBuilt"];
+  REQUIRE(told.is_object());
+  CHECK(told["move"] == at.load() + 1);
+  h.result("solve.abort", {{"problem", p}});
+  CHECK_FALSE(h.engine.busy());
+}
+
+// sliding.dropHalfBuilt beside a run that could not take its lock (a
+// folder in the lock file's place: a file system without locks): the
+// engine whose solve it is refuses while it runs, here as a Continue takes
+// the move's work up (the sidecar and its runs still there), and another
+// engine refuses because it cannot know; resumeAdvice tells no half-built
+// move of a solve under way.
+TEST_CASE("engine: a half-built move is not dropped beside a run without its lock",
+          "[engine][resume][keepwork][parallel]") {
+  const ScratchDir scratch("engine_drop_no_lock");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  std::atomic<bool> holdTakeUp{false};
+  Hold takenUp;
+  Hold expanded;
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (at.load() >= 8 && end + 16 < blocks && !claimed.exchange(true)) {
+        (void)s.pause();
+      }
+    };
+    if (holdTakeUp.load()) {
+      search.onKeptTakeUp = [&](sliding::SlideTakeUpStep step) {
+        if (step == sliding::SlideTakeUpStep::TakenUp) {
+          takenUp.arrive();
+        }
+        if (step == sliding::SlideTakeUpStep::Expanded) {
+          expanded.arrive();
+        }
+      };
+    }
+  });
+  const Json plain = {{"disassemble", true}, {"threads", 1}};
+  h.result("solve.start", {{"problem", p}, {"options", plain}});
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const std::string folder = searchFoldersOf(h, p)["folders"][0];
+  const std::filesystem::path sidecar = std::filesystem::path(folder) / "partial.bin";
+  REQUIRE(std::filesystem::exists(sidecar));
+  const Json told = h.result("sliding.halfBuilt", {{"folder", folder}})["halfBuilt"];
+  REQUIRE(told.is_object());
+  Harness other;
+  other.result("settings.set", {{"slideFolder", work.string()}});
+
+  // the lock cannot be taken: refused while paused too, by either engine
+  const std::filesystem::path lockFile =
+      sliding::solveLockPath(d.puzzle(), d.puzzle().getProblem(0), work.string());
+  REQUIRE_FALSE(lockFile.empty());
+  std::filesystem::remove(lockFile);
+  std::filesystem::create_directories(lockFile);
+  CHECK(h.errc("sliding.dropHalfBuilt", {{"folder", folder}}) == "io_error");
+  CHECK(other.errc("sliding.dropHalfBuilt", {{"folder", folder}}) == "io_error");
+  CHECK(std::filesystem::exists(sidecar));
+
+  // the Continue goes on without the lock, and takes the move up
+  holdTakeUp.store(true);
+  {
+    const LetGo letGo({&takenUp, &expanded}, d, id);
+    h.result("solve.continue", {{"problem", p}});
+    for (Hold* step : {&takenUp, &expanded}) {
+      INFO((step == &takenUp ? "taken up" : "its pass expanded"));
+      REQUIRE(step->awaitArrival(d, id));
+      CHECK(std::filesystem::exists(sidecar));
+      CHECK(h.errc("sliding.dropHalfBuilt", {{"folder", folder}}) == "invalid_state");
+      CHECK(other.errc("sliding.dropHalfBuilt", {{"folder", folder}}) == "io_error");
+      CHECK(std::filesystem::exists(sidecar));
+      CHECK(h.result("sliding.resumeAdvice", {{"problem", p}, {"options", plain}})["halfBuilt"]
+                .is_null());
+      if (step == &expanded) {
+        (void)s.pause();
+      }
+      step->release();
+    }
+    settled(h, id);
+  }
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  CHECK(std::filesystem::is_directory(lockFile));
+  h.result("solve.abort", {{"problem", p}});
+  CHECK_FALSE(h.engine.busy());
 }

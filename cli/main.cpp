@@ -827,6 +827,14 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
                                       "sliding");
   // NOLINTNEXTLINE(concurrency-mt-unsafe): the environment is read before a thread is started
   s.diskBudget = sl::diskBudgetFromText(std::getenv("SHAPELOGIC_SLIDE_DISK_GB"));
+  // For tests/cli alone, never an option: a disk of so many bytes
+  // (SlideSettings::pretendDiskBytes), so that a test can land the free
+  // space where it chooses, which a real disk shared with other programs
+  // never holds still for
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): the environment is read before a thread is started
+  if (const char* disk = std::getenv("SHAPELOGIC_TEST_SLIDE_DISK_BYTES"); disk != nullptr) {
+    s.pretendDiskBytes = std::strtoull(disk, nullptr, 10);
+  }
   s.legacy = o.slideLegacy;
   s.likePiecesApart = o.slideApart;
   s.gridStopsApart = o.slideStopsApart;
@@ -850,6 +858,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.keepSaved = o.slideKeepSaved;
   s.freeDisk = o.slideFreeDisk;
   s.relaxedFromWindow = o.slideRelaxedFromWindow;
+  s.dropHalfBuilt = o.slideDropHalfBuilt;
   s.efficiency = o.slideEfficiency;
   if (o.slideMemoryMb != 0) {
     s.memoryBytes = std::uint64_t{o.slideMemoryMb} * 1000000;
@@ -1685,6 +1694,12 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     // and Continue would do (SlideDiskStop::freeDisk, freeDiskRelaxed)
     std::optional<sl::sliding::SlideFreeDisk> slideFreeDisk;
     std::optional<sl::sliding::SlideFreeDisk> slideFreeDiskRelaxed;
+    // what held a search that stopped for the disk: the free space (or a
+    // write that failed) where more room on the disk is what helps, else the
+    // disk space it may use; and, stopped before the move a pause cut short
+    // went on, that move and its room (SlideDiskStop::halfBuilt)
+    bool slideDiskHeldToFree = false;
+    std::optional<sl::sliding::SlideHalfBuiltStop> slideHalfBuilt;
     // a start's search ran out of disk, or stopped at --slide-max-depth, and
     // was saved: the run stops there, and the same command carries it on
     bool slideSaved = false;
@@ -1978,9 +1993,12 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               }
               slideFreeDisk.reset();
               slideFreeDiskRelaxed.reset();
+              slideHalfBuilt.reset();
+              slideDiskHeldToFree = search.diskHeldToFree;
               if (search.diskStop) {
                 slideFreeDisk = search.diskStop->freeDisk;
                 slideFreeDiskRelaxed = search.diskStop->freeDiskRelaxed;
+                slideHalfBuilt = search.diskStop->halfBuilt;
               }
               if (search.saved || search.savedUnread) {
                 // the search waits in its folder: no other start is searched
@@ -2174,10 +2192,22 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                         "larger --slide-max-depth, or without it, to carry it on, or add "
                         "--restart to start over\n");
           } else if (slideSaved) {
-            std::printf(
-                "the search stopped there and is saved: free some disk space or raise "
-                "SHAPELOGIC_SLIDE_DISK_GB, then run the same command again to carry it on, or "
-                "add --restart to start over\n");
+            // (what helps is what held it: the free space, or the disk
+            // space it may use)
+            std::printf("the search stopped there and is saved: %s, then run the same command "
+                        "again to carry it on, or add --restart to start over\n",
+                        slideDiskHeldToFree
+                            ? "free some disk space"
+                            : "raise the disk space it may use (SHAPELOGIC_SLIDE_DISK_GB, "
+                              "--slide-disk-gb or --slide-disk-percent)");
+            // the move a pause cut short, made again in more passes
+            if (slideHalfBuilt && slideHalfBuilt->fit.dropMakesRoom) {
+              std::printf("or make move %llu again from its start, its work so far (%s) dropped, "
+                          "which gives it the room: run the same command with "
+                          "--slide-drop-half-built\n",
+                          static_cast<unsigned long long>(slideHalfBuilt->move),
+                          sl::sliding::bytesText(slideHalfBuilt->room.keptBytes).c_str());
+            }
             if (!slideOffloadHint.empty()) {
               std::printf("or let it go on with its older levels in a folder on another disk "
                           "(slower): run the same command with %s\n",
@@ -2864,7 +2894,8 @@ int run(int argc, char** argv) {
        o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked ||
        o.slideRelaxed || o.slidePartsAsked || o.slideMemoryMb != 0 || o.slideEfficiency ||
        o.slideWallExtra != 1 || o.slideStorageAsked() || o.slideFiles || o.slideCarryCheck ||
-       o.slideKeepSaved || o.slideFreeDisk || o.slideRelaxedFromWindow) &&
+       o.slideKeepSaved || o.slideFreeDisk || o.slideRelaxedFromWindow ||
+       o.slideDropHalfBuilt) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -2884,6 +2915,7 @@ int run(int argc, char** argv) {
                  : o.slideKeepSaved     ? "--slide-keep-saved"
                  : o.slideFreeDisk      ? "--slide-free-disk"
                  : o.slideRelaxedFromWindow ? "--slide-relaxed-from-window"
+                 : o.slideDropHalfBuilt ? "--slide-drop-half-built"
                  : o.slideStorageAsked() ? (o.slideOffloadDir.empty() ? "--slide-disk-gb" : "--slide-offload-dir")
                                        : "--slide-window-from-saved",
                  kindName(kind));
@@ -2943,6 +2975,19 @@ int run(int argc, char** argv) {
                      "the relaxed puzzle's\n"
                    : "shapelogic_cli: --slide-relaxed-from-window needs --slide-relaxed or "
                      "--slide-efficiency: it carries a saved search on as the relaxed puzzle's\n",
+               stderr);
+    return kExitUsage;
+  }
+  // It drops what a pause kept of a saved search's move as the search is
+  // carried on: not where the saved searches are thrown away, nor where
+  // nothing is written.
+  if (o.slideDropHalfBuilt && (o.restart || o.slideCarryCheck)) {
+    std::fputs(o.restart
+                   ? "shapelogic_cli: --slide-drop-half-built drops the half-built move of a "
+                     "saved search it carries on, and --restart throws the saved searches away: "
+                     "give one of them\n"
+                   : "shapelogic_cli: --slide-carry-check writes nothing, and "
+                     "--slide-drop-half-built deletes: give one of them\n",
                stderr);
     return kExitUsage;
   }

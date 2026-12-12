@@ -2275,8 +2275,10 @@ Result<std::optional<SlideHalfBuiltInfo>> Document::slideHalfBuilt(
     return std::nullopt;
   }
   SlideHalfBuiltInfo info;
-  if (const SlideCutTime cut = pr.getSlideCut(); cut.move == move->move && cut.ms != 0) {
-    info.workMs = cut.ms;
+  // (the time held in the work kept, not the move's whole time: work a
+  // pause or a drop let go is no part of what Continue goes on from)
+  if (const SlideCutTime cut = pr.getSlideCut(); cut.move == move->move && cut.keptMs != 0) {
+    info.workMs = cut.keptMs;
   }
   if (const std::optional<sliding::SlideDiskStop> stop = solveSlideDiskStop(problem);
       stop && stop->halfBuilt && stop->halfBuilt->move == move->move &&
@@ -2286,6 +2288,28 @@ Result<std::optional<SlideHalfBuiltInfo>> Document::slideHalfBuilt(
   }
   info.move = std::move(*move);
   return info;
+}
+
+Result<sliding::SlideDropped> Document::slideDropHalfBuilt(const std::string& folder,
+                                                           const std::string& slideDir) const {
+  // The locks (solveLockPath) of the active runs: a run works in its
+  // folders whether or not it could take its lock, and the lock names the
+  // problem a saved search is of.
+  std::vector<std::string> running;
+  if (sliding::isSliding(*puzzle_)) {
+    const std::vector<Id>& ids = problemIds();
+    for (std::size_t i = 0; i < ids.size(); i++) {
+      if (!isActive(solveState(ids[i]))) {
+        continue;
+      }
+      std::string lock = sliding::solveLockPath(
+          *puzzle_, puzzle_->getProblem(static_cast<unsigned int>(i)), slideDir);
+      if (!lock.empty()) {
+        running.push_back(std::move(lock));
+      }
+    }
+  }
+  return sliding::dropHalfBuilt(folder, slideDir, running);
 }
 
 Result<bool> Document::continueStartsOver(Id problem, const std::string& slideDir) const {

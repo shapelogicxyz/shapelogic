@@ -785,7 +785,7 @@
                       "type": "object",
                       "description": "What solve.pause now keeps of the move it cuts short, beside the saved search, which solve.continue goes on from (sliding.halfBuilt once paused). The stop may still let it go: a disk too full for the save beside it (slideStop.move goes null), or dropMove.",
                       "properties": {
-                        "workMs": {"type": "integer", "minimum": 0, "description": "The move's work so far: runningMs, and the time runs before this one spent on it where this run went on from what their pauses kept."},
+                        "workMs": {"type": "integer", "minimum": 0, "description": "The move's work so far: runningMs, and the time runs before this one spent on it where this run went on from what their pauses kept (the time held in that kept work: a run's work that its pause did not keep, or that was dropped since, is not counted)."},
                         "bytes": {"type": "integer", "minimum": 0, "description": "About what that work takes on the disk once saved: the move's finished parts and the runs written or taken up as they stand (files, or memory), and the keys the threads hold, counted before a file compresses them (so rather more than the files come to)."}
                       },
                       "required": ["workMs", "bytes"],

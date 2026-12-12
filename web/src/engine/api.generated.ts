@@ -3076,7 +3076,8 @@ export interface SolveProgress {
     kept: {
       /**
        * The move's work so far: runningMs, and the time runs before this one spent on it where
-       * this run went on from what their pauses kept.
+       * this run went on from what their pauses kept (the time held in that kept work: a run's
+       * work that its pause did not keep, or that was dropped since, is not counted).
        * @minimum 0
        */
       workMs: number;
@@ -5882,8 +5883,10 @@ export interface Methods {
        * kept of the move it cut short, which Continue goes on from rather than making the move
        * again (sliding.halfBuilt's fields, its folder among them). A switch at Continue (carryOn,
        * Free Disk and Continue) drops it and makes the move again, as sliding.dropHalfBuilt does.
-       * workMs: the time the problem's runs spent on that move so far, the pause's save left out
-       * (null where the problem does not keep it, as a file saved by an earlier version). room:
+       * workMs: the time held in what is kept: the problem's runs' work on that move that this
+       * work holds, the pause's save left out (a run's work that its pause did not keep, or that
+       * was dropped since, is not in it; the move's whole time is added to it once it is made);
+       * null where the problem does not keep it, as a file saved by an earlier version. room:
        * where the problem's last run stopped for the disk as it took the search up, before that
        * move went on from what was kept (solve.status's slideDiskStop then: the folder and every
        * file left as they were found), the move's room as the disk and the disk settings are now:
@@ -5956,9 +5959,13 @@ export interface Methods {
    * partial.bin, then the runs and parts it names that the state does not. The saved search stays
    * as it is, and solve.continue makes the move again from its start. For a paused solve of the
    * open document and for a search only in the cache folder alike. Refused (invalid_state, pause
-   * first) while a solve of the search's problem runs, in this engine or another: it holds the
-   * problem's lock (decision 0035), which the call takes while it drops. Nothing kept there:
-   * dropped false, nothing changed.
+   * first) while a solve of the search's problem runs: in this engine, whether or not that solve
+   * holds the problem's lock; in another, by that lock (decision 0035), which the call takes while
+   * it drops. Where the lock cannot be taken (a file system without locks, a lock file that cannot
+   * be made), refused with io_error, nothing changed: a solve elsewhere may be running there.
+   * Nothing kept there: dropped false, nothing changed. Once dropped, sliding.resumeAdvice's
+   * halfBuilt is null and the next run's slideMove.kept counts none of the dropped work's time
+   * (the move's whole time is still added to it once it is made).
    * (sliding.json)
    */
   'sliding.dropHalfBuilt': {

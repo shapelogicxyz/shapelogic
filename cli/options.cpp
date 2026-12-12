@@ -230,6 +230,13 @@ void usage(HelpKind kind) {
         "  layouts there, and a second quits. Saved searches unused for 30 days are\n"
         "  deleted.\n"
         "  --restart       throw away the saved searches and start over (no --save needed)\n"
+        "  --slide-drop-half-built\n"
+        "          carrying a saved search on: the work a second Ctrl-C kept of the\n"
+        "          move it cut short (its half-built move) is deleted first, and that\n"
+        "          move is made again from its start. Made again, it may be made in\n"
+        "          more parts (--slide-parts) and fit where going on from that work\n"
+        "          does not: a search that stops for the disk before such a move says\n"
+        "          when this makes the room.\n"
         "  --slide-efficiency\n"
         "          Efficiency mode (the Solver's), for a puzzle with many pieces and\n"
         "          many moves: with --nested-slides and --optimized-paths, a search\n"
@@ -760,6 +767,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideFreeDisk = true;
     } else if (a == "--slide-relaxed-from-window") {
       o.slideRelaxedFromWindow = true;
+    } else if (a == "--slide-drop-half-built") {
+      o.slideDropHalfBuilt = true;
     } else if (a == "--slide-carry-check") {
       o.slideCarryCheck = true;
       o.disassemble = true;

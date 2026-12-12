@@ -2145,7 +2145,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
                pretendDiskBytes, oneEnd, legacy, likePiecesApart, packing, minKeyBits,
                gridStopsApart, plainKeys, maxDepth, window, meetingOnly, windowFromSaved, ranked,
                relaxed, parts, wallExtra, thinWall, keepSaved, freeDisk, relaxedFromWindow,
-               rankedDefault, flushPaceMs, keepNothing] = settings;
+               dropHalfBuilt, rankedDefault, flushPaceMs, keepNothing] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -2195,6 +2195,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - relaxedFromWindow: whether the relaxed puzzle's search is made from the board's
   //   own saved search with its window (the later relaxed switch): where it begins,
   //   as windowFromSaved, not which search it is.
+  // - dropHalfBuilt: whether the work a pause kept of a move is dropped as the saved
+  //   search is taken up: what becomes of that work, not which search this is.
   // - rankedDefault: ranked keys where they fit. The name follows the keys the search
   //   runs in (searchKeyOf: in ranked keys the ranked search's name, in any other the
   //   name it had without this), and a saved search is found under either
@@ -2948,17 +2950,36 @@ SlideHalfBuiltFit halfBuiltFitNow(const SlidingOptions& options, const SlideHalf
   return halfBuiltFit(room, budget, free);
 }
 
-Result<SlideDropped> dropHalfBuilt(const std::string& folder, const std::string& workDir) {
+Result<SlideDropped> dropHalfBuilt(const std::string& folder, const std::string& workDir,
+                                   const std::vector<std::string>& running) {
   SavedSearch st;
   if (folder.empty() || workDir.empty() || !readState(folder, st, false)) {
     return SlideDropped{};
   }
-  // the lock a solve of the search's problem holds while it runs (solveLockPath)
+  // the lock a solve of the search's problem holds while it runs
+  // (solveLockPath); a solve of the caller's own that runs without it (none
+  // to be had: SolveSession::lockSearches goes on) is told by `running`
+  const std::filesystem::path lockPath = lockPathOfKey(st.problemKey, workDir);
+  const auto runs = [&](const std::string& other) {
+    return !other.empty() &&
+           std::filesystem::path(other).lexically_normal() == lockPath.lexically_normal();
+  };
+  const std::string pauseFirst = "the search in " + folder +
+                                 " is running: pause it first, then drop its half-built move";
+  if (std::ranges::any_of(running, runs)) {
+    return fail(Errc::InvalidState, pauseFirst);
+  }
   FileLock lock;
-  if (lock.tryAcquire(lockPathOfKey(st.problemKey, workDir)) == FileLock::Outcome::Busy) {
-    return fail(Errc::InvalidState,
-                "the search in " + folder + " is running: pause it first, then drop its "
-                "half-built move");
+  switch (lock.tryAcquire(lockPath)) {
+    case FileLock::Outcome::Held:
+      break;
+    case FileLock::Outcome::Busy:
+      return fail(Errc::InvalidState, pauseFirst);
+    case FileLock::Outcome::Failed:
+      return fail(Errc::IoError, "the half-built move in " + folder +
+                                     " is not dropped: the lock that keeps it from a solve of "
+                                     "it (" + lockPath.string() +
+                                     ") could not be taken, so one may be running");
   }
   const std::optional<SlideHalfBuilt> h = halfBuiltIn(folder);
   if (!h) {
@@ -2970,7 +2991,7 @@ Result<SlideDropped> dropHalfBuilt(const std::string& folder, const std::string&
     return fail(Errc::IoError, "the half-built move in " + folder + " could not be deleted");
   }
   io::syncFolder(folder);
-  return SlideDropped{true, h->bytes};
+  return SlideDropped{.dropped = true, .freed = h->bytes};
 }
 
 namespace {

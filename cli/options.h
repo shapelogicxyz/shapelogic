@@ -170,6 +170,10 @@ struct Options {
   /// the board with the window is carried on as the relaxed puzzle's, on a
   /// board of 1 or 2 empty cells
   bool slideRelaxedFromWindow = false;
+  /// --slide-drop-half-built: a saved search carried on drops the work a
+  /// pause kept of the move it cut short and makes that move again from
+  /// its start (SlideSettings::dropHalfBuilt)
+  bool slideDropHalfBuilt = false;
   /// --slide-carry-check: with --slide-window N or --slide-efficiency, what
   /// --slide-window-from-saved would make of each start's saved search
   /// that keeps every level, told and nothing more: nothing searched or

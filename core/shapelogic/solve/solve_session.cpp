@@ -1802,11 +1802,12 @@ SolveProgress SolveSession::progress() const {
     slideTiming = slide_.levelTiming;
     if (slideTiming) {
       // (with what earlier runs spent on the move before a pause cut it, as
-      // the move's time will count it once it ends)
+      // the move's time will count it once it ends; of that, the time held
+      // in the work their pauses kept, which this run may go on from)
       p.slideLevelRunningMs = slideCutAt(std::chrono::steady_clock::now()).ms;
       if (const SlideCutTime cut = problem_.getSlideCut();
           cut.move == p.slideLevelMs.size() + 1) {
-        slideEarlierMs = cut.ms;
+        slideEarlierMs = cut.keptMs;
       }
     }
   }

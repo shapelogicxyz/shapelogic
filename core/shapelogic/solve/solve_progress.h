@@ -79,9 +79,10 @@ struct SlideMove {
   std::uint64_t lostMs = 0;
   /// What a pause now keeps of the move, where it cuts it and keeps its
   /// work so far: that work's time (runningMs and what runs before this one
-  /// did of it) and about what it takes on the disk. None otherwise. The
-  /// stop may still let it go: a disk too full for the save beside it, or
-  /// a drop asked (solve.pause's dropMove).
+  /// did of it that this run went on from: their kept work, not work a
+  /// pause or a drop let go) and about what it takes on the disk. None
+  /// otherwise. The stop may still let it go: a disk too full for the save
+  /// beside it, or a drop asked (solve.pause's dropMove).
   std::optional<sliding::SlideMoveKept> kept;
   /// The time to the move's end, when the engine can tell, and what it was
   /// worked out from (None with none). The save after the move is not

@@ -532,6 +532,10 @@ class LevelSearch {
       if (levelKept_ && !saveKept(*levelKept_)) {
         dropKept();
       }
+      // (nothing of the move kept after all: the stop no longer tells it)
+      if (stopTold != nullptr && !levelKept_) {
+        stopTold->move.store(0, std::memory_order_relaxed);
+      }
       if (!levelKept_) {
         // (and no sidecar of another state's stays beside this one: none
         // is there but in a folder something else left one in)
@@ -2115,9 +2119,12 @@ class LevelSearch {
     p.curKeys = side.cur->size();
     if (ec || !writeSavedParts(folder_.dir, p)) {
       std::filesystem::remove(folder_.dir / kPartsFile, ec);
-      tellLog(LogLevel::Debug, "What was kept of the level the search was making could not be "
-                               "written beside its state: the level is made again from its first "
-                               "pass when the search is carried on.");
+      // (the user was told the work is kept: the stop's lines said so)
+      tellLog(LogLevel::Warning,
+              "The work of move " + std::to_string(movesMade() + 1) + " could not be kept (" +
+                  std::string(kPartsFile) +
+                  " could not be written beside the search's state): the search is saved at its "
+                  "last whole move, and that move is made again when it is carried on.");
       return false;
     }
     search_.partsKept = k.nextPass;
@@ -2239,6 +2246,19 @@ class LevelSearch {
                   std::set<std::string>& keep) {
     std::error_code ec;
     if (!std::filesystem::exists(folder_.dir / kPartsFile, ec)) {
+      return;
+    }
+    if (search_.dropHalfBuilt) {
+      // Dropped as asked (SlideSettings::dropHalfBuilt): the sidecar first,
+      // so that none is left naming files that are gone; the files it named
+      // are leftovers of the sweep that follows.
+      const std::uint64_t bytes = savedPartsBytes(folder_.dir);
+      removeSavedParts(folder_.dir);
+      tellLog(LogLevel::Info,
+              "The work a pause kept of move " +
+                  std::to_string(std::uint64_t{st.side[0].depth} + st.side[1].depth + 1) + " (" +
+                  bytesText(bytes) + ") is dropped, as asked: that move is made again from its "
+                                     "start.");
       return;
     }
     SavedParts p;

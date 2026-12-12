@@ -174,6 +174,7 @@ The tool has five modes. Which one runs depends on the options:
 | `--solver` | `"Sliding Puzzle Solver"` (`sliding`), the only one, so it never needs to be given. |
 | `--restart` | Throw away the saved searches of this problem's starts and start over. |
 | `--slide-efficiency` | The earlier Efficiency mode, kept for scripts: the search type Relaxed keeping only its newest moves from the first move (the app's **Relaxed puzzle** with **Keep only the newest moves from the first move**). With `--nested-slides` and `--optimized-paths`, the same as `--slide-window 3 --slide-ranked --slide-relaxed`, its levels made in as many parts as the disk needs as every search's are (a `--slide-window` or `--slide-parts` given as well is kept). Without nested slides or a grid it changes nothing. With `--slide-window-from-saved`, a search saved without it is carried on in the mode, as the relaxed puzzle's search where the board has one. See [A window of levels](#a-window-of-levels) and [A full search carried on as the relaxed puzzle's](#a-full-search-carried-on-as-the-relaxed-puzzles). |
+| `--slide-drop-half-built` | Carrying a saved search on: delete the work a second Ctrl-C kept of the move it cut short (its half-built move) first, and make that move again from its start. Made again, it may be made in more passes and fit where going on from that work does not; a search that stops for the disk before such a move says when this makes the room. Not with `--restart` or `--slide-carry-check`. |
 | `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
 | `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more, and 3 or more with `--nested-slides` unless `--slide-max-depth` is given; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
 | `--slide-window-from-saved` | With `--slide-window N` or `--slide-efficiency`: carry on a search saved without the window (from both ends, with `--nested-slides`) with the window, from the depth it reached. The saved search is left as it is through the switch, and the search made from it deletes it once it no longer needs it (`--slide-keep-saved` keeps it). With `--slide-relaxed` or `--slide-efficiency`, on a board that has the relaxed puzzle, it is carried on as the relaxed puzzle's search. See [A window of levels](#a-window-of-levels). |
@@ -561,8 +562,13 @@ stops there. The tool says so after the summary:
 
 ```text
 1 start layout(s) not searched completely: The search filled the disk space it may use (40.0 GB in /Users/me/Library/Caches/ShapeLogic/sliding), so solutions may be missing
-the search stopped there and is saved: free some disk space or raise SHAPELOGIC_SLIDE_DISK_GB, then run the same command again to carry it on, or add --restart to start over
+the search stopped there and is saved: raise the disk space it may use (SHAPELOGIC_SLIDE_DISK_GB, --slide-disk-gb or --slide-disk-percent), then run the same command again to carry it on, or add --restart to start over
 ```
+
+Where the free space on the disk stopped it, the second line says to free some disk space
+instead. A search stopped for the disk before a move that a second Ctrl-C cut short
+goes on also says when making that move again from its start would fit: see
+`--slide-drop-half-built`.
 
 Where the search keeps every level and goes from both ends with
 `--nested-slides`, the tool also says what Free Disk and Continue would do

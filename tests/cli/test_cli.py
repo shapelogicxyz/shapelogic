@@ -951,7 +951,9 @@ def test_sliding_switch() -> None:
             shutil.rmtree(f)
         r = roomy("--slide-files", "--slide-disk-gb", budget)
         check("the disk stop tells Free Disk and Continue",
-              r.returncode == 0 and "the search stopped there and is saved: " in r.stdout and
+              r.returncode == 0 and "the search stopped there and is saved: raise the disk space it may "
+              "use (SHAPELOGIC_SLIDE_DISK_GB, --slide-disk-gb or --slide-disk-percent), then run the same "
+              "command again to carry it on, or add --restart to start over\n" in r.stdout and
               "going on keeping only its newest moves from here (Free Disk and Continue: the same "
               f"moves, but a start with no solution may never end) would not help either ({own}): it "
               "has no room: it needs about 100.0 MB, more than the " in r.stdout and
@@ -1451,6 +1453,93 @@ def test_sliding_ctrl_c_twice_json() -> None:
           j.get("cut") == 1 and 39 <= move <= 41 and
           j.get("reason") == f"Ctrl-C stopped the search in move {move}.",
           f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+
+
+def test_sliding_drop_half_built() -> None:
+    """--slide-drop-half-built (SLIDE-PAUSE-KEEP-WORK-PLAN, Audit D): a search
+    two Ctrl-Cs stopped, carried on where the disk has no room for the rest of
+    the move they cut short, stops before that move goes on and says what
+    helps: here the free space, and where making the move again in more
+    passes fits, this option; given, the move's work is deleted first and the
+    move made again. The free space is a small disk's
+    (SHAPELOGIC_TEST_SLIDE_DISK_BYTES): the window where making it again fits
+    is a few MB wide, and a real disk's free space moves by more."""
+    r = run("--help", "slider")
+    check("--slide-drop-half-built in --help", "\n  --slide-drop-half-built\n" in r.stdout, r.stdout[-200:])
+    for args, text in ((["--slide-drop-half-built", CUBE], "--slide-drop-half-built is for sliding puzzles"),
+                       (["--slide-drop-half-built", "--restart", FIFTEEN],
+                        "--slide-drop-half-built drops the half-built move of a saved search it carries on, "
+                        "and --restart throws the saved searches away: give one of them"),
+                       (["--slide-drop-half-built", "--slide-carry-check", "--slide-window", "3", FIFTEEN],
+                        "--slide-carry-check writes nothing, and --slide-drop-half-built deletes: give one of them")):
+        r = run(*args)
+        check(f"refused {args[:-1]}", r.returncode == 2 and text in r.stderr, f"{r.returncode} {r.stderr!r}")
+    if sys.platform == "win32":
+        print("skipped the rest of test_sliding_drop_half_built: the test sends SIGINT, which Windows "
+              "cannot send to one process", flush=True)
+        return
+    args = ("-q", "-d", *FIFTEEN_ARGS, "--slide-max-depth", "46", FIFTEEN)
+    slides = own_folder() / "sliding"
+    sidecars: list[Path] = []
+    move = -1
+    # (a stop that came before the move had expanded anything keeps none)
+    for _ in range(3):
+        shutil.rmtree(slides, ignore_errors=True)
+        r = sigint_run(args, 2)
+        move = told_move(r.stderr)
+        sidecars = list(slides.rglob("partial.bin"))
+        if move > 0 and sidecars:
+            break
+    check("Ctrl-C twice kept the move's work", move > 0 and len(sidecars) == 1,
+          f"{r.returncode} {move} {sidecars} {r.stderr[-600:]!r}")
+    if move <= 0 or len(sidecars) != 1:
+        return
+    kept = sidecars[0].read_bytes()
+
+    def on_disk(disk_bytes: int, *more: str | Path) -> subprocess.CompletedProcess:
+        return subprocess.run([str(CLI), *map(str, more)], capture_output=True, text=True, timeout=300,
+                              check=False,
+                              env={**cli_env(), "SHAPELOGIC_TEST_SLIDE_DISK_BYTES": str(disk_bytes)})
+
+    mb = r"(\d+\.\d+ [MG]B)"
+    room = re.compile(rf"^DEBUG: Move {move}, which a pause cut short, keeps {mb} on the disk and may take "
+                      rf"{mb} more in 1 pass \(made again, {mb} in \d+\); the search takes {mb} of the "
+                      rf"{mb} it may, memory {mb}, a reserve of {mb}, free {mb}: (.*)$", re.M)
+
+    def num(text: str) -> int:
+        value, unit = text.split()
+        return round(float(value) * (1e9 if unit == "GB" else 1e6))
+
+    stopped = ("\nthe search stopped there and is saved: free some disk space, then run the same command "
+               "again to carry it on, or add --restart to start over\n")
+    # no room on the disk, nor made again: the free space is what helps
+    r = on_disk(1, *args)
+    m = room.search(r.stderr)
+    check("a half-built move without room stops for the disk", r.returncode == 0 and m is not None and
+          m.group(9) == "no room." and stopped in r.stdout and "--slide-drop-half-built" not in r.stdout and
+          sidecars[0].read_bytes() == kept, f"{r.returncode} {r.stdout!r} {r.stderr[-800:]!r}")
+    if m is None:
+        return
+    keeps, rest, anew, used, _, memory, reserve, _ = (num(m.group(i)) for i in range(1, 9))
+    # free halfway between what making it again needs and what going on needs
+    free = reserve + memory + (anew - keeps + rest) // 2
+    r = on_disk(used + free, *args)
+    m = room.search(r.stderr)
+    check("a half-built move made again has room: the option is named", r.returncode == 0 and
+          m is not None and m.group(9) == "no room, but made again in more passes it has room." and
+          stopped in r.stdout and
+          f"\nor make move {move} again from its start, its work so far ({m.group(1)}) dropped, which "
+          "gives it the room: run the same command with --slide-drop-half-built\n" in r.stdout and
+          sidecars[0].read_bytes() == kept, f"{r.returncode} {r.stdout!r} {r.stderr[-800:]!r}")
+    # given: the work deleted, the move made again from its start
+    r = run("--json", *FIFTEEN_ARGS, "--slide-drop-half-built", "--slide-max-depth", str(move), FIFTEEN)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-drop-half-built makes the move again",
+          j.get("reason") == f"The search reached its depth limit of {move} moves." and
+          re.search(rf"^INFO: The work a pause kept of move {move} \({mb}\) is dropped, as asked: that "
+                    r"move is made again from its start\.$", r.stderr, re.M) is not None and
+          "INFO: Carried on the saved search in " in r.stderr and levels_made(r.stderr) == 1 and
+          not list(slides.rglob("partial.bin")), f"{r.returncode} {r.stdout!r} {r.stderr[-800:]!r}")
 
 
 def endless_assembly() -> Path:

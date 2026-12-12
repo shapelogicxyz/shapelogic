@@ -381,7 +381,7 @@ Reply slidingDropHalfBuilt(State& s, Params& p) {
   SLE_CHECK(p.finish());
   SLE_TRY(const std::string dir, slideSearchFolderOf(s, folder));
   SLE_TRY(const sliding::SlideDropped dropped,
-          sliding::dropHalfBuilt(dir, s.settings.slideFolder));
+          s.document().slideDropHalfBuilt(dir, s.settings.slideFolder));
   return Json{{"dropped", dropped.dropped}, {"freedBytes", dropped.freed}};
 }
 

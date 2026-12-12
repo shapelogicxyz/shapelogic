@@ -188,8 +188,9 @@ struct SlideMoveNow {
   std::uint64_t keptBytes = 0;
   std::uint64_t heldBytes = 0;
   /// The time runs before this one spent on the move, whose work this run
-  /// went on from (the problem's cut time: Problem::getSlideCut); 0 where it
-  /// went on from none.
+  /// went on from (the time held in the work their pauses kept: the
+  /// problem's cut time's keptMs, Problem::getSlideCut); 0 where it went
+  /// on from none, as after that work was dropped.
   std::uint64_t earlierMs = 0;
 };
 

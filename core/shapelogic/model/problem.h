@@ -39,12 +39,18 @@ inline constexpr std::uint64_t kUntimedMs = ~std::uint64_t{0};
 
 /// The time a pause cut short of a slide search's move (Problem::getSlideCut):
 /// the move that was under way (`move`, 1 for the first; 0 for none) and
-/// how long it had run in the runs it was cut in (`ms`). The move is made
-/// again at Continue, and its time there adds this, so that the moves' times
-/// hold the whole of it.
+/// how long it had run in the runs it was cut in (`ms`). Continue goes on
+/// with the move, and its time once it is made adds this, so that the
+/// moves' times hold the whole of it, the work that was dropped too. Of
+/// that, `keptMs` is the time held in the work a pause kept of the move
+/// (partial.bin), which a run that goes on from it adds to; a pause that
+/// keeps nothing makes it 0, and `ms` stays. Read only beside a sidecar of
+/// that move, or by a run that took its work up: a drop of that work
+/// (sliding.dropHalfBuilt) leaves it, and neither is there after.
 struct SlideCutTime {
   std::uint64_t move = 0;
   std::uint64_t ms = 0;
+  std::uint64_t keptMs = 0;
   friend bool operator==(const SlideCutTime&, const SlideCutTime&) = default;
 };
 

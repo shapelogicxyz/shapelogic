@@ -286,7 +286,8 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
   Keeper keep(prob.preserved());
   keep.attributes(e, {"name", "uid", "was", "state", "assemblies", "solutions", "time", "timeMs",
                       "searched", "searchDepth", "triedApart", "slideGrid", "slideLevelMs",
-                      "slideCutMs", "slideCutMove", "slideCutSolveMs", "maxHoles"});
+                      "slideCutMs", "slideCutMove", "slideCutSolveMs", "slideCutKeptMs",
+                      "maxHoles"});
 
   // 16 hex digits; anything else is no uid, which giveUids settles
   A::uid(prob) = readUid(e.attribute("uid"));
@@ -374,13 +375,15 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
     // past it), and it is dropped. So is one written beside another solve
     // time (slideCutSolveMs): an older version solved over and paused at
     // the same move, its time rewritten, the cut's kept. None in a file of
-    // an older version: 0.
+    // an older version: 0. Of it, the time held in the work a pause kept
+    // (slideCutKeptMs; none: nothing kept), never more than the whole.
     const std::uint64_t cutMove = strtoullOf(e.attribute("slideCutMove"));
     const std::uint64_t cutMs = strtoullOf(e.attribute("slideCutMs"));
     const std::string cutSolveMs = e.attribute("slideCutSolveMs");
     if (cutMs != 0 && cutMove != 0 && cutMove == ms.size() + 1 && !cutSolveMs.empty() &&
         strtoullOf(cutSolveMs) == prob.getUsedMs()) {
-      prob.setSlideCut(SlideCutTime{cutMove, cutMs});
+      prob.setSlideCut(SlideCutTime{
+          cutMove, cutMs, std::min(cutMs, strtoullOf(e.attribute("slideCutKeptMs")))});
     }
     prob.setSlideLevelMs(std::move(ms));
   }
@@ -799,6 +802,9 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
         xml.newAttrib("slideCutMs", cut.ms);
         xml.newAttrib("slideCutMove", cut.move);
         xml.newAttrib("slideCutSolveMs", prob.getUsedMs());
+        if (cut.keptMs != 0) {
+          xml.newAttrib("slideCutKeptMs", cut.keptMs);
+        }
       }
     }
   }

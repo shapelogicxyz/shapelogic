@@ -383,6 +383,17 @@ TEST_CASE("puzzle file: a paused sliding solve keeps the time of the move a paus
   CHECK_THAT(out, ContainsSubstring(" slideLevelMs=\"0 12 340\"" + cutOf4));
   CHECK(io::writePuzzle(parse(out)) == out);
 
+  // of it, the time held in the work a pause kept (slideCutKeptMs: the
+  // rest went with a drop), written after the others, and never read as
+  // more than the whole
+  const Puzzle keeping = parse(withProblem(times + cutOf4 + " slideCutKeptMs=\"300\"", ""));
+  CHECK(keeping.getProblem(0).getSlideCut() == SlideCutTime{4, 5400, 300});
+  CHECK_THAT(io::writePuzzle(keeping), ContainsSubstring(cutOf4 + " slideCutKeptMs=\"300\""));
+  CHECK(parse(withProblem(times + cutOf4 + " slideCutKeptMs=\"9000\"", ""))
+            .getProblem(0)
+            .getSlideCut() == SlideCutTime{4, 5400, 5400});
+  CHECK_THAT(out, !ContainsSubstring("slideCutKeptMs"));
+
   // an older version solved over, kept the attributes and paused after as
   // many moves: its solve time is not the one the cut was written with
   const Puzzle over = parse(withProblem(
