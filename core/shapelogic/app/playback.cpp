@@ -166,8 +166,7 @@ std::array<double, 3> stackingCenter(const Puzzle& puzzle, const Problem& proble
           static_cast<double>(lay.rodHeight) / 2.0};
 }
 
-Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformation,
-                                    mesh::MeshStyle style) {
+Result<std::unique_ptr<Voxel>> orientedShape(const Voxel& shape, unsigned int transformation) {
   if (transformation >= shape.getGridType().getSymmetries().getNumTransformationsMirror()) {
     return fail(Errc::InvalidArgument, "there is no such transformation in this grid");
   }
@@ -175,7 +174,16 @@ Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformat
   if (!v->transform(transformation)) {
     return fail(Errc::Internal, "A piece could not be put into its assembly orientation.");
   }
-  return mesh::shapeDrawMesh(*v, style);
+  return v;
+}
+
+Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformation,
+                                    mesh::MeshStyle style) {
+  Result<std::unique_ptr<Voxel>> v = orientedShape(shape, transformation);
+  if (!v) {
+    return std::unexpected(v.error());
+  }
+  return mesh::shapeDrawMesh(**v, style);
 }
 
 // A placed piece: its shape, starting orientation and what the poses are
@@ -528,6 +536,11 @@ Result<PlaybackTrack> PlaybackSampler::track(const TrackOptions& opt) {
     track.poses.push_back(std::move(row));
   }
   return track;
+}
+
+const Voxel& PlaybackSampler::pieceShape(unsigned int i) const {
+  SL_ASSERT(i < data_.size());
+  return *data_[i].shape;
 }
 
 mesh::DrawMesh PlaybackSampler::pieceMesh(unsigned int i, mesh::MeshStyle style) const {

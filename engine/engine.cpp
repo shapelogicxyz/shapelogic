@@ -151,6 +151,7 @@ void State::replaceDocument(app::Document d, std::optional<std::filesystem::path
     (void)stopExplorerBuild(explorerBuilds.begin()->first);
   }
   pageOrders.clear();
+  meshes.clear();
   watches.clear();
   merge.reset();
   doc.reset();

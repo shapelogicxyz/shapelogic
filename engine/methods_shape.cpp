@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <memory>
 #include <string>
 
 namespace sl::engine {
@@ -426,12 +427,16 @@ Reply shapeMesh(State& s, Params& p) {
   const mesh::MeshStyle style = p.optChoice("style", meshStyleNames()).value_or(mesh::MeshStyle::Drawing);
   const std::optional<std::int64_t> transformation = p.maybeInteger("transformation", 0, 0xFFFF);
   SLE_CHECK(p.finish());
-  std::optional<unsigned int> turned;
-  if (transformation) {
-    turned = static_cast<unsigned int>(*transformation);
+  // what Document::shapeMesh draws, through the cache: the shape, or its
+  // copy turned (app::orientedShape)
+  SLE_TRY(const unsigned int index, s.document().shapeIndex(shape));
+  const Voxel& space = s.document().puzzle().getShape(index);
+  if (!transformation) {
+    return cachedMeshReply(s, space, style);
   }
-  SLE_TRY(const mesh::DrawMesh m, s.document().shapeMesh(shape, style, turned));
-  return meshReply(s, m);
+  SLE_TRY(const std::unique_ptr<Voxel> turned,
+          app::orientedShape(space, static_cast<unsigned int>(*transformation)));
+  return cachedMeshReply(s, *turned, style);
 }
 
 Reply gridGeometry(State& s, Params& p) {

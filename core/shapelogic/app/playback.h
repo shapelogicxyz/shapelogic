@@ -37,6 +37,13 @@ namespace sl::app {
 /// board around it.
 [[nodiscard]] std::array<double, 3> stackingCenter(const Puzzle& puzzle, const Problem& problem);
 
+/// A copy of a shape turned by one of its grid's transformations (an
+/// assembly's Placement.transformation): the space orientedMesh draws, so
+/// that the engine can key its mesh cache on what is drawn. The errors are
+/// orientedMesh's.
+[[nodiscard]] Result<std::unique_ptr<Voxel>> orientedShape(const Voxel& shape,
+                                                           unsigned int transformation);
+
 /// The drawing mesh of a shape turned by one of its grid's
 /// transformations (an assembly's Placement.transformation): what the
 /// 3D view draws for a placed piece. InvalidArgument beyond the grid's
@@ -137,6 +144,11 @@ class PlaybackSampler {
 
   /// The keyframes of an animation.
   Result<PlaybackTrack> track(const TrackOptions& options);
+
+  /// The shape of piece i (of pieces()) as the puzzle had it when the
+  /// playback was made, not turned: pieceMesh draws it turned by the
+  /// piece's orientation (orientedShape).
+  [[nodiscard]] const Voxel& pieceShape(unsigned int i) const;
 
   /// The drawing mesh of piece i (of pieces()) in its assembly orientation.
   [[nodiscard]] mesh::DrawMesh pieceMesh(unsigned int i,

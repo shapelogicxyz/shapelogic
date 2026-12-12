@@ -14,6 +14,7 @@
 #include <array>
 #include <charconv>
 #include <cstdio>
+#include <memory>
 
 namespace sl::engine {
 
@@ -921,6 +922,15 @@ Json meshReply(State& s, const mesh::DrawMesh& m) {
   j["hi"] = Json::array({m.hi[0], m.hi[1], m.hi[2]});
   j["hotspot"] = Json::array({m.hotspot[0], m.hotspot[1], m.hotspot[2]});
   return j;
+}
+
+Json cachedMeshReply(State& s, const Voxel& space, mesh::MeshStyle style) {
+  MeshKey key = MeshKey::of(space, style);
+  std::shared_ptr<const mesh::DrawMesh> m = s.meshes.get(key);
+  if (!m) {
+    m = s.meshes.put(std::move(key), mesh::shapeDrawMesh(space, style));
+  }
+  return meshReply(s, *m);
 }
 
 // ---- solutions --------------------------------------------------------------------------

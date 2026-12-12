@@ -10,9 +10,11 @@
 // them), `playback.open`, then `playback.mesh` of each piece, the meshes of
 // a step asked all at once. Then the drawing mesh of the biggest piece
 // alone, one call at a time over 50 turns, and the size of each piece's
-// mesh and of the tray's.
+// mesh and of the tray's. With --passes N the solutions are gone through N
+// times: from the second pass on, every mesh is one the engine has made
+// before (its mesh cache, stage 4).
 //
-//   node tools/time-select.ts <engine> <puzzle> [--json FILE] [--turns N]
+//   node tools/time-select.ts <engine> <puzzle> [--json FILE] [--turns N] [--passes N]
 //
 // e.g. `node web/tools/time-select.ts build/release/engine/shapelogic_engine
 // tests/data/puzzles/perf/square-dissection-plates.xmpuzzle` from the repo.
@@ -38,6 +40,8 @@ interface Piece {
 
 /** The times of one choice (a row of the saved list, from 1), in milliseconds, and the mesh bytes it moved. */
 interface Choice {
+  /** The pass through the solutions, from 1. */
+  pass: number;
   row: number;
   pieces: number;
   solutionGet: number;
@@ -61,7 +65,9 @@ interface MeshSize {
 const COLUMNS = ['solutionGet', 'shapeMesh', 'playbackOpen', 'playbackMesh', 'total'] as const;
 
 function usage(): never {
-  console.error('usage: node tools/time-select.ts <engine> <puzzle> [--json FILE] [--turns N]');
+  console.error(
+    'usage: node tools/time-select.ts <engine> <puzzle> [--json FILE] [--turns N] [--passes N]',
+  );
   process.exit(2);
 }
 
@@ -70,10 +76,12 @@ function parseArgs(argv: string[]): {
   puzzle: string;
   json: string | null;
   turns: number;
+  passes: number;
 } {
   const rest: string[] = [];
   let json: string | null = null;
   let turns = 50;
+  let passes = 1;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') {
@@ -81,6 +89,11 @@ function parseArgs(argv: string[]): {
     } else if (a === '--turns') {
       turns = Number(argv[++i] ?? usage());
       if (!Number.isInteger(turns) || turns < 1) {
+        usage();
+      }
+    } else if (a === '--passes') {
+      passes = Number(argv[++i] ?? usage());
+      if (!Number.isInteger(passes) || passes < 1) {
         usage();
       }
     } else if (a !== undefined) {
@@ -91,7 +104,7 @@ function parseArgs(argv: string[]): {
   if (engine === undefined || puzzle === undefined || rest.length > 2) {
     usage();
   }
-  return { engine: resolve(engine), puzzle: resolve(puzzle), json, turns };
+  return { engine: resolve(engine), puzzle: resolve(puzzle), json, turns, passes };
 }
 
 /** The median of a list of numbers (the mean of the middle two for an even count). */
@@ -151,53 +164,56 @@ async function main(): Promise<void> {
     const choices: Choice[] = [];
     // the (shape, turn) pairs the choices draw: what a mesh cache by content would hold
     const distinct = new Set<string>();
-    for (const row of page.rows) {
-      const [got, solutionGet] = await timed(() =>
-        c.call('solution.get', { problem, solution: row.id }),
-      );
-      const pieces: Piece[] = [];
-      shapes.forEach((shape, i) => {
-        const pl = got.placements[i];
-        if (pl?.placed === true) {
-          pieces.push({ piece: pl.piece, shape, transformation: pl.transformation });
-          distinct.add(`${shape}:${String(pl.transformation)}`);
-        }
-      });
-      const [meshes, shapeMesh] = await timed(() =>
-        Promise.all(
-          pieces.map((p) =>
-            c.call('shape.mesh', {
-              shape: p.shape,
-              style: 'drawing',
-              transformation: p.transformation,
-            }),
+    for (let pass = 1; pass <= args.passes; pass++) {
+      for (const row of page.rows) {
+        const [got, solutionGet] = await timed(() =>
+          c.call('solution.get', { problem, solution: row.id }),
+        );
+        const pieces: Piece[] = [];
+        shapes.forEach((shape, i) => {
+          const pl = got.placements[i];
+          if (pl?.placed === true) {
+            pieces.push({ piece: pl.piece, shape, transformation: pl.transformation });
+            distinct.add(`${shape}:${String(pl.transformation)}`);
+          }
+        });
+        const [meshes, shapeMesh] = await timed(() =>
+          Promise.all(
+            pieces.map((p) =>
+              c.call('shape.mesh', {
+                shape: p.shape,
+                style: 'drawing',
+                transformation: p.transformation,
+              }),
+            ),
           ),
-        ),
-      );
-      const [pb, playbackOpen] = await timed(() =>
-        c.call('playback.open', { problem, solution: row.id }),
-      );
-      const [played, playbackMesh] = await timed(() =>
-        Promise.all(
-          pb.pieces.map((_, i) =>
-            c.call('playback.mesh', { handle: pb.handle, piece: i, style: 'drawing' }),
+        );
+        const [pb, playbackOpen] = await timed(() =>
+          c.call('playback.open', { problem, solution: row.id }),
+        );
+        const [played, playbackMesh] = await timed(() =>
+          Promise.all(
+            pb.pieces.map((_, i) =>
+              c.call('playback.mesh', { handle: pb.handle, piece: i, style: 'drawing' }),
+            ),
           ),
-        ),
-      );
-      await c.call('playback.close', { handle: pb.handle });
-      const bytes = (list: readonly { frame: { bytes: number } }[]): number =>
-        list.reduce((a, m) => a + m.frame.bytes, 0);
-      choices.push({
-        row: row.index + 1,
-        pieces: pieces.length,
-        solutionGet,
-        shapeMesh,
-        playbackOpen,
-        playbackMesh,
-        total: solutionGet + shapeMesh + playbackOpen + playbackMesh,
-        shapeMeshBytes: bytes(meshes),
-        playbackMeshBytes: bytes(played),
-      });
+        );
+        await c.call('playback.close', { handle: pb.handle });
+        const bytes = (list: readonly { frame: { bytes: number } }[]): number =>
+          list.reduce((a, m) => a + m.frame.bytes, 0);
+        choices.push({
+          pass,
+          row: row.index + 1,
+          pieces: pieces.length,
+          solutionGet,
+          shapeMesh,
+          playbackOpen,
+          playbackMesh,
+          total: solutionGet + shapeMesh + playbackOpen + playbackMesh,
+          shapeMeshBytes: bytes(meshes),
+          playbackMeshBytes: bytes(played),
+        });
+      }
     }
 
     // each piece's mesh and the tray's, as they are
@@ -247,30 +263,36 @@ async function main(): Promise<void> {
     console.log(`engine  ${engineName}`);
     console.log(`puzzle  ${args.puzzle}`);
     console.log(
-      `document.open ${openMs.toFixed(1)} ms; ${String(choices.length)} solutions of ${detail.label}`,
+      `document.open ${openMs.toFixed(1)} ms; ${String(page.rows.length)} solutions of ${detail.label}`,
     );
     console.log('');
-    console.log(
-      '     row  pieces  solution.get  shape.mesh  playback.open  playback.mesh    choice   mesh bytes',
-    );
-    for (const ch of choices) {
+    for (let pass = 1; pass <= args.passes; pass++) {
+      const ofPass = choices.filter((ch) => ch.pass === pass);
+      if (args.passes > 1) {
+        console.log(pass === 1 ? 'pass 1' : `pass ${String(pass)}: every mesh made before`);
+      }
       console.log(
-        `${String(ch.row).padStart(8)}  ${String(ch.pieces).padStart(6)}  ${ms(ch.solutionGet).padStart(12)}  ${ms(ch.shapeMesh).padStart(10)}  ${ms(ch.playbackOpen).padStart(13)}  ${ms(ch.playbackMesh).padStart(13)}  ${ms(ch.total)}   ${mb(ch.shapeMeshBytes + ch.playbackMeshBytes)}`,
+        '     row  pieces  solution.get  shape.mesh  playback.open  playback.mesh    choice   mesh bytes',
       );
-    }
-    const stat = (f: (xs: number[]) => number, label: string): void => {
-      const v = COLUMNS.map((k) => f(choices.map((ch) => ch[k])));
-      console.log(
-        `${label.padStart(8)}  ${''.padStart(6)}  ${ms(v[0] ?? 0).padStart(12)}  ${ms(v[1] ?? 0).padStart(10)}  ${ms(v[2] ?? 0).padStart(13)}  ${ms(v[3] ?? 0).padStart(13)}  ${ms(v[4] ?? 0)}`,
-      );
-    };
-    if (choices.length > 0) {
-      stat(median, 'median');
-      stat(worst, 'worst');
+      for (const ch of ofPass) {
+        console.log(
+          `${String(ch.row).padStart(8)}  ${String(ch.pieces).padStart(6)}  ${ms(ch.solutionGet).padStart(12)}  ${ms(ch.shapeMesh).padStart(10)}  ${ms(ch.playbackOpen).padStart(13)}  ${ms(ch.playbackMesh).padStart(13)}  ${ms(ch.total)}   ${mb(ch.shapeMeshBytes + ch.playbackMeshBytes)}`,
+        );
+      }
+      const stat = (f: (xs: number[]) => number, label: string): void => {
+        const v = COLUMNS.map((k) => f(ofPass.map((ch) => ch[k])));
+        console.log(
+          `${label.padStart(8)}  ${''.padStart(6)}  ${ms(v[0] ?? 0).padStart(12)}  ${ms(v[1] ?? 0).padStart(10)}  ${ms(v[2] ?? 0).padStart(13)}  ${ms(v[3] ?? 0).padStart(13)}  ${ms(v[4] ?? 0)}`,
+        );
+      };
+      if (ofPass.length > 0) {
+        stat(median, 'median');
+        stat(worst, 'worst');
+      }
     }
     console.log('(ms; a choice is the four columns added up)');
     console.log(
-      `${String(choices.reduce((a, ch) => a + ch.pieces, 0))} placed pieces, ${String(distinct.size)} different (shape, turn) meshes`,
+      `${String(choices.reduce((a, ch) => a + (ch.pass === 1 ? ch.pieces : 0), 0))} placed pieces, ${String(distinct.size)} different (shape, turn) meshes`,
     );
     console.log('');
     console.log('drawing meshes, untransformed:');
@@ -290,12 +312,15 @@ async function main(): Promise<void> {
     }
 
     if (args.json !== null) {
-      const summary = Object.fromEntries(
-        COLUMNS.map((k) => {
-          const xs = choices.map((ch) => ch[k]);
-          return [k, { median: median(xs), worst: worst(xs) }];
-        }),
-      );
+      const summaryOf = (pass: number): Record<string, { median: number; worst: number }> =>
+        Object.fromEntries(
+          COLUMNS.map((k) => {
+            const xs = choices.filter((ch) => ch.pass === pass).map((ch) => ch[k]);
+            return [k, { median: median(xs), worst: worst(xs) }];
+          }),
+        );
+      const summary = summaryOf(1);
+      const passes = Array.from({ length: args.passes }, (_, i) => summaryOf(i + 1));
       writeFileSync(
         args.json,
         `${JSON.stringify(
@@ -307,6 +332,7 @@ async function main(): Promise<void> {
             choices,
             distinctMeshes: distinct.size,
             summary,
+            passes,
             meshes: [...sizes.values()],
             tray,
             biggest:

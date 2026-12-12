@@ -122,13 +122,13 @@ xhigh, and the Status says so.
 
 ## Status
 
-Stages 0 to 3 built.
+Stages 0 to 4 built.
 
 - [x] Stage 0: worktree, branch, builds — Opus 5.5, low (the dev and release builds took 3.4 min)
 - [x] Stage 1: timing tool and baseline — Opus 5.5, medium
 - [x] Stage 2: faster vertex merging — Opus 5.5, high
 - [x] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
-- [ ] Stage 4: engine mesh cache — Opus 5.5, high
+- [x] Stage 4: engine mesh cache — Opus 5.5, high
 - [ ] Stage 5: renderer reuse, superseded choices dropped — Opus 5.5, high
 - [ ] Checkpoint: targets met? — the coordinator
 - [ ] Stage 6: `shape.meshes`, side by side (if needed) — Opus 5.5, xhigh
@@ -714,3 +714,117 @@ pose comes from the same centers, bit for bit). TEST-SUITES.md is
 unchanged. The site's demo has been stale since stage 2's core change
 (`site/tests/demo.test.mjs`): `just site-demo` is needed before the
 merge.
+
+**Stage 4 (2026-12-12): a mesh cache in the engine.** `shape.mesh` and
+`playback.mesh` now get their drawing meshes from `MeshCache`
+(`engine/mesh_cache.{h,cpp}`, `State::meshes`), through
+`cachedMeshReply` in `convert.cpp`. The key is the content of the space
+that is drawn: its grid (`GridType`, compared with its `==`, so a field
+added to it later is compared too), size, cells (states and colors),
+hotspot, all its pictures (`ShapeImages`, though `imageUv` reads only the
+bottom one's box and turn) and the style, compared in full; the 64-bit
+hash only finds the candidates (a test makes two keys collide by hand).
+The meshers read nothing else of a `Voxel` (checked by reading every
+member they call: no marks, border, shape color or weight). The plan
+lists the transformation as a field. It is in the key another way: a
+turned piece's key is its turned copy's. `app::orientedShape` was split
+out of `orientedMesh` (which now calls it), and `PlaybackSampler::pieceShape`
+gives the engine a piece's untransformed shape. So the transformation
+shows in the key's cells, size, hotspot and pictures' turn, and two asks
+that draw the same space share a mesh: `shape.mesh` with transformation 0
+or without one (the renderer leaves 0 out, `playback.mesh` always turns),
+the mirror turns of a flat plate, and two shapes of the same content. The
+key is never the revision: a solve's run keeps the cache (tested), and a
+playback's copies keep their meshes after an edit (tested). Bounded at
+128 MiB (`kDefaultMaxBytes`, and why is in its comment), least recently
+used out first. Measured on the plates fixture: a choice keeps 12.5 MB,
+all 11 solutions 15 meshes and 21.8 MB. Every one of its 10 shapes in the
+three styles a view draws is 39 MB (drawing 25.1, flat 2.8, wire frame
+11.1). So the bound holds such a puzzle's every mesh three times over and
+stays small beside the solves' memory. The bytes counted are the arrays'
+capacities (stage 2's note). For the drawing style they equal the frames'
+bytes within 0.1%, so the meshes are not shrunk. A mesh bigger than the
+bound is sent without being kept. `replaceDocument` (open, openBytes, new,
+import, convertGrid) empties the cache. The engine has no close of its
+own: the app's close is a `document.new`. `get`, `put`, `clear` and
+`stats` are each whole and hand out `shared_ptr<const DrawMesh>`, so a
+mesh outlives its eviction. ARCHITECTURE.md's engine rules now say that
+meshes built on other threads take a mutex inside those calls and nowhere
+else. The engine's map has a line for `mesh_cache`, and the playback line
+names `orientedShape`.
+
+The new `tests/unit/engine/test_mesh_cache.cpp` (quick, 1.2 s at -O0 for
+all seven cases) checks:
+- every key field compared (cells, a cell's state, a color, the size, the
+  grid, the hotspot, the pictures and their turn, the style, a turn);
+- equal hashes kept apart;
+- the byte bound, the order things leave in, a mesh bigger than the bound,
+  a held mesh outliving `clear`;
+- through the engine, a second `shape.mesh` served from the cache (the
+  hit and miss counters), a duplicate shape served too, a refused
+  transformation kept out, and the cache emptied by `document.new` and
+  `document.open`;
+- `playback.mesh` after the `shape.mesh` of each piece served from the
+  cache;
+- each edit giving a new mesh: cells (an undo is served the first mesh
+  again), a variable cell, two colors, a resize, the hotspot (from a file
+  with `hx="1"`, then `solve.prepare` puts it at the origin: same cells,
+  new mesh), a picture added, turned with the shape, undone, another part
+  shown and cleared, and a grid conversion;
+- the replies the same bytes as before: every mesh, asked twice, compared
+  with `meshReply` of the mesh `Document::shapeMesh` or
+  `PlaybackSampler::pieceMesh` makes, frame and reply both, on SWEEP's
+  nine fixtures and their playbacks.
+
+A one-off run of that last case in release, widened to the drawing style
+in all 48 turns and the flat, wire-frame and uniform styles in five, the
+plates, DraculasDentalDesaster and SolidSixPieceBurrs added, and 20
+playbacks a fixture, passed 92,438 checks (6 min). A mutation check (each
+of the six key fields taken out of `==` and the hash in turn) fails the
+tests every time.
+
+`web/tools/time-select.ts` got `--passes N`: the second pass goes
+through the solutions again, every mesh one made before. The table now
+has a header for each pass, and the JSON a `passes` list beside
+`summary`, which stays pass 1's. The timing tool (ms; median / worst over
+the 11 choices; 1-minute load 4.7 before the release run, 4.6 before the
+Debug one, after other sessions' load of 225):
+
+| Engine | `solution.get` | `shape.mesh` x 9 | `playback.open` | `playback.mesh` x 9 | A choice | 24 x 25 alone, 50 turns |
+|---|---|---|---|---|---|---|
+| `build/release`, baseline | 0.1 / 0.2 | 108 / 114 | 41 / 43 | 109 / 111 | 258 / 263 | 15.4 / 17.1 |
+| `build/release`, stage 3 | 0.1 / 0.1 | 19.1 / 21.6 | 0.1 / 0.2 | 18.9 / 20.5 | 38.3 / 41.6 | 2.8 / 3.9 |
+| `build/release`, stage 4, first visit | 0.1 / 0.2 | 3.8 / 29.2 | 0.1 / 0.4 | 4.1 / 5.7 | 8.1 / 35.3 | 0.8 / 16.3 |
+| `build/release`, stage 4, second visit | 0.1 / 0.1 | 3.0 / 5.5 | 0.1 / 0.1 | 3.1 / 4.2 | 6.9 / 8.4 | |
+| `build/dev` (Debug), baseline | 0.2 / 0.2 | 874 / 1080 | 248 / 287 | 872 / 987 | 1995 / 2259 | 131 / 192 |
+| `build/dev` (Debug), stage 3 | 0.2 / 0.2 | 256 / 267 | 0.3 / 0.3 | 256 / 261 | 512 / 526 | 36.7 / 38.9 |
+| `build/dev` (Debug), stage 4, first visit | 0.1 / 0.2 | 5.2 / 261 | 0.3 / 0.4 | 4.7 / 6.8 | 9.6 / 267 | 0.8 / 40.1 |
+| `build/dev` (Debug), stage 4, second visit | 0.1 / 0.2 | 4.9 / 5.3 | 0.3 / 0.3 | 4.0 / 5.2 | 9.5 / 10.1 | |
+
+On the first visit the first choice makes all 9 of its meshes: 35 ms
+release (`shape.mesh` 29, `playback.mesh` 5.5, all served by the
+cache), and 267 ms Debug instead of 512. Choices 2 and 5 make the 3 new
+meshes each needs; the others make none. A second visit costs 6.9 ms
+release and 9.5 ms Debug, almost all of it the 25 MB of frames through
+the pipe. The plates' 15 meshes are the only work, and no choice makes a
+mesh twice. The "50 turns" column now mixes kinds: the 24 mirror turns of
+a flat plate draw the same spaces as the 24 rotations, so they are hits.
+A new mesh (the rotations' median) costs 4.1 ms release and 37.4 ms
+Debug in this run. A second release run at a load of 3.9 gave 2.9 ms
+(stage 3: 2.8) and a first choice of 26.5 ms. So a miss costs what it did
+before, plus a key of about 600 bytes. Suites, on a machine other
+sessions loaded (1-minute load 13 to 225):
+- `just test-all` passed, 158 of 158 (576 s); it includes the contract
+  suite against the dev engine.
+- `just test-asan` passed 156 of 157 (1,795 s), the contract suite with
+  it. The one failure was `slow: merge keys: 10,000 solutions keyed`, a
+  time bound: the list of two copies took 20.8 s against ASan's 20 s,
+  at a load of about 225. Alone it passed (7.9 s, load about 100). The
+  merge's keys make no mesh and touch no code of this stage.
+- `just check` on the six changed sources and the test passed (no
+  suppressions).
+- `just app-check` passed; `just app-test` passed (114 files, 1,519
+  tests, none skipped).
+
+`npm run record` was not run: the replies are the same bytes (above).
+TEST-SUITES.md is unchanged.
