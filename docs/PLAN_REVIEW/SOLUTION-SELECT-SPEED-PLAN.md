@@ -122,14 +122,14 @@ xhigh, and the Status says so.
 
 ## Status
 
-Stages 0 to 4 built.
+Stages 0 to 5 built.
 
 - [x] Stage 0: worktree, branch, builds — Opus 5.5, low (the dev and release builds took 3.4 min)
 - [x] Stage 1: timing tool and baseline — Opus 5.5, medium
 - [x] Stage 2: faster vertex merging — Opus 5.5, high
 - [x] Stage 3: playback centers without a mesh — Opus 5.5, xhigh
 - [x] Stage 4: engine mesh cache — Opus 5.5, high
-- [ ] Stage 5: renderer reuse, superseded choices dropped — Opus 5.5, high
+- [x] Stage 5: renderer reuse, superseded choices dropped — Opus 5.5, high
 - [ ] Checkpoint: targets met? — the coordinator
 - [ ] Stage 6: `shape.meshes`, side by side (if needed) — Opus 5.5, xhigh
 - [ ] Stage 7: fewer triangles (if needed) — Fable 5.2, high
@@ -828,3 +828,129 @@ sessions loaded (1-minute load 13 to 225):
 
 `npm run record` was not run: the replies are the same bytes (above).
 TEST-SUITES.md is unchanged.
+
+**Stage 5 (2026-12-12): the renderer: meshes reused, superseded choices
+dropped.** Only `web/src/renderer/solver/player.ts` and
+`web/src/renderer/view3d/meshcache.ts` changed, with their tests.
+- **The playback draws the assembled view's meshes.** `playback.open`'s
+  pieces carry their shape and `orientation`, and the engine's
+  `playback.mesh` is `orientedMesh` of that shape in that turn, the same
+  geometry as `shape.mesh {transformation}` (a stacking disc's ensured
+  hotspot differs only in the reply's `hotspot`, which a `BuiltMesh` does
+  not hold). So `showPlayback` takes the assembled view's `BuiltMesh` of
+  the same shape, style and turn while `MeshCache.kept` is still the
+  reply it was built from (no edit dropped it, nor the bound), and asks
+  `playback.mesh` only otherwise: a style the assembled view did not
+  draw (a chip's wire frame, the Display menu's style changed during the
+  playback) or a dropped mesh. A reused mesh keeps its `shape` source, so
+  the vector image asks its flat mesh through `shape.mesh`, the same
+  geometry. Picking and hover never read the source: `SolutionScene.pieceAt`
+  tells a piece by its draw's `Mesh` object, which is per piece. The
+  chips' cycle, `restyle` and Show all are unchanged; a style drawn once
+  stays in `playMeshes` as before.
+- **Built meshes drawn again and disposed once.** A choice also takes a
+  `BuiltMesh` built before from the same cached reply (the solution left,
+  copies of a part, another piece's chip restyled), so a revisited choice
+  builds only the meshes it does not share. One owner set, `owned`, and
+  `sweep()` after the view's model is replaced: a mesh is disposed only
+  when neither the model nor the player holds it, once. `close()` no
+  longer disposes the meshes the view still draws (they are disposed at
+  the next model, or by `show(null)`), so a choice shows the solution
+  before it until its own is drawn.
+- **`MeshCache` bounded by bytes:** 64 MiB (`MESH_CACHE_BYTES`) of frames,
+  least recently used out first; a reply weighs its frame's bytes once it
+  comes, a mesh bigger than the bound is handed out and not kept. Why 64
+  MiB: stage 1's numbers (a choice 12.5 MB, all 11 solutions 15 meshes and
+  21.8 MB, every shape of the fixture in the three styles 39 MB, the tray
+  12.6 MB of it) all fit, where the old 48 meshes of 1 to 1.8 MB were up
+  to about 85 MB with no bound on bytes; it is half the engine's 128 MiB,
+  whose meshes these copy.
+- **Superseded choices dropped, no settle delay.** Chosen over a delay so
+  that a single click never waits: one choice's asks (`solution.get` and
+  its `shape.mesh`es) are at the engine at a time (`load()`). A choice made
+  while they are waits for their answers, and only the newest of those
+  made meanwhile is then asked for; the engine answers in order, so the
+  wait is what the engine's queue would have cost anyway, and a passed
+  choice whose answers come is still not built (the token check, as
+  before). Measured (below): a single click asks `solution.get` 4 ms after
+  it, as before.
+
+Tests: the new `web/tests/unit/dom/player.test.ts` (6 cases, the engine
+played on the scripted transport, in order, holding a method when told):
+the playback asks no `playback.mesh` and draws the very `BuiltMesh`es of
+the assembled view, none disposed; a chip's wire frame asks one
+`playback.mesh`, for that piece and style only, and Show all draws the
+first meshes again; an edit's `document.changed` makes the playback ask
+`playback.mesh` for that shape's piece only; a single choice asks at
+once; a run of choices made while one is at the engine asks
+`solution.get` and meshes only for the last, and a choice passed over
+while its meshes are asked for is not drawn; going back to a choice asks
+no mesh, and each mesh is disposed once, when nothing draws it. Five of
+the six fail on the committed player (the one that passes: a single
+choice asks at once). `store.test.ts` has a byte-bound case for
+`MeshCache`. ARCHITECTURE.md's `meshcache.ts` and `player.ts` map lines
+say the rules.
+
+The renderer, measured as in stage 1 (`tmp/select-timing/stage5/`: the
+marks of stage 1 on the new code, `marks-stage5.patch`, plus a mark per
+`shape.mesh` and `playback.mesh` asked with its bytes; built to
+`web/out-timing`, the source put back and the build deleted). The
+committed player with stage 1's patch, built to `web/out-timing-base`,
+was timed the same minutes, on the stage 4 engine: the engine's cache
+had already taken the playback from about 345 to 200 ms. ms from the
+click, median of the second pass (every mesh in the renderer's cache),
+release engine, 1-minute load 1.7 to 2.3:
+
+| From the click to | Stage 1 | Stage 4 (committed player) | Stage 5 |
+|---|---|---|---|
+| `solution.get` answered | 4 | 4 | 4 |
+| the assembled meshes in | 4 | 4 | 4 |
+| `buildMesh` sum, assembled view | 25 | 25 | 11 (the shared meshes not built again) |
+| the assembled view drawn | 35 | 34 | 29 to 31 |
+| `playback.open` asked (after the 120 ms rest) | 151 | 151 | 138 |
+| the playback's meshes in and built | 332 | 191 | 140 (none asked) |
+| the playback drawn | 344 to 352 | 198 to 200 | 144 |
+| `playback.mesh` asked / bytes over IPC | 9 / 12.5 MB | 9 / 12.5 MB | 0 / 0 |
+
+The first pass (some meshes new to the renderer) is the same within 1 to
+5 ms; its worst choice, which asks 3 meshes (5 MB), drew the assembled
+view at 63 ms (75 committed) and the playback at 170 (209). So a choice
+moves its meshes over IPC once, at most 12.5 MB, instead of 25 MB, and
+the playback is now the 120 ms rest plus about 20 ms. A run of choices
+(ArrowDown, 10 presses 33 ms apart, from the first row, three times
+each): with every mesh cached each press is drawn before the next in
+both builds (the last drawn 18 to 23 ms after the last press, its
+playback 141 to 152 ms, committed 163 to 170). On a fresh app (the
+rows' 6 new meshes not made yet) with the Debug engine, the committed
+player asked `solution.get` for all 10 rows and the new one for 7 (the
+others passed over while one was at the engine), the last drawn 26 to
+27 ms after the last press either way (23 to 24 committed); with the
+release engine nothing is at the engine long enough to pass a choice
+over. This fixture shares most meshes between its solutions, so the run
+gains little here; the unit test shows what it saves where each choice
+is new.
+
+The timing tool still asks what the Solver asked before (the playback's
+meshes by `playback.mesh` too), so its "A choice" is now the engine's
+work for a choice without that column. Its numbers, beside stage 4's
+(ms; median / worst over the 11 choices; 1-minute load 1.7 before the
+release run, 1.8 before the Debug one), no engine code changed:
+
+| Engine | `solution.get` | `shape.mesh` x 9 | `playback.open` | `playback.mesh` x 9 | A choice |
+|---|---|---|---|---|---|
+| `build/release`, stage 4, first visit | 0.1 / 0.2 | 3.8 / 29.2 | 0.1 / 0.4 | 4.1 / 5.7 | 8.1 / 35.3 |
+| `build/release`, stage 5, first visit | 0.1 / 0.1 | 3.8 / 23.7 | 0.1 / 0.2 | 3.7 / 4.4 | 6.7 / 27.9 |
+| `build/release`, stage 5, second visit | 0.0 / 0.1 | 2.6 / 3.7 | 0.1 / 0.1 | 2.6 / 3.8 | 6.4 / 6.5 |
+| `build/dev` (Debug), stage 4, first visit | 0.1 / 0.2 | 5.2 / 261 | 0.3 / 0.4 | 4.7 / 6.8 | 9.6 / 267 |
+| `build/dev` (Debug), stage 5, first visit | 0.1 / 0.6 | 3.7 / 243 | 0.2 / 0.3 | 4.6 / 5.1 | 8.5 / 249 |
+| `build/dev` (Debug), stage 5, second visit | 0.1 / 0.1 | 3.6 / 4.6 | 0.2 / 0.2 | 3.6 / 4.6 | 8.4 / 8.5 |
+
+Suites (1-minute load 2 to 9): `just app-check` passed; `just app-test`
+passed (115 files, 1,526 tests, none skipped); after `npm run build`, the
+e2e specs `picking`, `view`, `explore` and `tilted` (29 tests, 28 s;
+the view's reference screenshots unchanged), `solver`, `exports`,
+`keymap`, `stacking` and `tray-border` (21 tests, 26 s) and `sliding`
+alone (`E2E_WORKERS=1`, 21 tests, 59 s; stage 3's failure is gone since
+956be24f) all passed. No test was changed but the two named above
+(added to). The player's own unit test was run five times more: no
+flake.

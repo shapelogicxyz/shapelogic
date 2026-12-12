@@ -750,7 +750,7 @@ Files in `web/src/renderer/view3d/`:
 - `layer.ts`: `ViewLayer`, one puzzle kind's part of the view (reload, resolution, look, the Puzzle view's drawing), `LayerHost`.
 - `material.ts`: the faces' shader: the original's colors and light.
 - `mesh.ts`: a `MeshFrame` as three.js geometry through `meshArrays()`; `disposeBuilt`.
-- `meshcache.ts`: meshes by shape, style and transformation with their revision.
+- `meshcache.ts`: meshes by shape, style and transformation with their revision, bounded by their frames' bytes (`MESH_CACHE_BYTES`, 64 MiB, least recently used out first; a mesh bigger is handed out, not kept); `kept`, the reply held now.
 - `overlays.ts`: axes, bounds, the layer's slab, drawn again only when their options change.
 - `picking.ts`: a raycast's triangle to its cell and side.
 - `pieces.{ts,css}`: `PiecesScene`, the Puzzle workspace's pieces scene.
@@ -818,7 +818,7 @@ Files in `web/src/renderer/solver/`:
 - `option-text.ts`: the Search Options' names and help.
 - `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion`, or one other tilt's kept assemblies (DOM-free).
 - `performance.ts`: the Performance Analysis of a sliding solve (once the ends of a search keeping only its newest moves met, the half of the path being made; how such a search is stored, `SlideStorage`, and the level its switch writes again; the move under way's row says it pauses at its end while a pause waits, or that the search switches at its end while the long search's switch waits, `PendingEnd`).
-- `player.ts`: `Player`, the disassembly player; another tilt's assembly drawn on its board.
+- `player.ts`: `Player`, the disassembly player; another tilt's assembly drawn on its board (no playback). One choice's asks at the engine at a time: a choice made meanwhile waits, and only the newest is then asked for. The playback draws the assembled view's built meshes (the same shape, turn and style) while `MeshCache.kept` is still the reply they were built from, else asks `playback.mesh`; a built mesh is drawn again for a later choice of the same reply, and disposed only once the view's model no longer draws it (`sweep`).
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
 - `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0054).
 - `resume-text.ts`: Saved Search Found (decision 0061): Continue's question on a paused sliding search the Solver tab's options do not name (`resumeAdvice`'s found: its type, depth and the options that differ, its storage, disk and folders under Details; Continue as <Type>'s options and the boxes it sets, `tabChange`; Start Over), and Solve's warning on saved searches of a problem that is not paused (DOM-free).
