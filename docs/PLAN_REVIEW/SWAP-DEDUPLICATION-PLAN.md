@@ -271,7 +271,7 @@ solution as its own group. A limit other than 2 or 3 is an
 
 | Stage | State |
 |---|---|
-| 0 Worktree | not started |
+| 0 Worktree | done 2026-12-12: worktree from main at 96cd6f12 (select-speed merged), dev and release built, fixture copied (6 min) |
 | 1 Core | not started |
 | 2 Document and engine | not started |
 | 3 Command line | not started |
