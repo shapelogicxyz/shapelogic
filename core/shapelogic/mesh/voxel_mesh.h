@@ -10,6 +10,10 @@
 
 #include "shapelogic/mesh/polyhedron.h"
 
+#include <array>
+#include <cstddef>
+#include <optional>
+
 namespace sl {
 class Voxel;
 }
@@ -56,6 +60,12 @@ inline constexpr double kUniformOffset = 0.005;
 /// only the cells with an empty neighbor, no gap faces, not closed.
 [[nodiscard]] Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast);
 
+/// The corners cellMesh(v, bevel, offset, fast) makes room for before it
+/// starts, from the cells that will have faces (with `fast` or without a
+/// bevel and gap, only those with an empty neighbor): an estimate, so
+/// that the room grows with the mesh and not with a solid's inside.
+[[nodiscard]] std::size_t cellMeshRoom(const Voxel& v, double bevel, double offset, bool fast);
+
 /// The mesh of a sphere shape (voxel_2_c::getMeshInternal): balls of
 /// radius `sphereRad` joined by round connections, `recursion` levels of
 /// subdivision; hollow with `innerRad` > 0, with holes of `holeDiam`
@@ -63,5 +73,22 @@ inline constexpr double kUniformOffset = 0.005;
 [[nodiscard]] Polyhedron sphereMesh(const Voxel& v, float sphereRad, float connectionRad,
                                     float round, float offset, int recursion, float innerRad,
                                     float holeDiam, bool fast);
+
+/// A box in mesh units, from its lowest corner to its highest.
+struct MeshBox {
+  std::array<float, 3> lo{};
+  std::array<float, 3> hi{};
+};
+
+/// The box around the faces of shapeMesh(v, MeshStyle::Drawing) that a
+/// view draws: not holes, not inside, with a normal (a face whose first
+/// three corners lie in a line has none). On the grids the cell mesher
+/// draws it comes from the corners of the faces cellMesh would make,
+/// without making the mesh, and is the mesh's box float for float (but
+/// for the sign of a zero). The sphere mesher (corners rounded to 1/256)
+/// and the uniform mesher of the new grids (corners moved in by their
+/// angles) place their corners by arithmetic of their own, so there it
+/// is the mesh's box. None when nothing is drawn.
+[[nodiscard]] std::optional<MeshBox> drawingBox(const Voxel& v);
 
 }  // namespace sl::mesh

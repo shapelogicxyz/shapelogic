@@ -4,7 +4,8 @@
 // no call before the engine runs; everything loaded when it runs and again
 // when it was restarted (a new document, ids not taken for the old ones);
 // document.changed reloads the snapshot, and only the newest load counts;
-// meshes coalesced by their key and dropped by what document.changed names;
+// meshes coalesced by their key, dropped by what document.changed names and
+// bounded by their frames' bytes;
 // the rescue copy's bytes asked for gzip-compressed; the Play tab's games
 // unsaved by the newest of the snapshot and a sent game's answer, and sent
 // before a save; a save's backups around the write (FILE-REPAIRS-AND-BACKUPS-
@@ -450,6 +451,41 @@ describe('the mesh cache', () => {
     expect(cache.get('s2', 'drawing', 1)).toBe(b);
     f.emit('document.changed', { revision: 4, what: ['colors'], shapes: [], problems: [] });
     expect(cache.get('s2', 'drawing', 1)).not.toBe(b);
+  });
+
+  it('is bounded by the bytes of its frames, the least recently used out first', async () => {
+    const f = new FakeEngine();
+    const cache = new MeshCache(f.link, 100);
+    const answer = async (i: number, bytes: number): Promise<void> => {
+      f.calls[i]?.resolve({ frame: { bytes } });
+      await tick();
+    };
+    const a = cache.get('a', 'drawing', 1);
+    const b = cache.get('b', 'drawing', 1);
+    const c = cache.get('c', 'drawing', 1);
+    await answer(0, 40);
+    await answer(1, 40);
+    expect(cache.keptBytes).toBe(80);
+    expect(cache.kept('a', 'drawing')).toEqual({ frame: { bytes: 40 } });
+    // a used again: b is now the oldest
+    expect(cache.get('a', 'drawing', 1)).toBe(a);
+    await answer(2, 40);
+    expect(cache.keptBytes).toBe(80);
+    expect(cache.kept('b', 'drawing')).toBeNull();
+    expect(cache.get('a', 'drawing', 1)).toBe(a);
+    expect(cache.get('c', 'drawing', 1)).toBe(c);
+    expect(cache.get('b', 'drawing', 1)).not.toBe(b);
+    expect(f.calls).toHaveLength(4);
+    // a mesh bigger than the bound is handed out, not kept
+    const big = cache.get('big', 'drawing', 1);
+    await answer(4, 101);
+    await expect(big).resolves.toEqual({ frame: { bytes: 101 } });
+    expect(cache.kept('big', 'drawing')).toBeNull();
+    // what document.changed drops leaves the count
+    f.emit('document.changed', { revision: 2, what: ['shapes'], shapes: ['a'], problems: [] });
+    expect(cache.keptBytes).toBe(40);
+    f.emit('document.changed', { revision: 3, what: ['colors'], shapes: [], problems: [] });
+    expect(cache.keptBytes).toBe(0);
   });
 
   it('forgets a failed request', async () => {

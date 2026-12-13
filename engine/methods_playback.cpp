@@ -4,7 +4,10 @@
 #include "convert.h"
 #include "engine.h"
 
+#include "shapelogic/grid/voxel.h"
+
 #include <cstdint>
+#include <memory>
 
 namespace sl::engine {
 
@@ -53,7 +56,11 @@ Reply playbackMesh(State& s, Params& p) {
   if (piece >= ps->pieces().size()) {
     return coreError(Errc::InvalidArgument, "there is no such piece in the playback");
   }
-  return meshReply(s, ps->pieceMesh(piece, style));
+  // pieceMesh's mesh, through the cache: the piece's shape turned by its
+  // orientation (make() checked that it takes it)
+  SLE_TRY(const std::unique_ptr<Voxel> turned,
+          app::orientedShape(ps->pieceShape(piece), ps->pieces()[piece].orientation));
+  return cachedMeshReply(s, *turned, style);
 }
 
 // The poses of every piece at every time, as a frame.

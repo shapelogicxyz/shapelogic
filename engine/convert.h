@@ -220,6 +220,9 @@ inline constexpr std::size_t kMaxFileName = 255;
 [[nodiscard]] Json fitJson(const app::FitStats& f);
 /// A mesh: sent as a frame now, described for the reply.
 [[nodiscard]] Json meshReply(State& s, const mesh::DrawMesh& m);
+/// The drawing mesh of `space` in `style` as meshReply sends it: from
+/// State::meshes when it holds that content, else made and kept there.
+[[nodiscard]] Json cachedMeshReply(State& s, const Voxel& space, mesh::MeshStyle style);
 
 /// The Solver tab's stored settings, both ways (the original's names and
 /// "1" / "0" for the check boxes).

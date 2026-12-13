@@ -6,6 +6,7 @@ add_library(sl_engine STATIC
   convert_solve.cpp
   engine.cpp
   events.cpp
+  mesh_cache.cpp
   methods_color.cpp
   methods_document.cpp
   methods_engine.cpp

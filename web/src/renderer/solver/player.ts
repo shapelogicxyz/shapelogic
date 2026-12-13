@@ -5,11 +5,16 @@
 // placements (solution.get), each piece drawn as its shape's mesh in the
 // placement's transformation (shape.mesh {transformation}, the view's mesh
 // cache) at its cell minus that mesh's hotspot, in mesh units
-// (extent.ts's cellToMesh), centerd on the result as the poses are. Once
-// the choice rests a moment, its playback is opened (playback.open: a
-// solution without its moves is the single pose, steps 0, one path for
-// all): each piece's mesh in its assembly orientation and the chosen style
-// (playback.mesh), the poses of the steps shown in chunks (playback.poses,
+// (extent.ts's cellToMesh), centerd on the result as the poses are. One
+// choice's asks are at the engine at a time: a choice made while they are
+// waits for their answers, and of those made meanwhile only the newest is
+// asked for (holding an arrow key passes over the rest). Once the choice
+// rests a moment, its playback is opened (playback.open: a solution
+// without its moves is the single pose, steps 0, one path for all): each
+// piece's mesh in its assembly orientation and the chosen style is the
+// assembled view's mesh of that shape, turn and style while the mesh cache
+// still holds what it was built from, else playback.mesh; the poses of the
+// steps shown in chunks (playback.poses,
 // SAMPLES a step; poses.ts interpolates, slerp for the turns). Play and
 // pause, one move back and forward, the jumps to assembled and apart, the
 // seek bar and its speed move a time `t` in steps; the pieces are solid,
@@ -30,6 +35,7 @@ import type {
   MeshStyle,
   Placement,
   ProblemDetail,
+  Size,
   SolutionRow,
   TiltSlope,
   Tray,
@@ -46,6 +52,7 @@ import { boardExtent } from '../view3d/board.ts';
 import { gridExtent, placedAt } from '../view3d/extent.ts';
 import { buildMesh, disposeBuilt } from '../view3d/mesh.ts';
 import type { BuiltMesh } from '../view3d/mesh.ts';
+import type { MeshReply } from '../view3d/meshcache.ts';
 import type { PieceMode, ScenePose, SolutionModel } from '../view3d/solution.ts';
 import type { View3D } from '../view3d/view.ts';
 import { ChunkLoads, PlaySteps, PoseTrack, SAMPLES } from './poses.ts';
@@ -81,6 +88,19 @@ export interface PlayerHost {
   board(): { layout: BoardLayout; center: [number, number, number] } | null;
 }
 
+/** A mesh the player built: of a shape in a style and turn, from the cached reply (null: a playback.mesh). */
+interface Built {
+  mesh: BuiltMesh;
+  /** `shape:style:transformation`. */
+  key: string;
+  reply: MeshReply | null;
+}
+
+/** The key of a shape's mesh in a style and turn. */
+function meshKey(shape: string, style: MeshStyle, transformation: number): string {
+  return `${shape}:${style}:${String(transformation)}`;
+}
+
 /** How long a choice rests before its playback is opened (arrow keys run through quickly). */
 const OPEN_AFTER_MS = 120;
 /** The mockup's pace: 1.2 moves a second at 1×. */
@@ -107,11 +127,19 @@ export class Player {
   readonly modes = new Map<number, PieceMode>();
   private readonly host: PlayerHost;
   private track: PoseTrack | null = null;
-  /** The playback's pieces in its order: piece numbers. */
-  private order: number[] = [];
-  /** The playback's meshes by piece number and style. */
-  private readonly playMeshes = new Map<string, BuiltMesh>();
-  private assembledMeshes: BuiltMesh[] = [];
+  /** The playback's pieces in its order: piece numbers, shapes and their meshes' turns. */
+  private playPieces: { piece: number; shape: string; orientation: number }[] = [];
+  /** The playback's meshes by piece number and style (an assembled view's mesh among them). */
+  private readonly playMeshes = new Map<string, Built>();
+  /** The assembled view's meshes, one per shape, style and turn. */
+  private assembled: Built[] = [];
+  /** The meshes of a solution left, still drawn until the view's model is replaced. */
+  private retired: Built[] = [];
+  /** Every mesh built and not disposed yet. */
+  private readonly owned = new Set<BuiltMesh>();
+  /** An assembled view's asks are at the engine; `waiting`: another is to be asked once they are answered. */
+  private loading = false;
+  private waiting = false;
   private token = 0;
   private generation = -1;
   private openTimer = 0;
@@ -169,7 +197,8 @@ export class Player {
         this.reopen();
       } else if (problem !== null && this.shown !== 'playback' && this.opening === 'none') {
         // its opening was held (the list was changing): open it now
-        void this.loadAssembled(++this.token, problem, row);
+        this.token++;
+        this.load();
       }
       return;
     }
@@ -182,12 +211,13 @@ export class Player {
     this.stop();
     if (problem === null || row === null) {
       this.host.view.setSolution(null);
+      this.sweep();
       this.mark();
       this.host.changed();
       return;
     }
-    const n = ++this.token;
-    void this.loadAssembled(n, problem, row);
+    this.token++;
+    this.load();
     this.host.changed();
   }
 
@@ -205,13 +235,14 @@ export class Player {
     this.row = row;
     this.tilt = tilt;
     this.t = t;
-    const n = ++this.token;
-    void this.loadAssembled(n, problem, row);
+    this.token++;
+    this.load();
   }
 
   /** Forgets the solution and closes its playback (another document drops it engine-side). */
   close(): void {
     this.token++;
+    this.waiting = false;
     window.clearTimeout(this.openTimer);
     this.opening = 'none';
     this.stop();
@@ -225,8 +256,8 @@ export class Player {
     this.track = null;
     this.steps = 0;
     this.movesText = null;
-    this.order = [];
-    this.disposeMeshes();
+    this.playPieces = [];
+    this.retire();
     this.shown = 'none';
     this.problem = null;
     this.row = null;
@@ -250,7 +281,7 @@ export class Player {
     if (this.shown === 'playback') {
       void this.showPlayback(n);
     } else {
-      void this.loadAssembled(n, problem, row);
+      this.load();
     }
   }
 
@@ -275,6 +306,32 @@ export class Player {
 
   private styleOf(piece: number): MeshStyle {
     return this.mode(piece) === 'wire' ? 'wireframe' : this.host.view.display.style;
+  }
+
+  /**
+   * Asks for the assembled view of the solution shown: at once, or, while
+   * another's asks are at the engine, once they are answered. Then only the
+   * newest choice is asked for: those passed over meanwhile ask for nothing
+   * (the engine answers in order, so a click waits no longer than it would).
+   */
+  private load(): void {
+    if (this.loading) {
+      this.waiting = true;
+      return;
+    }
+    const problem = this.problem;
+    const row = this.row;
+    if (problem === null || row === null) {
+      return;
+    }
+    this.loading = true;
+    void this.loadAssembled(this.token, problem, row).finally(() => {
+      this.loading = false;
+      if (this.waiting) {
+        this.waiting = false;
+        this.load();
+      }
+    });
   }
 
   private async loadAssembled(n: number, problem: string, row: SolutionRow): Promise<void> {
@@ -312,18 +369,35 @@ export class Player {
       if (n !== this.token) {
         return;
       }
+      // a mesh built already from the same reply is drawn again (the
+      // solution left, copies of a part, a chip's restyle of another piece)
+      const before = [...this.assembled, ...this.retired, ...this.playMeshes.values()];
+      const fresh: Built[] = [];
       const built: (BuiltMesh | null)[] = replies.map((r, i) => {
         const p = this.pieces[i];
         if (r === null || p === undefined) {
           return null;
         }
-        const size = snap.shapes.find((s) => s.id === p.shape)?.size ?? [1, 1, 1];
-        return buildMesh(meshArrays(r), size, this.styleOf(p.piece), {
-          kind: 'shape',
-          shape: p.shape,
-          revision: snap.revision,
-          transformation: p.transformation,
-        });
+        const style = this.styleOf(p.piece);
+        const key = meshKey(p.shape, style, p.transformation);
+        const same = (b: Built): boolean => b.key === key && b.reply === r;
+        let b = fresh.find(same);
+        if (b === undefined) {
+          b = before.find(same) ?? {
+            mesh: this.own(
+              buildMesh(meshArrays(r), sizeOf(snap.shapes, p.shape), style, {
+                kind: 'shape',
+                shape: p.shape,
+                revision: snap.revision,
+                transformation: p.transformation,
+              }),
+            ),
+            key,
+            reply: r,
+          };
+          fresh.push(b);
+        }
+        return b.mesh;
       });
       const poses: ScenePose[] = this.pieces.map((p, i) => {
         const size = snap.shapes.find((s) => s.id === p.shape)?.disc ?? 1;
@@ -337,9 +411,9 @@ export class Player {
           opacity: 1,
         };
       });
-      this.disposeAssembled();
-      this.assembledMeshes = built.filter((b): b is BuiltMesh => b !== null);
       this.setModel(n, extent, built, 'assembled');
+      this.assembled = fresh;
+      this.sweep();
       this.host.view.poseSolution(poses);
       if (this.shown !== 'playback') {
         this.shown = 'assembled';
@@ -384,7 +458,11 @@ export class Player {
       this.handle = pb.handle;
       this.steps = pb.steps;
       this.movesText = pb.movesText;
-      this.order = pb.pieces.map((p) => p.piece);
+      this.playPieces = pb.pieces.map((p) => ({
+        piece: p.piece,
+        shape: p.shape,
+        orientation: p.orientation,
+      }));
       this.track = new PoseTrack(pb.pieces.length, pb.steps);
       this.t = Math.min(this.t, pb.steps);
       await this.showPlayback(n);
@@ -420,8 +498,9 @@ export class Player {
     if (h === null || track === null || snap === null) {
       return;
     }
+    const cache = this.host.view.meshCache;
     const built = await Promise.all(
-      this.order.map(async (piece, i): Promise<BuiltMesh | null> => {
+      this.playPieces.map(async ({ piece, shape, orientation }, i): Promise<BuiltMesh | null> => {
         if (this.mode(piece) === 'hidden') {
           return null;
         }
@@ -429,17 +508,34 @@ export class Player {
         const key = `${String(piece)}:${style}`;
         const have = this.playMeshes.get(key);
         if (have !== undefined) {
-          return have;
+          return have.mesh;
+        }
+        // the assembled view's mesh of this shape, turn and style: the same
+        // mesh (the engine's playback.mesh is orientedMesh of the piece's
+        // shape in its assembly orientation, as shape.mesh {transformation}
+        // is; a stacking disc's hotspot, which differs, is not in the
+        // geometry), while the cache holds the reply it was built from (no
+        // edit dropped it)
+        const mk = meshKey(shape, style, orientation);
+        const assembled = this.assembled.find(
+          (b) =>
+            b.key === mk && b.reply !== null && cache.kept(shape, style, orientation) === b.reply,
+        );
+        if (assembled !== undefined) {
+          this.playMeshes.set(key, assembled);
+          return assembled.mesh;
         }
         const r = await store.engine.call('playback.mesh', { handle: h, piece: i, style });
-        const shape = this.pieces.find((p) => p.piece === piece)?.shape;
-        const size = snap.shapes.find((s) => s.id === shape)?.size ?? [1, 1, 1];
-        const b = buildMesh(meshArrays(r), size, style, { kind: 'playback', handle: h, piece: i });
+        const b = buildMesh(meshArrays(r), sizeOf(snap.shapes, shape), style, {
+          kind: 'playback',
+          handle: h,
+          piece: i,
+        });
         if (n !== this.token || this.handle !== h) {
           disposeBuilt(b);
           return null;
         }
-        this.playMeshes.set(key, b);
+        this.playMeshes.set(key, { mesh: this.own(b), key: mk, reply: null });
         return b;
       }),
     ).catch((e: unknown) => {
@@ -457,7 +553,9 @@ export class Player {
     }
     this.setModel(n, this.frame().extent, built, 'playback');
     this.shown = 'playback';
-    this.disposeAssembled();
+    // the assembled view's meshes the playback does not draw
+    this.assembled = [];
+    this.sweep();
     this.pose();
     this.mark();
     this.host.changed();
@@ -493,7 +591,8 @@ export class Player {
     kind: 'assembled' | 'playback',
   ): void {
     const byPiece = new Map(this.pieces.map((p) => [p.piece, p]));
-    const numbers = kind === 'playback' ? this.order : this.pieces.map((p) => p.piece);
+    const numbers =
+      kind === 'playback' ? this.playPieces.map((p) => p.piece) : this.pieces.map((p) => p.piece);
     const model: SolutionModel = {
       key: `${String(this.generation)}:${this.problem ?? ''}:${this.row?.id ?? ''}:${kind}:${String(n)}`,
       extent,
@@ -741,20 +840,40 @@ export class Player {
     byId('vp').dataset.solutionView = this.shown;
   }
 
-  private disposeAssembled(): void {
-    for (const b of this.assembledMeshes) {
-      disposeBuilt(b);
-    }
-    this.assembledMeshes = [];
+  // a mesh built, owned until a sweep finds it unused
+  private own(b: BuiltMesh): BuiltMesh {
+    this.owned.add(b);
+    return b;
   }
 
-  private disposeMeshes(): void {
-    this.disposeAssembled();
-    for (const b of this.playMeshes.values()) {
-      disposeBuilt(b);
-    }
+  // the solution's meshes let go: still drawn until the view's model is
+  // replaced (a choice shows the solution before it until its own is in),
+  // then disposed by the sweep, or drawn again by the next solution
+  private retire(): void {
+    this.retired.push(...this.assembled, ...this.playMeshes.values());
+    this.assembled = [];
     this.playMeshes.clear();
   }
+
+  // the view's model was replaced: disposes the meshes it and the player no longer hold
+  private sweep(): void {
+    this.retired = [];
+    const held = new Set<BuiltMesh>();
+    for (const b of [...this.assembled, ...this.playMeshes.values()]) {
+      held.add(b.mesh);
+    }
+    for (const m of this.owned) {
+      if (!held.has(m)) {
+        disposeBuilt(m);
+        this.owned.delete(m);
+      }
+    }
+  }
+}
+
+// a shape's size from the snapshot (a cell index is x + X*(y + Y*z))
+function sizeOf(shapes: readonly { id: string; size: Size }[], shape: string): Size {
+  return shapes.find((s) => s.id === shape)?.size ?? [1, 1, 1];
 }
 
 /** The flash of a solution that cannot play (the mockup's svTogglePlay). */

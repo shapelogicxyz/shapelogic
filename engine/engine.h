@@ -7,6 +7,7 @@
 /// polls the document's background work for events; a reader thread only
 /// queues the lines of stdin.
 
+#include "mesh_cache.h"
 #include "output.h"
 #include "rpc.h"
 
@@ -199,6 +200,9 @@ struct State {
   /// Stops the build of `handle` and gives up its handle; false when no
   /// build has it.
   bool stopExplorerBuild(std::uint64_t handle);
+  /// The drawing meshes shape.mesh and playback.mesh made, by content
+  /// (mesh_cache.h); emptied with the document (replaceDocument).
+  MeshCache meshes;
   /// solution.page's last order of each problem (methods_solution.cpp);
   /// dropped with the document and with a problem that is gone.
   std::map<app::Id, PageOrder> pageOrders;
@@ -266,7 +270,7 @@ struct State {
   /// {revision}: the result of a mutating method.
   [[nodiscard]] Json changed() const { return Json{{"revision", revision()}}; }
   /// Replaces the document; drops the handles, the other file of a merge
-  /// and its list, and what the events told,
+  /// and its list, the meshes kept, and what the events told,
   /// after queueing a last solve.state idle, solution.analyseEnded,
   /// tray.fitEnded and tray.tiltsEnded for the old document's problems
   /// whose work the events were reporting.

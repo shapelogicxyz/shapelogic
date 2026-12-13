@@ -78,10 +78,10 @@ int Polyhedron::addFace(const std::vector<int>& corners) {
   faceStore_.back().index = numFaces();
   faces_.push_back(f);
 
-  // one half-edge per pair of neighboring corners
+  // one half-edge per pair of neighboring corners; their ids follow one
+  // another, from `first` on
   const std::size_t nc = corners.size();
-  std::vector<int> edges;
-  edges.reserve(nc);
+  const int first = static_cast<int>(heStore_.size());
   int h = kNone;
   for (std::size_t i = 0; i < nc; i++) {
     const int c1 = corners[i];
@@ -90,12 +90,11 @@ int Polyhedron::addFace(const std::vector<int>& corners) {
     heStore_.push_back(HalfEdge{c2, f, kNone, kNone, numHalfEdges()});
     halfEdges_.push_back(h);
     vertex(c1).edge = h;
-    edges.push_back(h);
   }
   face(f).edge = h;
 
   for (std::size_t e = 0; e < nc; e++) {
-    he(edges[e]).next = edges[(e + 1) % nc];
+    he(first + asInt(e)).next = first + asInt((e + 1) % nc);
   }
   return f;
 }
@@ -399,20 +398,22 @@ bool Polyhedron::check(bool holesFilled) const {
   return true;
 }
 
-VertexList::VertexList(Polyhedron& poly) : poly_(poly) {
+VertexList::VertexList(Polyhedron& poly, std::size_t expected) : poly_(poly) {
   // the mesh is empty: nothing to look up
   SL_ASSERT(poly.numVertices() == 0);
+  known_.reserve(expected);
 }
 
 int VertexList::get(float x, float y, float z) {
-  const Vec3 v(x, y, z);
-  const auto it = known_.find(v);
-  if (it != known_.end()) {
-    return it->second;
+  // the next vertex's number, used only when the point is new; vertices
+  // are never erased, so a vertex's number is its index
+  const auto fresh = static_cast<std::uint32_t>(poly_.numVertices());
+  const auto [idx, added] = known_.findOrAdd({x, y, z}, fresh);
+  if (added) {
+    const int v = poly_.addVertex(Vec3(x, y, z));
+    SL_ASSERT(asUnsigned(v) == idx);
   }
-  const int idx = poly_.addVertex(v);
-  known_.emplace(v, idx);
-  return idx;
+  return static_cast<int>(idx);
 }
 
 void eraseFaces(Polyhedron& poly, const std::set<int>& faces) {

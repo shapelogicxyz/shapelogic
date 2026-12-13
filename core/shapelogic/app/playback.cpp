@@ -114,44 +114,45 @@ std::array<float, 4> toQuat(const Mat& rot) {
           static_cast<float>(w / n)};
 }
 
-// The center of the bounding box of a shape's drawing mesh (the faces
-// buildMesh draws), or none for an empty mesh.
-std::optional<Vec> meshCenter(const Voxel& v) {
-  const mesh::Polyhedron poly = mesh::shapeMesh(v, mesh::MeshStyle::Drawing);
-  bool first = true;
-  Vec lo{0, 0, 0};
-  Vec hi{0, 0, 0};
-  for (int i = 0; i < poly.numFaces(); i++) {
-    const int f = poly.faceAt(i);
-    const mesh::Face& face = poly.face(f);
-    if (face.hole || (face.flags & mesh::kFaceInside) != 0) {
-      continue;
-    }
-    const mesh::Vec3 n = poly.faceNormal(f);
-    if (std::isnan(n.x) || std::isnan(n.y) || std::isnan(n.z)) {
-      continue;
-    }
-    int e = face.edge;
-    const int sentinel = e;
-    do {
-      const mesh::Vec3& p = poly.dstPos(e);
-      const Vec q{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)};
-      if (first) {
-        lo = hi = q;
-        first = false;
-      }
-      lo = {std::fmin(lo.x, q.x), std::fmin(lo.y, q.y), std::fmin(lo.z, q.z)};
-      hi = {std::fmax(hi.x, q.x), std::fmax(hi.y, q.y), std::fmax(hi.z, q.z)};
-      e = poly.he(e).next;
-    } while (e != sentinel);
-  }
-  if (first) {
+// drawingCenter as a Vec.
+std::optional<Vec> centerOf(const Voxel& v) {
+  const std::optional<std::array<double, 3>> c = drawingCenter(v);
+  if (!c) {
     return std::nullopt;
   }
-  return Vec{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2};
+  return Vec{(*c)[0], (*c)[1], (*c)[2]};
+}
+
+// Whether a shape has a cell on its grid, which its drawing mesh draws
+// (the sphere mesher passes over a cell off the grid's places; on the
+// other grids such a cell is no cell at all).
+bool hasCell(const Voxel& v) {
+  for (unsigned int z = 0; z < v.getZ(); z++) {
+    for (unsigned int y = 0; y < v.getY(); y++) {
+      for (unsigned int x = 0; x < v.getX(); x++) {
+        if (!v.isEmpty(x, y, z) && v.validCoordinate(asInt(x), asInt(y), asInt(z))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 }  // namespace
+
+std::optional<std::array<double, 3>> drawingCenter(const Voxel& shape) {
+  const std::optional<mesh::MeshBox> box = mesh::drawingBox(shape);
+  if (!box) {
+    return std::nullopt;
+  }
+  // in double, from the floats of the box (the original's buildMesh)
+  std::array<double, 3> c{};
+  for (std::size_t i = 0; i < 3; i++) {
+    c[i] = (static_cast<double>(box->lo[i]) + static_cast<double>(box->hi[i])) / 2;
+  }
+  return c;
+}
 
 std::array<double, 3> stackingCenter(const Puzzle& puzzle, const Problem& problem) {
   const stacking::BoardLayout lay = stacking::layoutBoard(puzzle, problem, false);
@@ -165,8 +166,7 @@ std::array<double, 3> stackingCenter(const Puzzle& puzzle, const Problem& proble
           static_cast<double>(lay.rodHeight) / 2.0};
 }
 
-Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformation,
-                                    mesh::MeshStyle style) {
+Result<std::unique_ptr<Voxel>> orientedShape(const Voxel& shape, unsigned int transformation) {
   if (transformation >= shape.getGridType().getSymmetries().getNumTransformationsMirror()) {
     return fail(Errc::InvalidArgument, "there is no such transformation in this grid");
   }
@@ -174,7 +174,16 @@ Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformat
   if (!v->transform(transformation)) {
     return fail(Errc::Internal, "A piece could not be put into its assembly orientation.");
   }
-  return mesh::shapeDrawMesh(*v, style);
+  return v;
+}
+
+Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformation,
+                                    mesh::MeshStyle style) {
+  Result<std::unique_ptr<Voxel>> v = orientedShape(shape, transformation);
+  if (!v) {
+    return std::unexpected(v.error());
+  }
+  return mesh::shapeDrawMesh(**v, style);
 }
 
 // A placed piece: its shape, starting orientation and what the poses are
@@ -186,12 +195,15 @@ struct PlaybackSampler::Piece {
   int y0 = 0;
   int z0 = 0;
   Mat base0inv = Mat::identity();  // inverse of the matrix of trans0
-  Vec center0{0, 0, 0};            // bounding box center of the trans0 mesh
+  // The center of the trans0 mesh's box (drawingCenter), by which another
+  // orientation is lined up with it: worked out the first time the piece
+  // turns (orient). Most playbacks have no turns and need none.
+  std::optional<Vec> center0;
 
   // What a pose needs of the piece in one orientation. Worked out once
   // for each orientation the piece takes (a clone of the shape, turned,
-  // and for another orientation than trans0 its mesh): a track asks for
-  // every piece at every sample, hundreds a chunk.
+  // and for another orientation than trans0 its center): a track asks
+  // for every piece at every sample, hundreds a chunk.
   struct Orient {
     unsigned int trans = 0;
     float hx = 0;  // the turned shape's hotspot, in mesh units
@@ -202,8 +214,8 @@ struct PlaybackSampler::Piece {
   };
   std::vector<Orient> orients;
 
-  // The piece in orientation t, or null when it cannot take it or its
-  // mesh cannot be made.
+  // The piece in orientation t, or null when it cannot take it or draws
+  // nothing.
   const Orient* orient(unsigned int t);
 };
 
@@ -230,11 +242,18 @@ auto PlaybackSampler::Piece::orient(unsigned int t) -> const Orient* {
     if (std::fabs(o.r.det() - 1) > 1e-6) {
       return nullptr;
     }
-    const std::optional<Vec> ct = meshCenter(*v);
-    if (!ct) {
+    if (!center0) {
+      std::unique_ptr<Voxel> v0 = shape->clone();
+      if (!v0->transform(trans0)) {
+        return nullptr;
+      }
+      center0 = centerOf(*v0);
+    }
+    const std::optional<Vec> ct = centerOf(*v);
+    if (!center0 || !ct) {
       return nullptr;
     }
-    o.d = *ct - o.r * center0;
+    o.d = *ct - o.r * *center0;
   }
   orients.push_back(o);
   return &orients.back();
@@ -320,11 +339,11 @@ Result<PlaybackSampler> PlaybackSampler::make(const Puzzle& puzzle, unsigned int
       if (!v->transform(d.trans0)) {
         return fail(Errc::Internal, "A piece could not be put into its assembly orientation.");
       }
-      const std::optional<Vec> c = meshCenter(*v);
-      if (!c) {
+      // drawingCenter has none for such a piece (its mesh is empty); the
+      // center itself waits until the piece turns
+      if (!hasCell(*v)) {
         return fail(Errc::Internal, "A piece mesh could not be generated.");
       }
-      d.center0 = *c;
       Mat b = Mat::identity();
       v->getTransformMatrix(d.trans0, b.m.data());
       d.base0inv = b.transposed();
@@ -517,6 +536,11 @@ Result<PlaybackTrack> PlaybackSampler::track(const TrackOptions& opt) {
     track.poses.push_back(std::move(row));
   }
   return track;
+}
+
+const Voxel& PlaybackSampler::pieceShape(unsigned int i) const {
+  SL_ASSERT(i < data_.size());
+  return *data_[i].shape;
 }
 
 mesh::DrawMesh PlaybackSampler::pieceMesh(unsigned int i, mesh::MeshStyle style) const {

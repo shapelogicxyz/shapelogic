@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,13 @@ namespace sl::app {
 /// board around it.
 [[nodiscard]] std::array<double, 3> stackingCenter(const Puzzle& puzzle, const Problem& problem);
 
+/// A copy of a shape turned by one of its grid's transformations (an
+/// assembly's Placement.transformation): the space orientedMesh draws, so
+/// that the engine can key its mesh cache on what is drawn. The errors are
+/// orientedMesh's.
+[[nodiscard]] Result<std::unique_ptr<Voxel>> orientedShape(const Voxel& shape,
+                                                           unsigned int transformation);
+
 /// The drawing mesh of a shape turned by one of its grid's
 /// transformations (an assembly's Placement.transformation): what the
 /// 3D view draws for a placed piece. InvalidArgument beyond the grid's
@@ -43,6 +51,15 @@ namespace sl::app {
 /// cannot take the orientation.
 [[nodiscard]] Result<mesh::DrawMesh> orientedMesh(const Voxel& shape, unsigned int transformation,
                                                   mesh::MeshStyle style);
+
+/// The middle of the box around a shape's drawing mesh (mesh::drawingBox:
+/// the faces a view draws), in mesh units: the point by which the
+/// playback lines up a piece's mesh in another orientation with its mesh
+/// in the assembly orientation, as the original's glTF export matched the
+/// two meshes' boxes. Worked out from the cells where the grid's mesher
+/// allows (drawingBox says where), so no mesh is made for it there. None
+/// for a shape that draws nothing.
+[[nodiscard]] std::optional<std::array<double, 3>> drawingCenter(const Voxel& shape);
 
 /// Where a piece is: its mesh (in the assembly orientation, see
 /// PlaybackSampler::pieceMesh) is turned by `rotation` and moved by
@@ -127,6 +144,11 @@ class PlaybackSampler {
 
   /// The keyframes of an animation.
   Result<PlaybackTrack> track(const TrackOptions& options);
+
+  /// The shape of piece i (of pieces()) as the puzzle had it when the
+  /// playback was made, not turned: pieceMesh draws it turned by the
+  /// piece's orientation (orientedShape).
+  [[nodiscard]] const Voxel& pieceShape(unsigned int i) const;
 
   /// The drawing mesh of piece i (of pieces()) in its assembly orientation.
   [[nodiscard]] mesh::DrawMesh pieceMesh(unsigned int i,
