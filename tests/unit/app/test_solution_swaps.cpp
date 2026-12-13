@@ -16,6 +16,7 @@
 #include "shapelogic/base/stop.h"
 #include "shapelogic/grid/grid_type.h"
 #include "shapelogic/grid/symmetries.h"
+#include "shapelogic/grid/types.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/model/problem.h"
@@ -28,6 +29,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -435,6 +437,42 @@ Groups bruteGroups(const SavedLayouts& saved, const Puzzle& p, const Problem& pr
   return groups;
 }
 
+// Whether a turn shows a solution as in a mirror (SwapLink::mirrored), from
+// the result's cells: a mirror of the grid does; on the cube grid a result
+// whose cells all lie in one layer along one axis, and only one, is flat,
+// and seen in its plane a turn that takes that axis to its reverse is a
+// mirror image when it is no mirror of the grid, and the other way round.
+bool seenMirrored(const Puzzle& p, const Problem& pr, unsigned char turn) {
+  const bool mirror = turn >= p.getGridType().getSymmetries().getNumTransformations();
+  if (p.getGridType().getType() != GridKind::Bricks || turn == kTransformUndefined) {
+    return mirror;
+  }
+  const Voxel& result = p.getShape(pr.getResultId());
+  std::array<std::set<unsigned int>, 3> layers;
+  for (unsigned int z = 0; z < result.getZ(); z++) {
+    for (unsigned int y = 0; y < result.getY(); y++) {
+      for (unsigned int x = 0; x < result.getX(); x++) {
+        if (!result.isEmpty(x, y, z)) {
+          layers[0].insert(x);
+          layers[1].insert(y);
+          layers[2].insert(z);
+        }
+      }
+    }
+  }
+  const auto thin = std::ranges::count_if(layers, [](const auto& l) { return l.size() == 1; });
+  if (thin != 1) {
+    return mirror;
+  }
+  const auto axis = static_cast<std::size_t>(
+      std::ranges::find_if(layers, [](const auto& l) { return l.size() == 1; }) - layers.begin());
+  std::array<int, 3> v{};
+  v[axis] = 1;
+  result.transformPoint(&v[0], &v[1], &v[2], turn);
+  REQUIRE(v[axis] != 0);
+  return mirror != (v[axis] < 0);
+}
+
 // findSwaps beside the comparison without a hash, for each of `limits`:
 // the same groups, and each link true by the cells (the pieces it names
 // are the ones of the solution whose cells differ from the other solution
@@ -453,8 +491,7 @@ void checkAgainstCells(const Puzzle& p, const Problem& pr,
       const auto at = static_cast<std::size_t>(t - saved.turns.list.begin());
       REQUIRE(saved.turned[link.like][at].has_value());
       CHECK(differing(saved.own[link.solution], *saved.turned[link.like][at]) == link.pieces);
-      CHECK(link.mirrored ==
-            (link.turn >= p.getGridType().getSymmetries().getNumTransformations()));
+      CHECK(link.mirrored == seenMirrored(p, pr, link.turn));
     }
   }
 }
@@ -579,16 +616,19 @@ TEST_CASE("swaps: the bevel fixture's 43 solutions are 11 groups by two pieces, 
 
     // #34 is #1 seen in a mirror, with two pieces swapped. The tray is one
     // layer of cells, so that mirror image is the tray turned over: a
-    // rotation of the grid, found before any of its mirrors.
+    // rotation of the grid, found before any of its mirrors, and mirrored
+    // as the user sees it.
+    const unsigned int plain = p.getGridType().getSymmetries().getNumTransformations();
     const SwapLink& mirrored = linkOf(by2, 34);
     CHECK(mirrored.like + 1 == 1);
     CHECK(mirrored.turn != 0);
-    CHECK(mirrored.turn < p.getGridType().getSymmetries().getNumTransformations());
-    CHECK_FALSE(mirrored.mirrored);
+    CHECK(mirrored.turn < plain);
+    CHECK(mirrored.mirrored);
     CHECK(pieceNames(p, pr, mirrored.pieces) == std::vector<std::string>{"17 x 20", "20 x 25"});
     // and #37 is #12 so, itself #1 with two pieces swapped as they lie
     CHECK(linkOf(by2, 37).like + 1 == 12);
     CHECK(linkOf(by2, 37).turn == mirrored.turn);
+    CHECK(linkOf(by2, 37).mirrored);
     CHECK(linkOf(by2, 12).like + 1 == 1);
     CHECK(linkOf(by2, 12).turn == 0);
 
@@ -612,6 +652,8 @@ TEST_CASE("swaps: the bevel fixture's 43 solutions are 11 groups by two pieces, 
     CHECK(linkOf(by3, 6).like + 1 == 2);
     CHECK(linkOf(by3, 6).turn != 0);
     CHECK(linkOf(by3, 6).turn != mirrored.turn);
+    CHECK(linkOf(by3, 6).turn < plain);
+    CHECK(linkOf(by3, 6).mirrored);
     CHECK(pieceNames(p, pr, linkOf(by3, 6).pieces) ==
           std::vector<std::string>{"18 x 20", "17 x 20", "18 x 23"});
   }
@@ -673,19 +715,24 @@ TEST_CASE("swaps: the bevel fixture's 43 solutions are 11 groups by two pieces, 
     // rotation of the result, and a tray one layer thick turned over is
     // its mirror image: so the groups are those of the stored settings
     // (not the 16 and 14 of the solutions as saved, which only
-    // keepRotations gives), and no link is a mirror.
+    // keepRotations gives), and no link is a mirror of the grid, though
+    // those that turn the tray over show it mirrored.
     pr.setSolverOptions(kKeepMirrors);
     REQUIRE(solutionSymmetry(p, pr) == SolutionSymmetry{true, false});
     const SwapGroups by2 = swapsOf(p, pr, 2);
     const SwapGroups by3 = swapsOf(p, pr, 3);
     CHECK(numbered(by2.groups) == two);
     CHECK(numbered(by3.groups) == three);
+    const unsigned int plain = p.getGridType().getSymmetries().getNumTransformations();
     for (const SwapGroups* swaps : {&by2, &by3}) {
       for (const SwapLink& link : swaps->removed) {
-        CHECK_FALSE(link.mirrored);
+        CHECK(link.turn < plain);
+        CHECK(link.mirrored == seenMirrored(p, pr, link.turn));
       }
     }
     CHECK(linkOf(by2, 34).turn != 0);
+    CHECK(linkOf(by2, 34).mirrored);
+    CHECK(linkOf(by2, 37).mirrored);
   }
 }
 
@@ -718,6 +765,158 @@ TEST_CASE("swaps: the first of each group in the list's order stays", "[app][swa
         std::vector<unsigned int>{11, 14, 23, 25, 29, 31, 33, 37, 38, 39, 43});
   CHECK(was(kept(swapsOf(p, pr, 3))) ==
         std::vector<unsigned int>{14, 23, 29, 31, 33, 38, 39, 43});
+}
+
+TEST_CASE("swaps: the list taken in another order keeps the first of each group in it",
+          "[app][swaps]") {
+  Puzzle p = loadFixture(kBevel);
+  Problem& pr = p.getProblem(0);
+  const std::vector<Assembly> list = savedAssemblies(pr);
+  const auto n = static_cast<unsigned int>(list.size());
+  // backward: the same as the list sorted backward, by the list's places
+  std::vector<unsigned int> backward(n);
+  for (unsigned int s = 0; s < n; s++) {
+    backward[s] = n - 1 - s;
+  }
+  std::vector<unsigned int> shuffled(n);
+  std::iota(shuffled.begin(), shuffled.end(), 0U);
+  std::mt19937 rng(20261213);
+  std::shuffle(shuffled.begin(), shuffled.end(), rng);
+  for (const std::vector<unsigned int>* order : {&backward, &shuffled}) {
+    Puzzle copy = p;
+    Problem& other = copy.getProblem(0);
+    std::vector<Assembly> reordered;
+    for (const unsigned int s : *order) {
+      reordered.push_back(list[s]);
+    }
+    saveAll(other, reordered);
+    for (const unsigned int limit : {2U, 3U}) {
+      CAPTURE(limit);
+      const Result<SwapGroups> inOrder = findSwapsInOrder(p, pr, limit, *order);
+      REQUIRE(inOrder.has_value());
+      SwapGroups expected = swapsOf(copy, other, limit);
+      for (std::vector<unsigned int>& group : expected.groups) {
+        for (unsigned int& s : group) {
+          s = (*order)[s];
+        }
+      }
+      for (SwapLink& link : expected.removed) {
+        link.solution = (*order)[link.solution];
+        link.like = (*order)[link.like];
+      }
+      CHECK(inOrder->groups == expected.groups);
+      CHECK(inOrder->removed == expected.removed);
+    }
+  }
+  // the list's own order, given or not
+  std::vector<unsigned int> own(n);
+  std::iota(own.begin(), own.end(), 0U);
+  CHECK(findSwapsInOrder(p, pr, 2, own).value().groups == swapsOf(p, pr, 2).groups);
+  CHECK(findSwapsInOrder(p, pr, 2, {}).value().groups == swapsOf(p, pr, 2).groups);
+  // an order that is not the list's places each once
+  std::vector<unsigned int> twice = own;
+  twice[1] = 0;
+  std::vector<unsigned int> past = own;
+  past[0] = n;
+  std::vector<unsigned int> fewer(own.begin(), own.end() - 1);
+  for (const std::vector<unsigned int>* bad : {&twice, &past, &fewer}) {
+    CHECK(findSwapsInOrder(p, pr, 2, *bad).error().code == Errc::InvalidArgument);
+  }
+}
+
+TEST_CASE("swaps: a flat layout turned over is seen mirrored, turned in its plane it is not",
+          "[app][swaps]") {
+  // #1 of the bevel fixture added again, once turned in the tray's plane
+  // and once turned over: each a copy of #1 by a turn alone (no piece
+  // named), the first turned and the second mirrored as the user sees it
+  Puzzle p = loadFixture(kBevel);
+  Problem& pr = p.getProblem(0);
+  const unsigned int plain = p.getGridType().getSymmetries().getNumTransformations();
+  const Turns turns = turnsOf(p, pr);
+  const Voxel& result = p.getShape(pr.getResultId());
+  REQUIRE(result.boundZ1() == result.boundZ2());
+  std::optional<unsigned char> inPlane;
+  std::optional<unsigned char> over;
+  for (const unsigned char t : turns.list) {
+    int x = 0;
+    int y = 0;
+    int z = 1;
+    result.transformPoint(&x, &y, &z, t);
+    if (t == 0 || t >= plain || z == 0) {
+      continue;
+    }
+    // a quarter turn in the plane, and a half turn about an axis in it
+    if (!inPlane && z > 0) {
+      inPlane = t;
+    }
+    if (!over && z < 0) {
+      over = t;
+    }
+  }
+  REQUIRE(inPlane.has_value());
+  REQUIRE(over.has_value());
+  std::vector<Assembly> list = savedAssemblies(pr);
+  const Assembly first = list.front();
+  for (const unsigned char t : {*inPlane, *over}) {
+    const std::optional<Assembly> turned = turnedBy(first, t, p, pr, nullptr);
+    REQUIRE(turned.has_value());
+    REQUIRE_FALSE(*turned == first);
+    list.push_back(*turned);
+  }
+  saveAll(pr, list);
+  for (const unsigned int limit : {2U, 3U}) {
+    CAPTURE(limit);
+    const SwapGroups swaps = swapsOf(p, pr, limit);
+    const SwapLink& turned = linkOf(swaps, 44);
+    CHECK(turned.like == 0);
+    CHECK(turned.turn != 0);
+    CHECK(turned.pieces.empty());
+    CHECK_FALSE(turned.mirrored);
+    const SwapLink& turnedOver = linkOf(swaps, 45);
+    CHECK(turnedOver.like == 0);
+    CHECK(turnedOver.turn < plain);
+    CHECK(turnedOver.pieces.empty());
+    CHECK(turnedOver.mirrored);
+    checkAgainstCells(p, pr, {limit});
+  }
+}
+
+TEST_CASE("swaps: the comparison on a thread of its own", "[app][swaps]") {
+  Puzzle p = loadFixture(kBevel);
+  const Problem& pr = p.getProblem(0);
+  const std::vector<unsigned int> backward = [&pr] {
+    std::vector<unsigned int> order(pr.getNumberOfSavedSolutions());
+    for (unsigned int s = 0; s < order.size(); s++) {
+      order[s] = static_cast<unsigned int>(order.size()) - 1 - s;
+    }
+    return order;
+  }();
+  SECTION("to the end, on its own copy") {
+    SwapSearch search(p, pr, 3, backward);
+    // the copy is its own: the list may change meanwhile
+    p.getProblem(0).removeAllSolutions();
+    search.wait();
+    REQUIRE_FALSE(search.active());
+    CHECK(search.progress() == 1.0);
+    const Result<SwapGroups> found = search.take();
+    REQUIRE(found.has_value());
+    CHECK(found->groups.size() == 8);
+    CHECK(search.puzzle().getProblem(0).getNumberOfSavedSolutions() == 43);
+    const Puzzle fresh = loadFixture(kBevel);
+    CHECK(found->groups ==
+          findSwapsInOrder(fresh, fresh.getProblem(0), 3, backward).value().groups);
+  }
+  SECTION("stopped: no groups, or every one if it ended first") {
+    SwapSearch search(p, pr, 2, {});
+    search.stop();
+    search.wait();
+    const Result<SwapGroups> found = search.take();
+    if (found) {
+      CHECK(found->groups == swapsOf(p, pr, 2).groups);
+    } else {
+      CHECK(found.error().code == Errc::InvalidState);
+    }
+  }
 }
 
 // ---- made-up puzzles: each part of the rule ------------------------------------------

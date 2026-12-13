@@ -10,11 +10,14 @@
 
 #include "shapelogic/app/merge_keys.h"
 #include "shapelogic/base/assert.h"
+#include "shapelogic/grid/grid_type.h"
+#include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/stacking.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <optional>
@@ -234,6 +237,50 @@ class Joined {
   std::vector<unsigned int> parent_;
 };
 
+// Whether a turn shows a solution as in a mirror (SwapLink::mirrored).
+class MirrorSeen {
+ public:
+  MirrorSeen(const Puzzle& puzzle, const Problem& problem) {
+    // On the cube grid a result one cell thick along one axis, and only
+    // one, is a flat layout (a tray). Thin along two axes it is a bar,
+    // which has no plane to be seen in; other grids' cells have no such
+    // axis to tell by.
+    if (puzzle.getGridType().getType() != GridKind::Bricks || !problem.resultValid()) {
+      return;
+    }
+    const Voxel& result = puzzle.getShape(problem.getResultId());
+    const std::array<unsigned int, 3> size{result.boundX2() - result.boundX1(),
+                                           result.boundY2() - result.boundY1(),
+                                           result.boundZ2() - result.boundZ1()};
+    if (std::ranges::count(size, 0U) == 1) {
+      thin_ = static_cast<int>(std::ranges::find(size, 0U) - size.begin());
+      result_ = &result;
+    }
+  }
+
+  // A mirror of the grid shows the solution mirrored; a flat layout is
+  // seen mirrored in its plane when the turn turns its thin axis round
+  // and is no mirror, or keeps that axis and is one (a mirror across the
+  // plane itself leaves the layout as it lies).
+  [[nodiscard]] bool operator()(const SolutionTurn& turn) const {
+    if (result_ == nullptr || turn.transformation == kTransformUndefined) {
+      return turn.mirror;
+    }
+    std::array<double, 9> m{};
+    result_->getTransformMatrix(turn.transformation, m.data());
+    const auto at = static_cast<std::size_t>(thin_ * 3 + thin_);
+    // (a turn of the result onto itself keeps its one thin axis)
+    if (m[at] == 0) {
+      return turn.mirror;
+    }
+    return turn.mirror != (m[at] < 0);
+  }
+
+ private:
+  const Voxel* result_ = nullptr;
+  int thin_ = 0;
+};
+
 bool comparable(const Puzzle& puzzle, const Problem& problem) {
   return !sliding::isSliding(puzzle) && !stacking::isStacking(puzzle) && problem.resultValid();
 }
@@ -297,10 +344,20 @@ Result<SwapGroups> findSwaps(const Puzzle& puzzle, const Problem& problem, unsig
   return detail::findSwapsHashed(puzzle, problem, limit, ~std::uint64_t{0}, stop, progress);
 }
 
+Result<SwapGroups> findSwapsInOrder(const Puzzle& puzzle, const Problem& problem,
+                                    unsigned int limit, std::span<const unsigned int> order,
+                                    const StopToken& stop,
+                                    const std::function<void(double)>& progress) {
+  return detail::findSwapsHashed(puzzle, problem, limit, ~std::uint64_t{0}, stop, progress, order);
+}
+
+// Below, a solution is told by its place in the order taken (`listed`
+// gives its place in the list), and the answer names the list's places.
 Result<SwapGroups> detail::findSwapsHashed(const Puzzle& puzzle, const Problem& problem,
                                            unsigned int limit, std::uint64_t hashMask,
                                            const StopToken& stop,
-                                           const std::function<void(double)>& progress) {
+                                           const std::function<void(double)>& progress,
+                                           std::span<const unsigned int> order) {
   if (limit != 2 && limit != 3) {
     return fail(Errc::InvalidArgument, "the number of pieces that may differ is 2 or 3, not " +
                                            std::to_string(limit));
@@ -312,13 +369,38 @@ Result<SwapGroups> detail::findSwapsHashed(const Puzzle& puzzle, const Problem& 
     return stopped();
   }
   const unsigned int n = problem.getNumberOfSavedSolutions();
+  std::vector<unsigned int> listed(n);
+  if (order.empty()) {
+    for (unsigned int s = 0; s < n; s++) {
+      listed[s] = s;
+    }
+  } else {
+    std::vector<char> seen(n, 0);
+    bool each = order.size() == n;
+    for (std::size_t s = 0; s < order.size() && each; s++) {
+      each = order[s] < n && seen[order[s]] == 0;
+      if (each) {
+        seen[order[s]] = 1;
+        listed[s] = order[s];
+      }
+    }
+    if (!each) {
+      return fail(Errc::InvalidArgument,
+                  "the order of the solutions must name each of the " + std::to_string(n) +
+                      " once");
+    }
+  }
+  const auto solutionAt = [&problem, &listed](unsigned int s) -> const Solution& {
+    return problem.getSavedSolution(listed[s]);
+  };
   SwapGroups out;
   if (!comparable(puzzle, problem)) {
     for (unsigned int s = 0; s < n; s++) {
-      out.groups.push_back({s});
+      out.groups.push_back({listed[s]});
     }
     return out;
   }
+  const MirrorSeen mirrorSeen(puzzle, problem);
 
   SolutionKeyer keyer(puzzle, problem, solutionSymmetry(puzzle, problem));
   const std::vector<SolutionTurn> turns = keyer.turns();
@@ -332,7 +414,7 @@ Result<SwapGroups> detail::findSwapsHashed(const Puzzle& puzzle, const Problem& 
     if (stop.stopRequested()) {
       return stopped();
     }
-    const Solution& solution = problem.getSavedSolution(s);
+    const Solution& solution = solutionAt(s);
     if (!keyer.fits(solution)) {
       continue;
     }
@@ -396,7 +478,7 @@ Result<SwapGroups> detail::findSwapsHashed(const Puzzle& puzzle, const Problem& 
       const unsigned int u = queue[done];
       const auto firstFound = static_cast<std::ptrdiff_t>(queue.size());
       const std::vector<std::optional<Side>> sides =
-          sidesOf(keyer, problem.getSavedSolution(u), hashMask);
+          sidesOf(keyer, solutionAt(u), hashMask);
       for (const std::optional<Side>& side : sides) {
         if (!side) {
           continue;
@@ -473,28 +555,88 @@ Result<SwapGroups> detail::findSwapsHashed(const Puzzle& puzzle, const Problem& 
         reached[s] = 1;
         queue.push_back(s);
         if (likeSides.empty()) {
-          likeSides = sidesOf(keyer, problem.getSavedSolution(like), hashMask);
+          likeSides = sidesOf(keyer, solutionAt(like), hashMask);
         }
         auto closest = closestTurn(own[s], likeSides, limit);
         if (!closest) {
           // only this one turned is like the other: that turn, and the
           // other's pieces
-          closest = closestTurn(
-              own[like], sidesOf(keyer, problem.getSavedSolution(s), hashMask), limit);
+          closest = closestTurn(own[like], sidesOf(keyer, solutionAt(s), hashMask), limit);
         }
         SL_ASSERT(closest.has_value());
         const SolutionTurn& turn = turns[closest->first];
         out.removed.push_back(
-            SwapLink{s, like, turn.transformation, turn.mirror, std::move(closest->second)});
+            SwapLink{s, like, turn.transformation, mirrorSeen(turn), std::move(closest->second)});
       }
     }
   }
   std::sort(out.removed.begin(), out.removed.end(),
             [](const SwapLink& a, const SwapLink& b) { return a.solution < b.solution; });
+  // the list's places
+  for (std::vector<unsigned int>& group : out.groups) {
+    for (unsigned int& s : group) {
+      s = listed[s];
+    }
+  }
+  for (SwapLink& link : out.removed) {
+    link.solution = listed[link.solution];
+    link.like = listed[link.like];
+  }
   if (progress) {
     progress(1.0);
   }
   return out;
+}
+
+// ---- SwapSearch ----------------------------------------------------------------------
+
+namespace {
+
+// The problem alone with the puzzle's shapes and colors, on its grid:
+// what findSwaps reads.
+std::unique_ptr<Puzzle> problemCopy(const Puzzle& puzzle, const Problem& problem) {
+  auto copy = std::make_unique<Puzzle>(puzzle.getGridType());
+  copy->setTray(puzzle.tray());
+  for (unsigned int c = 0; c < puzzle.colorNumber(); c++) {
+    const Rgb rgb = puzzle.getColor(c);
+    (void)copy->addColor(rgb.r, rgb.g, rgb.b);
+  }
+  for (unsigned int i = 0; i < puzzle.getNumberOfShapes(); i++) {
+    (void)copy->addShape(puzzle.getShape(i).clone());
+  }
+  // with its solutions (addProblem copies the definition alone)
+  (void)copy->appendProblem(problem);
+  return copy;
+}
+
+}  // namespace
+
+SwapSearch::SwapSearch(const Puzzle& puzzle, const Problem& problem, unsigned int limit,
+                       std::vector<unsigned int> order)
+    : puzzle_(problemCopy(puzzle, problem)),
+      limit_(limit),
+      order_(std::move(order)),
+      end_(fail(Errc::InvalidState, "the comparison of the solutions has not ended")) {
+  start();
+}
+
+SwapSearch::~SwapSearch() { finish(); }
+
+void SwapSearch::run() {
+  Result<SwapGroups> end =
+      findSwapsInOrder(*puzzle_, puzzle_->getProblem(0), limit_, order_, stop_.token(),
+                       [this](double done) { progress_.store(done, std::memory_order_relaxed); });
+  const std::lock_guard<std::mutex> lock(mutex_);
+  end_ = std::move(end);
+}
+
+Result<SwapGroups> SwapSearch::take() {
+  SL_ASSERT_MSG(!active(), "a comparison's groups are taken once it has ended");
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (failure_) {
+    return fail(Errc::Internal, *failure_);
+  }
+  return std::move(end_);
 }
 
 }  // namespace sl::app

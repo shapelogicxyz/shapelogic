@@ -2,13 +2,16 @@
 // Solving from the document (decision 0011): what is refused while a run
 // is active and what goes on, what an edit does to a paused solve, reads
 // of a solving problem from the owner's thread (the [parallel] case is for
-// ThreadSanitizer), and the autosave flow. New.
+// ThreadSanitizer), the autosave flow, and the saved solutions that are
+// one another with similar pieces swapped removed. New.
 #include "app_test_helpers.h"
 #include "../scratch_dir.h"
 
 #include "shapelogic/app/document.h"
+#include "shapelogic/app/solution_swaps.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/model/problem.h"
+#include "shapelogic/model/sliding.h"
 #include "shapelogic/model/solution.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -70,6 +73,28 @@ Totals totals(const Document& d, unsigned int p) {
     REQUIRE(pr.getSolveState() == ProblemState::Solved);
     return Totals{pr.getNumAssemblies(), pr.getNumSolutions()};
   });
+}
+
+// The ids of a problem's saved solutions, in the list's order.
+std::vector<std::uint64_t> savedIds(const Document& d, unsigned int p) {
+  return d.readProblem(p, [](const Problem& pr) {
+    std::vector<std::uint64_t> ids;
+    for (unsigned int s = 0; s < pr.getNumberOfSavedSolutions(); s++) {
+      ids.push_back(pr.getSavedSolution(s).getId());
+    }
+    return ids;
+  });
+}
+
+// The ids of the first solution of each group.
+std::vector<std::uint64_t> firstIds(const Document& d, unsigned int p, const SwapGroups& found) {
+  const std::vector<std::uint64_t> ids = savedIds(d, p);
+  std::vector<std::uint64_t> out;
+  for (const std::vector<unsigned int>& group : found.groups) {
+    out.push_back(ids[group.front()]);
+  }
+  std::ranges::sort(out);
+  return out;
 }
 
 void solveToEnd(Document& d, Id p, const SolveOptions& o) {
@@ -634,4 +659,141 @@ TEST_CASE("document solving: reading while a run is active", "[app][solving][par
   // a playback of a solution found
   const Id sol = d.readProblem(0, [](const Problem& pr) { return pr.getSavedSolution(0).getId(); });
   CHECK(d.playback(p, sol).has_value());
+}
+
+TEST_CASE("document solving: the swaps of similar pieces removed, as one step",
+          "[app][solving][swaps]") {
+  struct Case {
+    SolutionsToDelete which;
+    unsigned int limit;
+    std::size_t left;
+    const char* step;
+  };
+  for (const Case& c : {Case{SolutionsToDelete::Swaps2, 2, 11, "Remove swaps of 2 similar pieces"},
+                        Case{SolutionsToDelete::Swaps3, 3, 8,
+                             "Remove swaps of 2 or 3 similar pieces"}}) {
+    CAPTURE(c.limit);
+    Document d = openFixture("swaps/SquareDissection-bevel1.xmpuzzle");
+    const Id p = d.problemIds().front();
+    const std::vector<std::uint64_t> before = savedIds(d, 0);
+    REQUIRE(before.size() == 43);
+    const Totals counts = totals(d, 0);
+    const std::vector<std::uint64_t> firsts =
+        firstIds(d, 0, findSwaps(d.puzzle(), d.puzzle().getProblem(0), c.limit).value());
+    const std::size_t steps = d.history().undo.size();
+
+    REQUIRE(d.deleteSolutions(p, c.which).has_value());
+    // one step, the first of each group left in the list's order, the
+    // run's counts as they were
+    CHECK(d.history().undo.size() == steps + 1);
+    CHECK(d.history().undo.back() == c.step);
+    std::vector<std::uint64_t> left = savedIds(d, 0);
+    CHECK(left.size() == c.left);
+    CHECK(std::ranges::is_sorted(left, {}, [&before](std::uint64_t id) {
+      return std::ranges::find(before, id) - before.begin();
+    }));
+    std::ranges::sort(left);
+    CHECK(left == firsts);
+    CHECK(totals(d, 0) == counts);
+    // nothing more to remove: no step
+    const std::uint64_t rev = d.revision();
+    REQUIRE(d.deleteSolutions(p, c.which).has_value());
+    CHECK(d.revision() == rev);
+    CHECK(d.history().undo.size() == steps + 1);
+
+    // saved and opened again: the solutions left, and the counts
+    const ScratchDir scratch("swaps_removed");
+    const std::filesystem::path path = scratch.path() / "swaps.xmpuzzle";
+    REQUIRE(d.save(path).has_value());
+    const Document again = Document::open(path).value();
+    CHECK(again.puzzle().getProblem(0).getNumberOfSavedSolutions() == c.left);
+    CHECK(totals(again, 0) == counts);
+
+    // undo brings every one back in its place
+    REQUIRE(d.undo().has_value());
+    CHECK(savedIds(d, 0) == before);
+    CHECK(totals(d, 0) == counts);
+    REQUIRE(d.redo().has_value());
+    CHECK(savedIds(d, 0).size() == c.left);
+  }
+}
+
+TEST_CASE("document solving: the swaps removed in the order shown, or as found before",
+          "[app][solving][swaps]") {
+  Document d = openFixture("swaps/SquareDissection-bevel1.xmpuzzle");
+  const Id p = d.problemIds().front();
+  const std::vector<std::uint64_t> before = savedIds(d, 0);
+  SwapsToDelete backward;
+  for (unsigned int s = 0; s < before.size(); s++) {
+    backward.order.push_back(static_cast<unsigned int>(before.size()) - 1 - s);
+  }
+  const SwapGroups found =
+      findSwapsInOrder(d.puzzle(), d.puzzle().getProblem(0), 2, backward.order).value();
+  // the first of each group taken backward: the last of each as it is
+  const std::vector<std::uint64_t> lasts = firstIds(d, 0, found);
+  CHECK(lasts != firstIds(d, 0, findSwaps(d.puzzle(), d.puzzle().getProblem(0), 2).value()));
+  SECTION("worked out") {
+    REQUIRE(d.deleteSolutions(p, SolutionsToDelete::Swaps2, 0, backward).has_value());
+  }
+  SECTION("as found") {
+    backward.found = &found;
+    REQUIRE(d.deleteSolutions(p, SolutionsToDelete::Swaps2, 0, backward).has_value());
+  }
+  std::vector<std::uint64_t> left = savedIds(d, 0);
+  std::ranges::sort(left);
+  CHECK(left == lasts);
+  // an order that is not the list's
+  REQUIRE(d.undo().has_value());
+  SwapsToDelete wrong;
+  wrong.order = {0, 1};
+  CHECK(d.deleteSolutions(p, SolutionsToDelete::Swaps2, 0, wrong).error().code ==
+        Errc::InvalidArgument);
+  CHECK(savedIds(d, 0) == before);
+}
+
+TEST_CASE("document solving: copies of a solution by a turn alone are removed with its group",
+          "[app][solving][swaps]") {
+  // #44 and #45 are #1 turned in the plane and turned over (no piece moved)
+  Result<Document> opened = Document::openBytes(io::writePuzzle(test::bevelWithTurnedCopies()));
+  REQUIRE(opened.has_value());
+  Document& d = *opened;
+  const Id p = d.problemIds().front();
+  const std::vector<std::uint64_t> before = savedIds(d, 0);
+  REQUIRE(before.size() == 45);
+  const SwapGroups found = findSwaps(d.puzzle(), d.puzzle().getProblem(0), 2).value();
+  REQUIRE(found.groups.size() == 11);
+  REQUIRE(found.groups.front().size() == 6);
+  for (const unsigned int copy : {43U, 44U}) {
+    const auto link = std::ranges::find(found.removed, copy, &SwapLink::solution);
+    REQUIRE(link != found.removed.end());
+    CHECK(link->like == 0);
+    CHECK(link->pieces.empty());
+    CHECK(link->mirrored == (copy == 44));
+  }
+  REQUIRE(d.deleteSolutions(p, SolutionsToDelete::Swaps2).has_value());
+  const std::vector<std::uint64_t> left = savedIds(d, 0);
+  CHECK(left.size() == 11);
+  CHECK(std::ranges::find(left, before[43]) == left.end());
+  CHECK(std::ranges::find(left, before[44]) == left.end());
+  CHECK(left.front() == before.front());
+}
+
+TEST_CASE("document solving: a sliding puzzle's solutions are no swaps", "[app][solving][swaps]") {
+  // move sequences, not layouts: each is alone, and nothing is removed,
+  // not even a second copy of a solution
+  Puzzle twice = openFixture("test_sliding_solver.xmpuzzle").puzzle();
+  REQUIRE(sliding::isSliding(twice));
+  Problem& pr = twice.getProblem(0);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 1);
+  (void)pr.adoptSolution(Solution(pr.getSavedSolution(0)));
+  Document slide = Document::openBytes(io::writePuzzle(twice)).value();
+  const Id q = slide.problemIds().front();
+  const std::vector<std::uint64_t> saved = savedIds(slide, 0);
+  REQUIRE(saved.size() == 2);
+  const std::size_t steps = slide.history().undo.size();
+  for (const SolutionsToDelete which : {SolutionsToDelete::Swaps2, SolutionsToDelete::Swaps3}) {
+    REQUIRE(slide.deleteSolutions(q, which).has_value());
+  }
+  CHECK(slide.history().undo.size() == steps);
+  CHECK(savedIds(slide, 0) == saved);
 }

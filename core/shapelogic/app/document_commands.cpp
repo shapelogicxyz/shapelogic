@@ -17,6 +17,7 @@
 #include "shapelogic/app/document.h"
 
 #include "shapelogic/app/document_internal.h"
+#include "shapelogic/app/solution_swaps.h"
 #include "shapelogic/app/tray_board.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/base/int_cast.h"
@@ -35,6 +36,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace sl::app {
 
@@ -1500,12 +1502,16 @@ Result<void> Document::setSolverOptions(Id problem,
 
 // ---- solutions ---------------------------------------------------------------------
 
-Result<void> Document::deleteSolutions(Id problem, SolutionsToDelete which, Id solution) {
+Result<void> Document::deleteSolutions(Id problem, SolutionsToDelete which, Id solution,
+                                       const SwapsToDelete& swaps) {
   const Result<unsigned int> p = freeProblem(problem);
   if (!p) {
     return std::unexpected(p.error());
   }
   Problem& pr = puzzle_->getProblem(*p);
+  if (which == SolutionsToDelete::Swaps2 || which == SolutionsToDelete::Swaps3) {
+    return deleteSwaps(problem, *p, which == SolutionsToDelete::Swaps2 ? 2 : 3, swaps);
+  }
   unsigned int sol = 0;
   if (which == SolutionsToDelete::One || which == SolutionsToDelete::Before ||
       which == SolutionsToDelete::After) {
@@ -1530,6 +1536,9 @@ Result<void> Document::deleteSolutions(Id problem, SolutionsToDelete which, Id s
         return i > sol;
       case SolutionsToDelete::WithoutDisassembly:
         return s.getDisassemblyInfo() == nullptr;
+      case SolutionsToDelete::Swaps2:
+      case SolutionsToDelete::Swaps3:
+        break;
     }
     return false;
   };
@@ -1543,6 +1552,43 @@ Result<void> Document::deleteSolutions(Id problem, SolutionsToDelete which, Id s
   StepGuard g(*this, "Remove assemblies");
   touchProblem(*p);
   (void)pr.removeSolutionsIf(goes);
+  lastChange_.problems = {problem};
+  g.commit(kChangeSolutions);
+  return {};
+}
+
+Result<void> Document::deleteSwaps(Id problem, unsigned int index, unsigned int limit,
+                                   const SwapsToDelete& swaps) {
+  Problem& pr = puzzle_->getProblem(index);
+  const unsigned int n = pr.getNumberOfSavedSolutions();
+  SwapGroups worked;
+  const SwapGroups* found = swaps.found;
+  if (found == nullptr) {
+    Result<SwapGroups> r = findSwapsInOrder(*puzzle_, pr, limit, swaps.order);
+    if (!r) {
+      return std::unexpected(r.error());
+    }
+    worked = std::move(*r);
+    found = &worked;
+  }
+  // each but a group's first goes
+  std::vector<char> goes(n, 0);
+  std::size_t listed = 0;
+  for (const std::vector<unsigned int>& group : found->groups) {
+    for (std::size_t k = 0; k < group.size(); k++) {
+      SL_ASSERT_MSG(group[k] < n, "the groups found are of another list");
+      goes[group[k]] = k > 0 ? 1 : 0;
+    }
+    listed += group.size();
+  }
+  SL_ASSERT_MSG(listed == n, "the groups found are of another list");
+  if (std::ranges::find(goes, 1) == goes.end()) {
+    return {};
+  }
+  StepGuard g(*this, limit == 2 ? "Remove swaps of 2 similar pieces"
+                                : "Remove swaps of 2 or 3 similar pieces");
+  touchProblem(index);
+  (void)pr.removeSolutionsIf([&goes](std::size_t i, const Solution&) { return goes[i] != 0; });
   lastChange_.problems = {problem};
   g.commit(kChangeSolutions);
   return {};

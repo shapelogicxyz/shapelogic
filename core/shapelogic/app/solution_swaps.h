@@ -23,13 +23,17 @@
 /// (SolutionKeyer::fits) is in no group but its own; take-aparts play no
 /// part.
 
+#include "shapelogic/app/background_job.h"
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/stop.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <span>
 #include <vector>
 
 namespace sl::app {
@@ -45,7 +49,11 @@ struct SwapLink {
   /// `pieces`: the grid's transformation (0: as it is; kTransformUndefined
   /// where the grid names none for a mirror followed by a rotation).
   unsigned char turn = 0;
-  /// The turn is a mirror image.
+  /// The turn shows the solution as in a mirror: the turn is a mirror of
+  /// the grid, or, on the cube grid, the result is one cell thick along
+  /// one axis (a flat layout) and the turn turns that axis round, which
+  /// shows the layout's mirror image in its plane (a mirror that turns
+  /// that axis round shows it turned in its plane, and is not).
   bool mirrored = false;
   /// The pieces of `solution` (in the problem's piece order) that do not
   /// lie as in `like` turned: one to the limit, ascending; none where the
@@ -57,11 +65,12 @@ struct SwapLink {
 /// The groups of similar saved solutions of a problem.
 struct SwapGroups {
   /// Every saved solution's place in the list, group by group: a group in
-  /// the list's order, the groups in the order of their first solutions. A
-  /// group's first solution stays, its others are the ones to remove.
+  /// the list's order (or the order findSwapsInOrder was given), the
+  /// groups in the order of their first solutions. A group's first
+  /// solution stays, its others are the ones to remove.
   std::vector<std::vector<unsigned int>> groups;
-  /// One for each solution to remove, in the list's order: the link that
-  /// put it in its group.
+  /// One for each solution to remove, in the same order: the link that put
+  /// it in its group.
   std::vector<SwapLink> removed;
 };
 
@@ -80,21 +89,76 @@ struct SwapGroups {
                                            unsigned int limit, const StopToken& stop = {},
                                            const std::function<void(double)>& progress = {});
 
+/// findSwaps with the list taken in `order` (the saved list's places, each
+/// once: the order the list is shown in, so that the first of each group
+/// in it stays); empty: the list's own order. The groups and the links are
+/// in that order, and name the solutions by their places in the list.
+/// `InvalidArgument` when `order` is not the list's places each once.
+[[nodiscard]] Result<SwapGroups> findSwapsInOrder(const Puzzle& puzzle, const Problem& problem,
+                                                  unsigned int limit,
+                                                  std::span<const unsigned int> order,
+                                                  const StopToken& stop = {},
+                                                  const std::function<void(double)>& progress = {});
+
 /// How much work findSwaps has on `problem`: its saved solutions times the
 /// turns times the sets of 1 to `limit` of its pieces (every piece taken
 /// for placed). A caller runs it in the background above some 10 million.
 [[nodiscard]] double swapComparisons(const Puzzle& puzzle, const Problem& problem,
                                      unsigned int limit);
 
+/// The bound of swapComparisons up to which the engine answers in its
+/// reply: some 0.1 s in the release build (7 to 11 ns a comparison, timed
+/// on lists of 2,000 to 10,000 solutions of 12 to 30 pieces); a longer
+/// list is compared by a SwapSearch, with progress and a stop.
+inline constexpr double kSwapComparisonsInPlace = 1e7;
+
+/// findSwapsInOrder on a thread of its own, with its progress and a stop:
+/// how a long list is compared without holding up the caller. It works on
+/// a copy of the problem and the shapes it names, made by the constructor,
+/// so the document may change or go meanwhile.
+class SwapSearch final : public BackgroundJob {
+ public:
+  /// Starts at once, on a copy of `problem` (of `puzzle`, read while no
+  /// solve writes it: Document::readProblem) and of the puzzle's shapes.
+  SwapSearch(const Puzzle& puzzle, const Problem& problem, unsigned int limit,
+             std::vector<unsigned int> order);
+  /// Stops and waits.
+  ~SwapSearch() override;
+  SwapSearch(const SwapSearch&) = delete;
+  SwapSearch& operator=(const SwapSearch&) = delete;
+
+  /// How far it is, 0 to 1. Any thread.
+  [[nodiscard]] double progress() const { return progress_.load(std::memory_order_relaxed); }
+  /// Once it has ended (active() is false), once: the groups, or why there
+  /// are none (findSwapsInOrder's errors, `InvalidState` when stopped;
+  /// `Internal` with what an exception said).
+  [[nodiscard]] Result<SwapGroups> take();
+  /// The copy it compares (its problem 0 the problem), which the groups'
+  /// places are of: read once it has ended.
+  [[nodiscard]] const Puzzle& puzzle() const { return *puzzle_; }
+
+ private:
+  void run() override;
+
+  std::unique_ptr<Puzzle> puzzle_;
+  unsigned int limit_;
+  std::vector<unsigned int> order_;
+  std::atomic<double> progress_{0};
+  /// What findSwapsInOrder answered; under mutex_.
+  Result<SwapGroups> end_;
+};
+
 namespace detail {
 
-/// findSwaps with the pieces' hash values cut to the bits of `hashMask`: a
-/// test's way to make them collide. The groups must not depend on it (a
-/// pair found by hash is compared piece by piece before it is linked).
+/// findSwapsInOrder with the pieces' hash values cut to the bits of
+/// `hashMask`: a test's way to make them collide. The groups must not
+/// depend on it (a pair found by hash is compared piece by piece before it
+/// is linked).
 [[nodiscard]] Result<SwapGroups> findSwapsHashed(const Puzzle& puzzle, const Problem& problem,
                                                  unsigned int limit, std::uint64_t hashMask,
                                                  const StopToken& stop,
-                                                 const std::function<void(double)>& progress);
+                                                 const std::function<void(double)>& progress,
+                                                 std::span<const unsigned int> order = {});
 
 }  // namespace detail
 
