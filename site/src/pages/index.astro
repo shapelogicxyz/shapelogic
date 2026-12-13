@@ -81,6 +81,53 @@ import '../styles/landing.css';
 
       <section class="blog" aria-labeledby="news-heading">
         <h2 class="blog-heading" id="news-heading">News</h2>
+        <article class="post" aria-labeledby="post-v2-4">
+          <p class="post-meta">
+            <time datetime="2026-12-12">12 December 2026</time> · Release
+          </p>
+          <h3 id="post-v2-4">ShapeLogic v2.4: a pause keeps the move's work</h3>
+          <p>
+            Version 2.4 makes long sliding searches safe to pause, save and close, and adds tools to
+            merge puzzle files and to clean up solution lists.
+          </p>
+          <ul>
+            <li>
+              <strong>A pause keeps the move's work.</strong> Pause in the middle of an hour-long
+              move and Continue goes on from where it stopped, so almost nothing is lost. Closing,
+              quitting or a shutdown keep it too, and Pause can also wait for the end of the move.
+            </li>
+            <li>
+              <strong>Save never pauses a solve.</strong> Save writes the file at once and the solve
+              goes on. Each save keeps a backup for 90 days, under View ▸ Manage Save Files.
+            </li>
+            <li>
+              <strong>Merge 2 Puzzle Files.</strong> Bring another copy of a puzzle into the open
+              one, choosing what to take, in the app or with <code>shapelogic_cli --merge</code>.
+            </li>
+            <li>
+              <strong>Remove swaps of similar pieces.</strong> Two new items in Manage solutions
+              remove the solutions that differ only by two or three similar pieces trading places,
+              keeping the first of each group.
+            </li>
+            <li>
+              <strong>Choosing a solution without the wait.</strong> Another solution shows at once,
+              even for puzzles of big flat pieces.
+            </li>
+            <li>
+              <strong>Tilted Square: the other tilts.</strong> After a solve, the Solver also tries
+              the pieces at the tray's other tilts.
+            </li>
+          </ul>
+          <p>
+            Read more in <a href="/docs/solver-tab/">Solver Tab</a>,
+            <a href="/docs/merging-files/">Merging Files</a> and
+            <a href="/docs/puzzle-types/sliding/">Sliding</a>. Many small bug fixes and
+            improvements.
+          </p>
+          <p>
+            <a href="https://github.com/shapelogicxyz/shapelogic/releases/latest">Release notes and downloads on GitHub</a>
+          </p>
+        </article>
         <article class="post" aria-labeledby="post-v2-3">
           <p class="post-meta">
             <time datetime="2026-12-04">4 December 2026</time> · Release
@@ -117,9 +164,7 @@ import '../styles/landing.css';
             improvements.
           </p>
           <p>
-            <a href="https://github.com/shapelogicxyz/shapelogic/releases/tag/v2.3"
-              >Download v2.3 on GitHub</a
-            >
+            <a href="https://github.com/shapelogicxyz/shapelogic/releases/latest">Release notes and downloads on GitHub</a>
           </p>
         </article>
 
