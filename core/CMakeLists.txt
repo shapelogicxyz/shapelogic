@@ -21,6 +21,7 @@ add_library(sl_core STATIC
   shapelogic/app/playback.cpp
   shapelogic/app/queries.cpp
   shapelogic/app/shape_tools.cpp
+  shapelogic/app/solution_swaps.cpp
   shapelogic/app/solve_setup.cpp
   shapelogic/app/tilt_fit.cpp
   shapelogic/app/unsaved_changes.cpp

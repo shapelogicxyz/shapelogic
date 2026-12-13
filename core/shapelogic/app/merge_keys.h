@@ -151,6 +151,42 @@ struct SolutionSymmetry {
   return SolutionSymmetry{rotations, rotations && a.mirrors && b.mirrors};
 }
 
+/// One placed piece of an assembly turned: its part and its form (the
+/// cells it fills and how it looks there, as SolutionKeyer tells a piece).
+struct PieceForm {
+  /// The piece's place in the turned assembly, in the problem's piece
+  /// order: the piece's own number as it is and under a rotation. A mirror
+  /// image has the placed pieces of each part before its others, and the
+  /// pieces of a twin pair in each other's places.
+  unsigned int piece = 0;
+  /// The part of the problem the piece is of.
+  unsigned int part = 0;
+  MergeKey form;
+};
+
+/// The pieces of an assembly under one turn: the placed ones in piece
+/// order, and how many pieces of each part are not placed.
+struct TurnedPieces {
+  std::vector<PieceForm> placed;
+  std::vector<unsigned int> unplaced;
+};
+
+/// A solution's pieces under each turn a SolutionKeyer takes it by
+/// (SolutionKeyer::turns, the solution as it is first); none where the
+/// turn gives no solution of the problem.
+using PieceForms = std::vector<std::optional<TurnedPieces>>;
+
+/// One turn a SolutionKeyer takes a solution by.
+struct SolutionTurn {
+  /// The grid's transformation that turns the whole assembly so (0: as it
+  /// is); kTransformUndefined where the grid names none for a mirror
+  /// followed by a rotation.
+  unsigned char transformation = 0;
+  /// The turn is a mirror image.
+  bool mirror = false;
+  bool operator==(const SolutionTurn&) const = default;
+};
+
 /// The keys of the solutions of one problem: two solutions of problems
 /// with equal definitions are the same solution when their keys are equal.
 /// A key is worked out against the puzzle's own shapes, so it depends
@@ -215,6 +251,21 @@ class SolutionKeyer {
 
   /// The symmetry applied: `symmetry` as far as the problem has it.
   [[nodiscard]] SolutionSymmetry symmetry() const;
+
+  /// The turns of symmetry(), the ones key() takes its smallest form over:
+  /// none first, then the result's other rotations, then (with mirrors)
+  /// one mirror of the result's and that mirror followed by each rotation.
+  [[nodiscard]] std::vector<SolutionTurn> turns() const;
+
+  /// The pieces of an assembly solution under each of turns(): the forms
+  /// key() is made of, piece by piece, so that two solutions can be
+  /// compared by the pieces that lie alike (solution_swaps.h). A turn that
+  /// gives no solution has none, as key() leaves it out (a mirror image
+  /// that needs a mirrored piece or the wrong number of pieces of a shape).
+  /// Every turn has none for a solution whose placements are not the
+  /// problem's (another number of them, or an orientation a piece cannot
+  /// take). Of a sliding or stacking solution: the start layout, as it is.
+  [[nodiscard]] PieceForms pieceForms(const Solution& solution);
 
  private:
   struct Impl;

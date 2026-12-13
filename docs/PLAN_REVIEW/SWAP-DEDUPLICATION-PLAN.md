@@ -145,7 +145,9 @@ have dropped that mirror image.
 
 ### The fixture's groups
 
-`tests/data/puzzles/SquareDissection-bevel1.xmpuzzle` (stage 0), solutions
+`tests/data/puzzles/swaps/SquareDissection-bevel1.xmpuzzle` (stage 0; moved
+into `swaps/` by stage 1, since the tests that compare every top-level
+fixture with the original's recordings have none for it), solutions
 numbered from 1 in the saved order:
 
 | Limit | Turns | Groups |
@@ -157,6 +159,21 @@ numbered from 1 in the saved order:
 
 `keepRotations` stored (no turns) gives the same as `keepMirrors` here: no
 rotation alone links two of its solutions.
+
+**Stage 1 finding (2026-12-12): rows 2 and 4 are what `keepRotations`
+stored gives, not `keepMirrors`.** The tray is one layer of cells, so its
+mirror image in the plane is the tray turned over, and that is a rotation
+of the grid: the result has 8 rotations, not 4, and a solve with **Keep
+mirrors** on still drops those copies (checked on the solver with a small
+flat puzzle, `test_solution_swaps.cpp`). With `keepMirrors` stored the
+turns of `solutionSymmetry` are those 8 rotations and the groups are rows
+1 and 3 (11 and 8). The 16 and 14 groups come only with no turn at all
+(`keepRotations` stored). `groups.py … rot` models the 4 turns in the plane
+only. The rows are left as written; the tests assert rows 1 and 3 as
+stored and under `keepMirrors`, and the groups of rows 2 and 4 under
+`keepRotations`. For the same reason the link of #34 (#1 seen in a mirror,
+with `17 x 20` and `20 x 25` swapped) is found under a rotation, so its
+`mirrored` is false: see "Stage 1 notes".
 
 The three-piece links (limit 3) are #1–#5, #12–#16, #34–#36 and #37–#39
 (`22 x 24`, `24 x 25`, `22 x 25`, no turn); #6–#8 and #9–#11 (`18 x 25`,
@@ -267,12 +284,50 @@ or stacking puzzle, or a problem with no valid result, it returns every
 solution as its own group. A limit other than 2 or 3 is an
 `invalid_argument` error.
 
+### Stage 1 notes (as built, for the later stages)
+
+- **The signature** takes the token by reference, as the core does
+  elsewhere: `findSwaps(puzzle, problem, limit, const StopToken& stop = {},
+  progress = {})`. Errors: `InvalidArgument` (the limit), `InvalidState`
+  (stopped; no groups), `Unsupported` (more than 2^32 keys, some 50 GB).
+- **`swapComparisons(puzzle, problem, limit)`** gives the bound
+  `n·T·(C(P,1)+…+C(P,k))` for stage 2's choice of a job. For the bevel file
+  T is 16 (8 rotations and as many mirrors), so 30,960 and 88,752 lookups,
+  twice the table's.
+- **`SwapLink::turn`** is the grid's transformation number and `mirrored`
+  whether that is a mirror of the grid. **On a flat puzzle a mirror image
+  in the plane is a rotation** (the result turned over), so the bevel
+  file's links to mirrored solutions have `mirrored` false: by the flags
+  the Details would read "#34: #1 turned, with 17 x 20 and 20 x 25
+  swapped", not "mirrored". Open for the user: keep "turned", or have
+  stage 2 tell a flat result's turn-over from a turn in the plane.
+- **`SwapLink::pieces`** are the removed solution's own pieces, ascending,
+  and **may be empty**: a copy of a solution by a turn alone is in its
+  group with no piece named. A solve never saves one, but a list can hold
+  them (saved with more kept than the stored settings say). The Details
+  needs a line for it ("#k: #j turned"). Open for the user: whether such
+  lists should be read by the symmetry they bear out
+  (`savedSolutionKeys().symmetry`) instead of the stored one.
+- **Which link a solution gets:** each group is walked from its first
+  solution outward, so a link leads to the kept solution by the fewest
+  steps; between two solutions the turn with the fewest pieces, then the
+  earliest (none, the rotations, the mirrors). It does not depend on the
+  hash values.
+- **No more pieces than the limit:** when a problem places 3 pieces or
+  fewer (2 with limit 2), every two of its solutions that leave out the
+  same pieces are similar, so they are one group: the rule lets every piece
+  differ.
+- **The hash** is only the way pairs are found; a pair is compared piece
+  by piece (the 128-bit forms the merge compares solutions by) before it
+  is joined. `detail::findSwapsHashed` cuts the hash values to a mask: the
+  audit's hook for collisions, already used by a test.
+
 ## Status
 
 | Stage | State |
 |---|---|
 | 0 Worktree | done 2026-12-12: worktree from main at 96cd6f12 (select-speed merged), dev and release built, fixture copied (6 min) |
-| 1 Core | not started |
+| 1 Core | done 2026-12-12: `SolutionKeyer::turns` and `pieceForms` (`key()` untouched); `app/solution_swaps.{h,cpp}` with `findSwaps` (hash, then a piece-by-piece comparison; stop and progress), `swapComparisons` (stage 2's bound) and `detail::findSwapsHashed` (the hash cut to a mask, for tests); the fixture moved to `tests/data/puzzles/swaps/` (at the top level the `imports` case failed on it and the `app dump` case ran over 9 minutes on it without ending: there are no recordings for it). `tests/unit/app/test_solution_swaps.cpp`: 18 `[swaps]` cases, 3 s together in the dev build, none `[slow]`: the fixture's 11 and 8 groups, kept lists and links; the order; a made-up puzzle for each part of the rule; every group and link beside a comparison without a hash; the forms beside the cells on four grids; colliding hash values; stop; progress. Suites: `just test-all` 159 of 159 (558 s on a loaded machine), `just test` 31 of 31 (187 s), `just check` on the four changed sources and `check-names` clean with no suppression, ASan and UBSan on `[swaps],[merge]` 157 cases clean (161 s). The table's rows 2 and 4 hold under `keepRotations`, not `keepMirrors`: see the finding under the table and "Stage 1 notes" |
 | 2 Document and engine | not started |
 | 3 Command line | not started |
 | 4 Solver tab | not started |
@@ -312,7 +367,8 @@ before each suite run, and run only the e2e specs a change touches.
   (a new worktree's install skips Electron's script).
 - `just build dev`.
 - Copy `tmp/SquareDissection-bevel1.xmpuzzle` (1 KB, the user's puzzle) to
-  `tests/data/puzzles/SquareDissection-bevel1.xmpuzzle` as the fixture.
+  `tests/data/puzzles/swaps/SquareDissection-bevel1.xmpuzzle` as the fixture
+  (stage 1 moved it there from the top level: see "The fixture's groups").
 
 ### Stage 1: core
 
