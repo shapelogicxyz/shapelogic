@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The center by which the playback lines a turned piece up with its
 // assembly orientation (app::drawingCenter, over mesh::drawingBox), against
-// the mesh it was taken from until docs/PLAN_REVIEW/
+// the mesh it was taken from until docs/PLAN_FINISHED/
 // SOLUTION-SELECT-SPEED-PLAN.md's stage 3: meshCenter, kept here as the
 // reference as playback.cpp had it (the middle of the box of the drawing
 // mesh's faces that are drawn). Every shape of a fixture of each grid

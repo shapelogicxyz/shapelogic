@@ -524,7 +524,7 @@ TEST_CASE("engine: a mesh from the cache is the mesh made without it", "[engine]
 // cache (the key holds everything the mesh depends on). One fixture of each
 // grid but stacking (whose shapes are discs: stacking.setDiscSize, below);
 // the sliding shape carries a picture, which the turns and nudges move.
-TEST_CASE("engine: every shape task gives the mesh made without the cache", "[engine][mesh]") {
+TEST_CASE("engine: every shape task gives the mesh made without the cache", "[engine][mesh][slow]") {
   constexpr std::array<const char*, 8> kOnePerGrid = {
       "CubeInCage.xmpuzzle",           "Bermuda.xmpuzzle",
       "BallRoom_solved.xmpuzzle",      "AugmentedSecondStellation.xmpuzzle",

@@ -1,6 +1,6 @@
 # Plan: remove swaps of similar pieces (aggressive de-duplication)
 
-**To be built (2026-12-12), after SOLUTION-SELECT-SPEED-PLAN.** The plan
+**To be built (2026-12-12), after [SOLUTION-SELECT-SPEED-PLAN](../PLAN_FINISHED/SOLUTION-SELECT-SPEED-PLAN.md).** The plan
 is committed on main. Its worktree `feature_swap-dedupe` (branch
 `feature/swap-dedupe`) is made from main once the select-speed branch has
 been merged into it. **No commit is made on the main branch** while the

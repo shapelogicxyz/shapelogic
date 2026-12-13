@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Vertex merging by hash (mesh/point_hash.h) against the std::map versions
-// it replaced, kept here as the reference (docs/PLAN_REVIEW/
+// it replaced, kept here as the reference (docs/PLAN_FINISHED/
 // SOLUTION-SELECT-SPEED-PLAN.md, stage 2): toDrawMesh's arrays byte for
 // byte, and VertexList's numbering, for every shape of a fixture of each
 // grid (web/tests/helpers/fixtures.ts's SWEEP) in every style.

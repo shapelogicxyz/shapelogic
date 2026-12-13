@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // What choosing a solution costs the engine
-// (docs/PLAN_REVIEW/SOLUTION-SELECT-SPEED-PLAN.md, stage 1): the puzzle
+// (docs/PLAN_FINISHED/SOLUTION-SELECT-SPEED-PLAN.md, stage 1): the puzzle
 // opened, and for every saved solution of its first problem the calls the
 // Solver makes when a row of the Solutions card is chosen
 // (src/renderer/solver/player.ts: loadAssembled, openPlayback,

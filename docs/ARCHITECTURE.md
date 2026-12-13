@@ -380,7 +380,7 @@ Files in `core/shapelogic/mesh/`:
 - `triangulate.{h,cpp}`: ear clipping with holes bridged (Eberly's rule), for the cube mesher.
 - `uniform_mesh.{h,cpp}`: the uniform mesher for every polyhedral grid (decision 0022).
 - `vec3.{h,cpp}`: `Vec3`, with the original's float arithmetic.
-- `voxel_mesh.{h,cpp}`: `shapeMesh(voxel, MeshStyle)`, `cellMesh`; `drawingBox`, the drawing mesh's box (on the cell mesher's grids from its faces' corners, no mesh made).
+- `voxel_mesh.{h,cpp}`: `shapeMesh(voxel, MeshStyle)`, `cellMesh` (its room reserved by `cellMeshRoom` from the cells that will have faces, so it grows with the mesh, not with a solid's inside); `drawingBox`, the drawing mesh's box (on the cell mesher's grids from its faces' corners, no mesh made).
 
 Rules (decisions 0016, 0022, 0023, 0025):
 - The drawing meshes are the original 3D view's (`tests/data/app_dump.txt`:
@@ -489,7 +489,7 @@ Files in `engine/`:
 - `engine.{h,cpp}`: `Engine` (the dispatcher: `handleLine`, `poll`, `run`, `windDown`), `State` (with the e2e tests' slower flush of a pause, `testFlushPaceMs` from `SHAPELOGIC_TEST_SLIDE_FLUSH_MS`, and their pause that keeps nothing, `testKeepNothing` from `SHAPELOGIC_TEST_SLIDE_KEEP_NOTHING`), `Settings`, the method table.
 - `events.cpp`: `document.changed` and the poll's events (solves, analyses, fits, assembly explorers being prepared).
 - `main.cpp`: the process's entry.
-- `mesh_cache.{h,cpp}`: `MeshCache` (`State::meshes`), the drawing meshes `shape.mesh` and `playback.mesh` made, by `MeshKey` (the drawn space's grid, size, cells, hotspot and pictures, and the style, compared in full), bounded by bytes, least recently used out first; `cachedMeshReply` (`convert.cpp`) serves a mesh through it.
+- `mesh_cache.{h,cpp}`: `MeshCache` (`State::meshes`), the drawing meshes `shape.mesh` and `playback.mesh` made, by `MeshKey` (the drawn space's grid, size, cells, hotspot and pictures, and the style, compared in full), bounded by bytes (`kDefaultMaxBytes`, 128 MiB), least recently used out first; `cachedMeshReply` (`convert.cpp`) serves a mesh through it.
 - `methods_{color,document,engine,explore,export,merge,playback,problem,shape,sliding,solution,solve,stacking,tray}.cpp`: one file per schema file in `api/` (`document.*` with `edit.*`, `engine.*` with `settings.*`, `shape.*` with `grid.*`); the sliding play calls (`sliding.playStart`, `playReach`, `playReplay`, `playPush`, `setLayout`) in `methods_sliding.cpp`, and the half-built move a pause kept (`sliding.halfBuilt`, `dropHalfBuilt`: a `folder`, never a `path`, held to a `slide-` folder right in `slideFolder`, `slideSearchFolderOf`; the engine reads `partial.bin` for the app); `methods_merge.cpp`: another puzzle file merged into the open one (`merge.*`: the other file read into `State::merge`, a document no window shows and never saved, with the list `app::mergePlan` made of it; `merge.apply` sends `Document::applyMerge` every item's choice as `app::mergePreview` resolves the choices given; `keepUnrecognized` read into `MergeChoices`, the plan's `unrecognized` sent).
 - `output.{h,cpp}`: `Output` (lines and frames), `FrameBuilder` (typed arrays at multiples of four, described for the reply).
 - `rpc.{h,cpp}`: the error codes (`Errc` → `-32001`…, `data.errc` on every error), `Params`, the ids, `SLE_TRY` / `SLE_CHECK`.

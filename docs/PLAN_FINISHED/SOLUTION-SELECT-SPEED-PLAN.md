@@ -1,12 +1,14 @@
 # Plan: choosing a solution without the wait (faster piece meshes)
 
-**Being built (2026-12-12).** The plan was committed on main (43d43fba)
-and the worktree `/Users/colin/git/shapelogic/feature_select-speed`
-(branch `feature/select-speed`) made from it. **No commit is made on the
-main branch** while the plan is built: every stage's commit goes on
-`feature/select-speed`. The user asked (2026-12-12) that, once every
-stage is done, clean and passing, the branch is merged into main (not
-pushed); after the merge the worktree and branch are removed.
+**Finished (2026-12-12).** Stages 0 to 5, the audit (8) and the docs (9)
+were built on `feature/select-speed`, in the worktree
+`/Users/colin/git/shapelogic/feature_select-speed`, from the plan
+committed on main (43d43fba); the checkpoint found stages 6 and 7 not
+needed. A choice on the plates fixture now costs the engine 5.8 ms
+(release) and 8.8 ms (Debug) at the median, against 258 ms and 1,995 ms
+before. As the user asked (2026-12-12), the branch is merged into main
+(not pushed) once everything is clean and passing, and the worktree and
+branch are then removed.
 
 ## Context
 
@@ -122,8 +124,14 @@ xhigh, and the Status says so.
 
 ## Status
 
-Stages 0 to 5 built; the checkpoint met both targets, so stages 6 and 7
-are not needed.
+Finished: stages 0 to 5, 8 and 9 built; the checkpoint met both targets,
+so stages 6 and 7 were not needed. Final numbers, the timing tool's "a
+choice" in the engine (median / worst over the 11 choices, ms), beside
+the baseline: release 5.8 / 23.4 (baseline 258 / 263, target 300), Debug
+8.8 / 246 (baseline 1,995 / 2,259, target 1,500). In the app (release):
+the assembled view drawn 29 to 31 ms after the click (35 before), the
+playback 144 ms (344 to 352 before), 12.5 MB of meshes over IPC a choice
+at most (25 MB before).
 
 - [x] Stage 0: worktree, branch, builds — Opus 5.5, low (the dev and release builds took 3.4 min)
 - [x] Stage 1: timing tool and baseline — Opus 5.5, medium
@@ -142,7 +150,7 @@ are not needed.
 - [ ] ~~Stage 6: `shape.meshes`, side by side~~ — not needed (checkpoint)
 - [ ] ~~Stage 7: fewer triangles~~ — not needed (checkpoint)
 - [x] Stage 8: audit — Opus 5.5, a fresh agent, high (one fix: cellMesh's room for corners; tests added)
-- [ ] Stage 9: docs, plan finished — Opus 5.5, low
+- [x] Stage 9: docs, plan finished — Opus 5.5, low (the site's demo rebuilt too)
 
 ## Order
 
@@ -1048,3 +1056,31 @@ skipped). No web source changed, so no e2e spec was run. The fix and the
 tests are left uncommitted, with the message in
 `build/commit-msg-stage8.txt`. Stage 9 should give `cellMeshRoom` its
 words in ARCHITECTURE.md's `voxel_mesh` line.
+
+**Stage 9 (2026-12-12): docs and the plan finished.** ARCHITECTURE.md
+already had a map line for every source the branch added
+(`point_hash.h`, `mesh_cache.{h,cpp}`, `time-select.ts` in the `web/`
+row, the `perf/` fixture in the `tests/data/` row) and the rules the
+stages wrote (the engine's meshes kept by content with the mutex rule for
+meshes built on other threads, the playback's lazy centers from cells,
+the renderer's `MeshCache` byte bound and the player's reuse of the
+assembled meshes); this stage added `cellMeshRoom` to the `voxel_mesh`
+line and the engine bound (128 MiB) to the `mesh_cache` line, in map
+lines (the prose is at the map test's 500-line cap). TEST-SUITES.md has
+rows for the vertex-merge, playback-center and mesh-cache cases, the
+player's unit test and the timing tool (0.5 s release, 2.4 s Debug a
+run), and the app-test row's count (1,526 tests in 115 files); no suite
+time was changed, since the stages' suite times were taken on a loaded
+machine. Measured for the rows (Debug, load about 6): the quick cases of
+`test_vertex_merge.cpp` 1.5 s, of `test_playback_center.cpp` 1.7 s, of
+`test_mesh_cache.cpp` 16 s, 13.4 s of it the audit's "engine: every shape
+task gives the mesh made without the cache", which has no `[slow]` tag
+though it runs over a second. The plan moved to `docs/PLAN_FINISHED/`, and
+the links to it were fixed (`time-select.ts`, two test headers,
+SWAP-DEDUPLICATION-PLAN.md). The site's demo was rebuilt (`just
+site-demo`, 2.3 min with the WebAssembly build), stale since stage 2's
+core change, as its own commit. Checks: ctest `architecture-map` passed
+(500 prose lines, the cap); `spelling.test.ts` passed; `npm run demo --
+--check` passed (every puzzle type's example opens and plays, 45 s);
+`just site-build` passed (20 tests, "the demo is the current app" among
+them, and the link check; 9 s).
