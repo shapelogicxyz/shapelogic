@@ -9,6 +9,25 @@
 
 namespace sl::cli {
 
+std::string jsonString(std::string_view text) {
+  std::string out = "\"";
+  for (const char c : text) {
+    if (c == '"' || c == '\\') {
+      out.push_back('\\');
+      out.push_back(c);
+    } else if (c == '\n') {
+      out += "\\n";
+    } else if (static_cast<unsigned char>(c) < 0x20) {
+      char u[8];
+      std::snprintf(u, sizeof(u), "\\u%04x", static_cast<unsigned int>(static_cast<unsigned char>(c)));
+      out += u;
+    } else {
+      out.push_back(c);
+    }
+  }
+  return out + "\"";
+}
+
 namespace {
 
 using app::MergeChoice;
@@ -52,26 +71,7 @@ std::string padded(std::string_view text, std::size_t width) {
 
 // ---- JSON ---------------------------------------------------------------------------
 
-// A JSON string: quotes, backslashes and control characters escaped (UTF-8
-// passes as it is).
-std::string str(std::string_view text) {
-  std::string out = "\"";
-  for (const char c : text) {
-    if (c == '"' || c == '\\') {
-      out.push_back('\\');
-      out.push_back(c);
-    } else if (c == '\n') {
-      out += "\\n";
-    } else if (static_cast<unsigned char>(c) < 0x20) {
-      char u[8];
-      std::snprintf(u, sizeof(u), "\\u%04x", static_cast<unsigned int>(static_cast<unsigned char>(c)));
-      out += u;
-    } else {
-      out.push_back(c);
-    }
-  }
-  return out + "\"";
-}
+std::string str(std::string_view text) { return jsonString(text); }
 
 std::string strings(const std::vector<std::string>& list) {
   std::string out = "[";

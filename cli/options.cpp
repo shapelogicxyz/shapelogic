@@ -122,6 +122,15 @@ void usage(HelpKind kind) {
       "                          back unchanged; default a (A's kept, B's left out)\n"
       "    --show-unrecognized   print each file's unrecognized data, with the tags\n"
       "                          it sits in\n"
+      "  --swaps 2|3 [--problem n] [--out C.xmpuzzle]\n"
+      "          list the saved solutions of problem n (from 0; default 0) that are\n"
+      "          another saved solution with one piece moved or 2 similar pieces\n"
+      "          swapped (with 3, or 3 similar pieces rearranged), as it is or turned\n"
+      "          as the solve drops copies: each group with the solution that stays\n"
+      "          first, and why each other one goes (with --json as JSON); with\n"
+      "          --out, write the file without them to C (never the file itself).\n"
+      "          Solutions are numbered from 1 in the saved order; the problem's\n"
+      "          counts stay as the solve found them. Brick puzzles only.\n"
       "  --version\n"
       "          print the version\n",
       stdout);
@@ -624,7 +633,22 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
         std::fprintf(stderr, "shapelogic_cli: %s requires a puzzle file\n", argv[i]);
         return kExitUsage;
       }
-      (a == "--merge" ? o.mergeFrom : o.mergeOut) = argv[++i];
+      (a == "--merge" ? o.mergeFrom : o.outFile) = argv[++i];
+    } else if (a == "--swaps") {
+      const std::string_view v = hasValue ? argv[i + 1] : "";
+      if (v != "2" && v != "3") {
+        std::fputs("shapelogic_cli: --swaps takes 2 or 3\n", stderr);
+        return kExitUsage;
+      }
+      o.swapsLimit = v == "2" ? 2 : 3;
+      i++;
+    } else if (a == "--problem") {
+      if (!hasValue || !parseCount(argv[i + 1], &o.problem)) {
+        std::fputs("shapelogic_cli: --problem takes a problem number (from 0)\n", stderr);
+        return kExitUsage;
+      }
+      o.problemGiven = true;
+      i++;
     } else if (a == "--prefer") {
       const std::string_view v = hasValue ? argv[i + 1] : "";
       if (v != "a" && v != "b") {
@@ -963,10 +987,33 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
     return kExitNoFile;
   }
 
+  if (o.swapsLimit != 0) {
+    // its own options and --json, nothing of a solve or a merge
+    for (int i = 1; i < argc; i++) {
+      const std::string_view a = argv[i];
+      if (a == "--swaps" || a == "--problem" || a == "--out") {
+        i++;
+      } else if (a.size() > 1 && a[0] == '-' && a != "--json") {
+        std::fprintf(stderr,
+                     "shapelogic_cli: --swaps takes only --problem, --out and --json, not %s\n",
+                     argv[i]);
+        return kExitUsage;
+      }
+    }
+    return std::nullopt;
+  }
+  if (o.problemGiven) {
+    std::fputs("shapelogic_cli: --problem goes with --swaps (a solve's problem is -o n)\n", stderr);
+    return kExitUsage;
+  }
   if (o.mergeFrom == nullptr) {
     for (int i = 1; i < argc; i++) {
       const std::string_view a = argv[i];
-      if (a == "--out" || a == "--prefer" || a == "--solutions" || a == "--keep-unrecognized" ||
+      if (a == "--out") {
+        std::fputs("shapelogic_cli: --out goes with --merge or --swaps\n", stderr);
+        return kExitUsage;
+      }
+      if (a == "--prefer" || a == "--solutions" || a == "--keep-unrecognized" ||
           a == "--show-unrecognized") {
         std::fprintf(stderr, "shapelogic_cli: %s goes with --merge\n", argv[i]);
         return kExitUsage;
