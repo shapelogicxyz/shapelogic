@@ -383,7 +383,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
     if (cutMs != 0 && cutMove != 0 && cutMove == ms.size() + 1 && !cutSolveMs.empty() &&
         strtoullOf(cutSolveMs) == prob.getUsedMs()) {
       prob.setSlideCut(SlideCutTime{
-          cutMove, cutMs, std::min(cutMs, strtoullOf(e.attribute("slideCutKeptMs")))});
+          cutMove, cutMs, std::min<std::uint64_t>(cutMs, strtoullOf(e.attribute("slideCutKeptMs")))});
     }
     prob.setSlideLevelMs(std::move(ms));
   }
