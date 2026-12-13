@@ -1385,8 +1385,9 @@ TEST_CASE("engine: an analysis that ends inside a poll is told, with its counts,
   CHECK(e["done"] == total);
   CHECK(e["separated"] == total);
   CHECK(e["stopped"] == false);
-  // the results are in
-  for (const Json& r : h.result("solution.page", {{"problem", p}, {"limit", 1000}})["rows"]) {
+  // the results are in (the reply held by name: see savedIds)
+  const Json page = h.result("solution.page", {{"problem", p}, {"limit", 1000}});
+  for (const Json& r : page["rows"]) {
     CHECK(r["disassembly"] == "tree");
   }
   // asked after it, the analysis tells how it ended
@@ -2369,8 +2370,9 @@ TEST_CASE("engine: solve.searchFolders names a switch's source in use while it r
   hold.release();
   settled(h, id);
 
-  // ended: nothing in use
-  for (const Json& e : searchFoldersOf(h, p)["searches"]) {
+  // ended: nothing in use (the reply held by name: see savedIds)
+  const Json folders = searchFoldersOf(h, p);
+  for (const Json& e : folders["searches"]) {
     CHECK(e["inUse"] == false);
   }
   CHECK_FALSE(h.engine.busy());
@@ -3226,7 +3228,11 @@ std::vector<std::string> firsts(const Json& found) {
 // The ids of the saved solutions, sorted.
 std::vector<std::string> savedIds(Harness& h, const std::string& p) {
   std::vector<std::string> out;
-  for (const Json& row : h.result("solution.page", {{"problem", p}, {"limit", 1000}})["rows"]) {
+  // the reply held by name: GCC 13 does not keep a temporary alive through a
+  // range-for over its member (C++23's P2718), so a loop over
+  // h.result(...)["rows"] read a destroyed reply there
+  const Json page = h.result("solution.page", {{"problem", p}, {"limit", 1000}});
+  for (const Json& row : page["rows"]) {
     out.push_back(row["id"].get<std::string>());
   }
   std::ranges::sort(out);
@@ -3449,7 +3455,9 @@ TEST_CASE("engine: copies of a solution by a turn alone are swaps with no piece"
   // #1 turned in the tray's plane, and turned over
   const std::vector<std::string> ids = [&h, &p] {
     std::vector<std::string> out;
-    for (const Json& row : h.result("solution.page", {{"problem", p}, {"limit", 100}})["rows"]) {
+    // the reply held by name: see savedIds
+    const Json page = h.result("solution.page", {{"problem", p}, {"limit", 100}});
+    for (const Json& row : page["rows"]) {
       out.push_back(row["id"].get<std::string>());
     }
     return out;
