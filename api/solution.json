@@ -49,19 +49,21 @@
       "errors": ["not_found", "invalid_argument"]
     },
     "solution.delete": {
-      "summary": "Removes saved solutions: one, all before or after one (in the stored order), all without a disassembly, or all.",
+      "summary": "Removes saved solutions: one, all before or after one (in the stored order), all without a disassembly, or all; or, with swaps2 and swaps3, all but the first of each group of solutions that are one another with one piece moved or two similar pieces swapped (swaps3: or three rearranged), as solution.swaps finds them, in the order sortBy and descending give (the first of each group in it stays). Those are worked out again on the list as it is (or taken from the last solution.swaps of the problem with the same limit and order, while the document's revision and the list's version are the ones it was found on), never taken from the caller, so a list that changed in between loses no solution it should keep. One undo step (\"Remove assemblies\"; \"Remove swaps of 2 similar pieces\", \"Remove swaps of 2 or 3 similar pieces\"); none when nothing goes. The problem's counts of assemblies and solutions stay.",
       "params": {
         "type": "object",
         "properties": {
           "problem": {"$ref": "types.json#/$defs/ProblemId"},
-          "which": {"enum": ["one", "before", "after", "withoutDisassembly", "all"]},
-          "solution": {"$ref": "types.json#/$defs/SolutionId", "description": "Needed for one, before and after."}
+          "which": {"enum": ["one", "before", "after", "withoutDisassembly", "all", "swaps2", "swaps3"]},
+          "solution": {"$ref": "types.json#/$defs/SolutionId", "description": "Needed for one, before and after."},
+          "sortBy": {"enum": ["list", "assembly", "level", "moves", "pieces"], "description": "Only with swaps2 and swaps3 (invalid_argument with another which): the order the list is taken in, solution.page's; default list."},
+          "descending": {"type": "boolean", "description": "Only with swaps2 and swaps3, as sortBy."}
         },
         "required": ["problem", "which"],
         "additionalProperties": false
       },
       "result": {"$ref": "types.json#/$defs/Changed"},
-      "errors": ["not_found", "invalid_argument", "invalid_state"]
+      "errors": ["not_found", "invalid_argument", "invalid_state", "unsupported"]
     },
     "solution.deleteDisassembly": {
       "summary": "Drops the moves of one solution (or of all), keeping their level summary.",
@@ -145,6 +147,43 @@
       "result": {"$ref": "types.json#/$defs/Empty"},
       "errors": ["not_found", "invalid_state"]
     },
+    "solution.swaps": {
+      "summary": "The groups of saved solutions that are one another with one piece moved or two similar pieces swapped (limit 2), or with three rearranged too (limit 3), changing nothing: what solution.delete's swaps2 and swaps3 would remove. Two solutions are similar when one, turned by a symmetry the problem's solve drops copies by (the result's rotations; its mirrors where mirror images are dropped, by the stored Solver settings), has every piece but at most limit on the same cells, looking the same, as in the other; the pieces of one part are interchangeable, a piece placed in one and left out of the other never links them, a solution that no longer fits its pieces is alone, and similar solutions are joined through each other. The list is taken in the order sortBy and descending give (solution.page's); the first of each group in it stays. Every solution of a sliding or stacking puzzle, or of a problem without a result, is alone. A list whose work (comparisons: solutions x turns x sets of 1 to limit pieces) is above 10 million (some 0.1 s), or any with background, is compared as a job: the reply comes at once with job true and found null, solution.swapsProgress tells how far it is and solution.swapsEnded brings the groups; solution.swapsStop stops it. Else found holds them. Allowed while the problem's solve runs (the list as it is then). invalid_state while a job of the problem runs; unsupported for a list too long to compare (over 4 thousand million sets of pieces).",
+      "params": {
+        "type": "object",
+        "properties": {
+          "problem": {"$ref": "types.json#/$defs/ProblemId"},
+          "limit": {"enum": [2, 3], "description": "How many pieces may differ."},
+          "sortBy": {"enum": ["list", "assembly", "level", "moves", "pieces"], "description": "The order the list is taken in, solution.page's; default list."},
+          "descending": {"type": "boolean"},
+          "background": {"type": "boolean", "description": "A job whatever the work; default false."}
+        },
+        "required": ["problem", "limit"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "job": {"type": "boolean", "description": "Compared as a job: solution.swapsEnded brings the groups."},
+          "comparisons": {"type": "number", "minimum": 0, "description": "The work: the saved solutions times the turns times the sets of 1 to limit pieces."},
+          "found": {"oneOf": [{"$ref": "#/$defs/SwapsFound"}, {"type": "null"}], "description": "The groups; null for a job."}
+        },
+        "required": ["job", "comparisons", "found"],
+        "additionalProperties": false
+      },
+      "errors": ["not_found", "invalid_state", "unsupported"]
+    },
+    "solution.swapsStop": {
+      "summary": "Stops the comparison of a problem's solutions that solution.swaps started as a job: solution.swapsEnded follows the reply at once, stopped, with no groups. Does not wait for the job's thread. invalid_state when no job of the problem runs (one that has ended was told by its solution.swapsEnded).",
+      "params": {
+        "type": "object",
+        "properties": {"problem": {"$ref": "types.json#/$defs/ProblemId"}},
+        "required": ["problem"],
+        "additionalProperties": false
+      },
+      "result": {"$ref": "types.json#/$defs/Empty"},
+      "errors": ["not_found", "invalid_state"]
+    },
     "solution.analyseStatus": {
       "summary": "Where an analysis stands.",
       "params": {
@@ -165,6 +204,34 @@
     "solution.analyseEnded": {
       "summary": "An analysis ended (through, stopped, or ended by an internal error: failure says what); its results are in the problem (document.changed follows). The problems of a document that is replaced get one with stopped true after the replacing call's reply.",
       "params": {"$ref": "#/$defs/AnalyseEvent"}
+    },
+    "solution.swapsProgress": {
+      "summary": "How far a comparison of a problem's solutions run as a job (solution.swaps) is; at most four times a second, and not at all for one that ends sooner.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "problem": {"$ref": "types.json#/$defs/ProblemId"},
+          "limit": {"type": "integer", "description": "2 or 3, as asked."},
+          "progress": {"type": "number", "description": "0 to 1."}
+        },
+        "required": ["problem", "limit", "progress"],
+        "additionalProperties": false
+      }
+    },
+    "solution.swapsEnded": {
+      "summary": "A comparison of a problem's solutions run as a job ended: found holds the groups, of the list as it was when solution.swaps was called (found.solutionsVersion), or it was stopped (solution.swapsStop, after whose reply it comes; the problem removed; the document replaced, after the replacing call's reply), or failed (failure says why).",
+      "params": {
+        "type": "object",
+        "properties": {
+          "problem": {"$ref": "types.json#/$defs/ProblemId"},
+          "limit": {"type": "integer", "description": "2 or 3, as asked."},
+          "stopped": {"type": "boolean"},
+          "failure": {"type": ["string", "null"], "description": "Why there are no groups when it was not stopped (a list too long to compare, an internal error); null otherwise."},
+          "found": {"oneOf": [{"$ref": "#/$defs/SwapsFound"}, {"type": "null"}]}
+        },
+        "required": ["problem", "limit", "stopped", "failure", "found"],
+        "additionalProperties": false
+      }
     }
   },
   "$defs": {
@@ -186,6 +253,41 @@
         "current": {"oneOf": [{"$ref": "types.json#/$defs/TakeApartProgress"}, {"type": "null"}]}
       },
       "required": ["active", "total", "done", "separated", "stopped", "failure", "current"],
+      "additionalProperties": false
+    },
+    "SwapsFound": {
+      "type": "object",
+      "description": "The groups of similar saved solutions (solution.swaps).",
+      "properties": {
+        "solutionsVersion": {"$ref": "types.json#/$defs/SolutionsVersion", "description": "The list they are of."},
+        "total": {"type": "integer", "minimum": 0, "description": "The saved solutions compared."},
+        "remove": {"type": "integer", "minimum": 0, "description": "The solutions that would go: total less the groups."},
+        "groups": {"type": "array", "items": {"type": "array", "items": {"$ref": "types.json#/$defs/SolutionId"}, "minItems": 1}, "description": "Every saved solution, group by group, each group in the order asked and the groups by their first; a group's first stays."},
+        "removed": {"type": "array", "items": {"$ref": "#/$defs/SwapRemoved"}, "description": "One for each solution that would go, in the order asked."}
+      },
+      "required": ["solutionsVersion", "total", "remove", "groups", "removed"],
+      "additionalProperties": false
+    },
+    "SwapRemoved": {
+      "type": "object",
+      "description": "Why a solution is in its group: it is like another solution of the group (the first, or one that leads there link by link), seen as it is or turned, but for one to limit pieces. No piece: the same solution turned, which a list saved with more copies kept than the stored Solver settings say can hold.",
+      "properties": {
+        "solution": {"$ref": "types.json#/$defs/SolutionId"},
+        "like": {"$ref": "types.json#/$defs/SolutionId"},
+        "mirrored": {"type": "boolean", "description": "like is seen as in a mirror: turned by a mirror, or, a flat result (one cell thick on the cube grid), turned over."},
+        "turned": {"type": "boolean", "description": "like is turned, not mirrored."},
+        "pieces": {"type": "array", "items": {"$ref": "#/$defs/SwapPiece"}, "description": "The pieces of solution that lie otherwise, in the problem's piece order: one moved, two swapped, three rearranged."}
+      },
+      "required": ["solution", "like", "mirrored", "turned", "pieces"],
+      "additionalProperties": false
+    },
+    "SwapPiece": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "description": "The shape's label (S1...)."},
+        "name": {"type": "string", "description": "The shape's name; may be empty."}
+      },
+      "required": ["label", "name"],
       "additionalProperties": false
     },
     "AnalyseEvent": {

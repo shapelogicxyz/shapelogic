@@ -95,6 +95,23 @@ bool State::stopExplorerBuild(std::uint64_t handle) {
   return true;
 }
 
+bool State::stopSwapJob(app::Id problem) {
+  const auto it = swapJobs.find(problem);
+  if (it == swapJobs.end()) {
+    return false;
+  }
+  it->second.search->stop();
+  queuedEvents.emplace_back("solution.swapsEnded",
+                            Json{{"problem", formatId(IdKind::Problem, problem)},
+                                 {"limit", it->second.asked.limit},
+                                 {"stopped", true},
+                                 {"failure", nullptr},
+                                 {"found", nullptr}});
+  stoppedSwaps.push_back(std::move(it->second.search));
+  swapJobs.erase(it);
+  return true;
+}
+
 void State::replaceDocument(app::Document d, std::optional<std::filesystem::path> from) {
   // the old document's work ends with it: tell the problems whose work the
   // events were reporting (after the reply, as events of this request)
@@ -150,6 +167,12 @@ void State::replaceDocument(app::Document d, std::optional<std::filesystem::path
   while (!explorerBuilds.empty()) {
     (void)stopExplorerBuild(explorerBuilds.begin()->first);
   }
+  // the comparisons of the old document's solutions end with it, told
+  // (stopped), not waited for
+  while (!swapJobs.empty()) {
+    (void)stopSwapJob(swapJobs.begin()->first);
+  }
+  swapsKept.clear();
   pageOrders.clear();
   meshes.clear();
   watches.clear();
@@ -383,8 +406,10 @@ void Engine::poll() {
 }
 
 bool Engine::busy() const {
-  // a build that was stopped owes no event: the slow poll lets it go
-  return state_.document().solving() || !state_.explorerBuilds.empty();
+  // a build or a comparison that was stopped owes no event: the slow poll
+  // lets it go
+  return state_.document().solving() || !state_.explorerBuilds.empty() ||
+         !state_.swapJobs.empty();
 }
 
 // ---- the run loop -----------------------------------------------------------------------

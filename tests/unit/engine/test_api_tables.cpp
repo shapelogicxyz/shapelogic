@@ -428,6 +428,10 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
        namesOf(solutionPageSortNames())},
       {"solution.json#/methods/solution.delete/params/properties/which",
        namesOf(solutionsToDeleteNames())},
+      {"solution.json#/methods/solution.delete/params/properties/sortBy",
+       namesOf(solutionPageSortNames())},
+      {"solution.json#/methods/solution.swaps/params/properties/sortBy",
+       namesOf(solutionPageSortNames())},
       {"solution.json#/methods/solution.toShapes/params/properties/addTo",
        namesOf(assemblyAddToNames())},
       {"solution.json#/methods/solution.analyse/params/properties/which",
@@ -463,6 +467,9 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
   const std::set<std::string> written = {
       // numbers, not names: -1 or 1 (methods_problem.cpp)
       "problem.json#/methods/problem.movePart/params/properties/delta",
+      // numbers, not names: 2 or 3, the pieces that may differ
+      // (methods_solution.cpp; app::findSwaps refuses another)
+      "solution.json#/methods/solution.swaps/params/properties/limit",
       // problemKind (methods_problem.cpp)
       "problem.json#/methods/problem.kind/result/properties/kind",
       // the picture's type, the core's (Document::imageData)

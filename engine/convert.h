@@ -10,6 +10,7 @@
 
 #include "shapelogic/app/merge.h"
 #include "shapelogic/app/queries.h"
+#include "shapelogic/app/solution_swaps.h"
 #include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/io/puzzle_file.h"
@@ -266,5 +267,9 @@ void defaultStackingSolver(const State& s, app::Id problem, const Json& given,
 [[nodiscard]] Json placementsJson(const Assembly& a);
 /// The same for placements a search's picture holds (SearchSnapshot).
 [[nodiscard]] Json placementsJson(const std::vector<Placement>& placements);
+/// The groups of similar saved solutions of `problem` (SwapsFound,
+/// solution.json), by the solutions' ids and the pieces' shapes there.
+[[nodiscard]] Json swapsFoundJson(const Puzzle& puzzle, const Problem& problem,
+                                  const app::SwapGroups& found);
 
 }  // namespace sl::engine

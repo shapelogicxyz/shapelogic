@@ -267,6 +267,56 @@ void pollExplorers(State& s, std::chrono::steady_clock::time_point now) {
   std::erase_if(s.stoppedBuilds, [](const auto& build) { return !build->active(); });
 }
 
+// The comparisons of solutions run as jobs (solution.swaps): how far each
+// is, at most four times a second, and its end with its groups (kept for
+// solution.delete). One of a problem that is gone is stopped and told so.
+// The ones that were stopped go once they have ended.
+void pollSwaps(State& s, std::chrono::steady_clock::time_point now) {
+  for (auto it = s.swapJobs.begin(); it != s.swapJobs.end();) {
+    State::SwapJob& job = it->second;
+    const app::Id id = it->first;
+    const std::string problem = formatId(IdKind::Problem, id);
+    if (!s.document().problemIndex(id)) {
+      job.search->stop();
+      s.out.notify("solution.swapsEnded", Json{{"problem", problem},
+                                               {"limit", job.asked.limit},
+                                               {"stopped", true},
+                                               {"failure", nullptr},
+                                               {"found", nullptr}});
+      s.stoppedSwaps.push_back(std::move(job.search));
+      it = s.swapJobs.erase(it);
+      continue;
+    }
+    if (job.search->active()) {
+      if (now - job.toldAt >= kProgressEvery) {
+        s.out.notify("solution.swapsProgress", Json{{"problem", problem},
+                                                    {"limit", job.asked.limit},
+                                                    {"progress", job.search->progress()}});
+        job.toldAt = now;
+      }
+      ++it;
+      continue;
+    }
+    Result<app::SwapGroups> found = job.search->take();
+    Json ended{{"problem", problem},
+               {"limit", job.asked.limit},
+               {"stopped", false},
+               {"failure", nullptr},
+               {"found", nullptr}};
+    if (found) {
+      // of the list the job copied, which the ids and shapes are read from
+      const Puzzle& copy = job.search->puzzle();
+      ended["found"] = swapsFoundJson(copy, copy.getProblem(0), *found);
+      s.swapsKept[id] = State::SwapsKept{job.asked, std::move(*found)};
+    } else {
+      ended["failure"] = found.error().message;
+    }
+    s.out.notify("solution.swapsEnded", std::move(ended));
+    it = s.swapJobs.erase(it);
+  }
+  std::erase_if(s.stoppedSwaps, [](const auto& search) { return !search->active(); });
+}
+
 }  // namespace
 
 void announceChange(State& s) {
@@ -347,7 +397,9 @@ void pollEvents(State& s, std::chrono::steady_clock::time_point now,
   // problems that are gone
   std::erase_if(s.watches, [&d](const auto& w) { return !d.problemIndex(w.first); });
   std::erase_if(s.pageOrders, [&d](const auto& o) { return !d.problemIndex(o.first); });
+  std::erase_if(s.swapsKept, [&d](const auto& k) { return !d.problemIndex(k.first); });
   pollExplorers(s, now);
+  pollSwaps(s, now);
   // the revision of what was taken in (and of anything else not yet told)
   announceChange(s);
 }

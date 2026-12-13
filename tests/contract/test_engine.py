@@ -1518,6 +1518,64 @@ def solving_session(e):
 
 
 @test
+def solution_swaps(e):
+    # the bevel tray: 43 solutions, 11 groups by two pieces, 8 by three
+    snap = e.call("document.open", {"path": str(FIXTURES / "swaps" / "SquareDissection-bevel1.xmpuzzle")})
+    p = snap["problems"][0]["id"]
+    two = e.call("solution.swaps", {"problem": p, "limit": 2})
+    found = two["found"]
+    check(not two["job"] and two["comparisons"] == 43 * 16 * 45, f"in the reply {two['comparisons']}")
+    check(found["total"] == 43 and found["remove"] == 32 and len(found["groups"]) == 11, "11 groups")
+    check(found["groups"][0] == ["sol1", "sol12", "sol34", "sol37"], f"the first group {found['groups'][0]}")
+    by_id = {r["solution"]: r for r in found["removed"]}
+    check(by_id["sol3"]["like"] == "sol2" and not by_id["sol3"]["mirrored"] and not by_id["sol3"]["turned"]
+          and [x["name"] for x in by_id["sol3"]["pieces"]] == ["24 x 25", "20 x 25"], f"#3 {by_id['sol3']}")
+    # the flat tray turned over: mirrored as the user sees it
+    check(by_id["sol34"]["like"] == "sol1" and by_id["sol34"]["mirrored"] and not by_id["sol34"]["turned"],
+          f"#34 {by_id['sol34']}")
+    three = e.call("solution.swaps", {"problem": p, "limit": 3, "sortBy": "list", "descending": True})["found"]
+    check(len(three["groups"]) == 8 and three["remove"] == 35, "8 groups")
+    check(three["groups"][0][0] == "sol43", "taken backward: the last of a group first")
+    # as a job: the groups come in solution.swapsEnded
+    start = len(e.events)
+    job = e.call("solution.swaps", {"problem": p, "limit": 2, "background": True})
+    check(job["job"] and job["found"] is None, f"a job {job}")
+    end = e.wait_event("solution.swapsEnded", lambda q: q["problem"] == p, start=start)
+    check(not end["stopped"] and end["failure"] is None and end["found"] == found, f"ended {end['stopped']}")
+    e.fails("solution.swapsStop", {"problem": p}, "invalid_state")
+    # stopped: told after the stop's reply, with no groups (unless it ended
+    # and was told first: then tried again)
+    stopped = False
+    for _ in range(5):
+        start = len(e.events)
+        e.call("solution.swaps", {"problem": p, "limit": 3, "background": True})
+        try:
+            e.call("solution.swapsStop", {"problem": p})
+            stopped = True
+        except Exception as x:  # noqa: BLE001  (it may have ended already)
+            check(getattr(x, "errc", None) == "invalid_state", f"stop: {x}")
+        end = e.wait_event("solution.swapsEnded", lambda q: q["problem"] == p, start=start, timeout=10)
+        check(end["stopped"] == stopped and (end["found"] is None) == stopped, f"stopped {end}")
+        if stopped:
+            break
+    check(stopped, "a comparison stopped")
+    # removed: one step each, undone
+    e.fails("solution.delete", {"problem": p, "which": "all", "sortBy": "level"}, "invalid_argument")
+    e.call("solution.delete", {"problem": p, "which": "swaps2"})
+    left = sorted(r["id"] for r in e.call("solution.page", {"problem": p})["rows"])
+    check(left == sorted(g[0] for g in found["groups"]), f"left {left}")
+    check(e.call("edit.history")["undo"][-1] == "Remove swaps of 2 similar pieces", "the step")
+    e.call("edit.undo")
+    check(e.call("solution.page", {"problem": p})["total"] == 43, "undone")
+    e.call("solution.delete", {"problem": p, "which": "swaps3", "sortBy": "list", "descending": True})
+    left = sorted(r["id"] for r in e.call("solution.page", {"problem": p})["rows"])
+    check(left == sorted(g[0] for g in three["groups"]), f"left {left}")
+    check(e.call("edit.history")["undo"][-1] == "Remove swaps of 2 or 3 similar pieces", "the step")
+    e.call("edit.undo")
+    check(e.call("problem.get", {"problem": p})["saved"] == 43, "undone")
+
+
+@test
 def pause_continue_and_the_guards(e):
     # a 2x4x6 box on one thread runs for many seconds: the pause lands
     p, box, d = domino_box(e, 2, 4, 6)

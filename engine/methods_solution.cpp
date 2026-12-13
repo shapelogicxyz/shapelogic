@@ -12,7 +12,9 @@
 #include "shapelogic/model/tilted_tray.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <memory>
 #include <numeric>
 #include <unordered_map>
 #include <utility>
@@ -274,19 +276,98 @@ Reply solutionGet(State& s, Params& p) {
   });
 }
 
+// What a comparison of the problem's list is asked for now: the list in
+// solution.page's order `by`, `descending`, with its order.
+State::SwapsAsked swapsAsked(State& s, app::Id problem, const Problem& pr, unsigned int limit,
+                             int by, bool descending, std::vector<unsigned int>* order) {
+  const PageOrder& sorted = pageOrder(s, problem, pr, by, descending);
+  if (order != nullptr) {
+    *order = sorted.order;
+  }
+  return State::SwapsAsked{limit, by, descending, s.revision(), pr.solutionsVersion()};
+}
+
 Reply solutionDelete(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   const app::SolutionsToDelete which = p.choice("which", solutionsToDeleteNames());
   const std::optional<app::Id> solution = p.optId("solution", IdKind::Solution);
+  const bool sorted = p.has("sortBy") || p.has("descending");
+  const int by = p.optChoice("sortBy", solutionPageSortNames()).value_or(-1);
+  const bool descending = p.optBoolean("descending", false);
   SLE_CHECK(p.finish());
   const bool relative = which == app::SolutionsToDelete::One ||
                         which == app::SolutionsToDelete::Before ||
                         which == app::SolutionsToDelete::After;
+  const bool swaps =
+      which == app::SolutionsToDelete::Swaps2 || which == app::SolutionsToDelete::Swaps3;
   if (relative && !solution) {
     return coreError(Errc::InvalidArgument, "'solution' names the one to remove from");
   }
-  SLE_CHECK(s.document().deleteSolutions(problem, which, solution.value_or(0)));
+  if (sorted && !swaps) {
+    return coreError(Errc::InvalidArgument,
+                     "'sortBy' and 'descending' go with swaps2 and swaps3 alone: the others "
+                     "count in the stored order");
+  }
+  if (!swaps) {
+    SLE_CHECK(s.document().deleteSolutions(problem, which, solution.value_or(0)));
+    return s.changed();
+  }
+  // The groups are worked out again on the list as it is, or taken from the
+  // last comparison while it was made on this list in this order.
+  SLE_TRY(const unsigned int index, s.document().problemIndex(problem));
+  const unsigned int limit = which == app::SolutionsToDelete::Swaps2 ? 2 : 3;
+  app::SwapsToDelete how;
+  const State::SwapsAsked asked = s.document().readProblem(index, [&](const Problem& pr) {
+    return swapsAsked(s, problem, pr, limit, by, descending, &how.order);
+  });
+  if (const auto kept = s.swapsKept.find(problem);
+      kept != s.swapsKept.end() && kept->second.asked == asked) {
+    how.found = &kept->second.groups;
+  }
+  SLE_CHECK(s.document().deleteSolutions(problem, which, 0, how));
   return s.changed();
+}
+
+Reply solutionSwaps(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  const auto limit = static_cast<unsigned int>(p.integer("limit", 2, 3));
+  const int by = p.optChoice("sortBy", solutionPageSortNames()).value_or(-1);
+  const bool descending = p.optBoolean("descending", false);
+  const bool background = p.optBoolean("background", false);
+  SLE_CHECK(p.finish());
+  SLE_TRY(const unsigned int index, s.document().problemIndex(problem));
+  if (s.swapJobs.contains(problem)) {
+    return coreError(Errc::InvalidState,
+                     "the problem's solutions are being compared: stop that first "
+                     "(solution.swapsStop)");
+  }
+  const Puzzle& puzzle = s.document().puzzle();
+  // read while the problem's solve does not write the list
+  return s.document().readProblem(index, [&](const Problem& pr) -> Reply {
+    std::vector<unsigned int> order;
+    const State::SwapsAsked asked = swapsAsked(s, problem, pr, limit, by, descending, &order);
+    const double comparisons = app::swapComparisons(puzzle, pr, limit);
+    if (background || comparisons > app::kSwapComparisonsInPlace) {
+      auto search = std::make_unique<app::SwapSearch>(puzzle, pr, limit, std::move(order));
+      s.swapJobs[problem] =
+          State::SwapJob{asked, std::move(search), std::chrono::steady_clock::now()};
+      return Json{{"job", true}, {"comparisons", comparisons}, {"found", nullptr}};
+    }
+    SLE_TRY(app::SwapGroups found, app::findSwapsInOrder(puzzle, pr, limit, order));
+    Json json = swapsFoundJson(puzzle, pr, found);
+    s.swapsKept[problem] = State::SwapsKept{asked, std::move(found)};
+    return Json{{"job", false}, {"comparisons", comparisons}, {"found", std::move(json)}};
+  });
+}
+
+Reply solutionSwapsStop(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  SLE_CHECK(p.finish());
+  SLE_CHECK(s.document().problemIndex(problem));
+  if (!s.stopSwapJob(problem)) {
+    return coreError(Errc::InvalidState, "the problem's solutions are not being compared");
+  }
+  return Json::object();
 }
 
 Reply solutionDeleteDisassembly(State& s, Params& p) {
@@ -381,6 +462,8 @@ void addSolutionMethods(MethodTable& t) {
   t["solution.analyse"] = solutionAnalyse;
   t["solution.analyseStop"] = solutionAnalyseStop;
   t["solution.analyseStatus"] = solutionAnalyseStatus;
+  t["solution.swaps"] = solutionSwaps;
+  t["solution.swapsStop"] = solutionSwapsStop;
 }
 
 }  // namespace sl::engine
