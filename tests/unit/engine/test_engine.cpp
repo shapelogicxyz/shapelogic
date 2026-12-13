@@ -3331,6 +3331,80 @@ TEST_CASE("engine: the swaps of similar pieces, found and removed", "[engine][sw
     CHECK_FALSE(h.engine.busy());
   }
 
+  SECTION("a job of a problem that is removed is told stopped at the next poll") {
+    h.result("solution.swaps", {{"problem", p}, {"limit", 3}, {"background", true}});
+    const Captured removed = h.call("problem.delete", {{"problem", p}});
+    CHECK(named(removed, "solution.swapsEnded").empty());
+    h.out.str("");
+    h.engine.poll();
+    const std::vector<Json> ended = named(parse(h.out.str()), "solution.swapsEnded");
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0] == Json{{"problem", p},
+                           {"limit", 3},
+                           {"stopped", true},
+                           {"failure", nullptr},
+                           {"found", nullptr}});
+    CHECK_FALSE(h.engine.busy());
+    // the problem back: nothing runs for it, and it is compared anew
+    h.result("edit.undo");
+    CHECK(h.errc("solution.swapsStop", {{"problem", p}}) == "invalid_state");
+    CHECK(h.result("solution.swaps", {{"problem", p}, {"limit", 3}})["found"]["groups"].size() == 8);
+  }
+
+  SECTION("a job's groups are of the list as it was; a delete after a change works them out") {
+    // the job copies the list, then a solution goes before it has ended
+    h.result("solution.swaps", {{"problem", p}, {"limit", 2}, {"background", true}});
+    h.result("solution.delete", {{"problem", p}, {"which", "one"}, {"solution", "sol1"}});
+    std::vector<Json> ended;
+    for (int i = 0; i < 20000 && ended.empty(); i++) {
+      h.out.str("");
+      h.engine.poll();
+      ended = named(parse(h.out.str()), "solution.swapsEnded");
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0]["found"] == found);
+    CHECK(ended[0]["found"]["solutionsVersion"] !=
+          h.result("solution.page", {{"problem", p}})["solutionsVersion"]);
+    // its groups name 43 solutions, the list has 42: they are not taken
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    const std::vector<std::string> left = savedIds(h, p);
+    CHECK(left.size() == 11);
+    // #12 stays for the group #1 led
+    CHECK(std::ranges::find(left, "sol12") != left.end());
+    h.result("edit.undo");
+    CHECK(firsts(h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"]) == left);
+  }
+
+  SECTION("groups found are not taken once the list or the problem changed") {
+    // found on 43 solutions (above), then one removed: worked out on the 42
+    h.result("solution.delete", {{"problem", p}, {"which", "one"}, {"solution", "sol2"}});
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    std::vector<std::string> left = savedIds(h, p);
+    CHECK(left.size() == 11);
+    CHECK(std::ranges::find(left, "sol3") != left.end());
+    h.result("edit.undo");
+    CHECK(firsts(h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"]) == left);
+    h.result("edit.undo");
+    REQUIRE(h.result("solution.page", {{"problem", p}})["total"] == 43);
+    // found on the list as stored, then the rotated copies said to be kept:
+    // the same list, other groups (16, decision 0065)
+    CHECK(h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"]["groups"].size() ==
+          11);
+    h.result("problem.setSolverSettings",
+             {{"problem", p}, {"settings", {{"keepRotations", true}}}});
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    CHECK(h.result("solution.page", {{"problem", p}})["total"] == 16);
+    // found, removed, undone: the list is the same again, the revision is not
+    h.result("edit.undo");
+    const Json again = h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"];
+    CHECK(again["groups"].size() == 16);
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    h.result("edit.undo");
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    CHECK(savedIds(h, p) == firsts(again));
+  }
+
   SECTION("removed: worked out again, one step, undone") {
     CHECK(h.errc("solution.delete", {{"problem", p}, {"which", "all"}, {"sortBy", "level"}}) ==
           "invalid_argument");

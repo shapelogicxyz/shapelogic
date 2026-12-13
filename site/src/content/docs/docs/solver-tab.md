@@ -1016,7 +1016,11 @@ list first (by level or moves, say) to keep the hardest or easiest of each
 group. Only the saved list changes: the problem's counts of assemblies and
 solutions stay as the solve found them, as with the other Remove items. A
 very long list is compared in the background, its progress and **Cancel**
-shown above the menu.
+shown above the menu. You can go on working meanwhile: the question comes
+when the comparison has ended, once any other open question is answered
+and the Solver tab shows the list again. If you changed the puzzle or
+sorted the list while it was compared, nothing is removed and a message
+says so; choose the item again.
 
 Both items are shown for brick puzzles only (Tilted Square trays
 included), not for sliding and stacking puzzles, whose solutions are

@@ -107,9 +107,12 @@ struct SwapGroups {
                                      unsigned int limit);
 
 /// The bound of swapComparisons up to which the engine answers in its
-/// reply: some 0.1 s in the release build (7 to 11 ns a comparison, timed
-/// on lists of 2,000 to 10,000 solutions of 12 to 30 pieces); a longer
-/// list is compared by a SwapSearch, with progress and a stop.
+/// reply: 0.1 to 0.2 s in the release build (7 to 11 ns a comparison, timed
+/// on made-up lists of 2,000 to 10,000 solutions of 12 to 30 pieces; 17 ns
+/// on a solve's list of few, long groups: 5,952 assemblies of 20 dominoes);
+/// a longer list is compared by a SwapSearch, with progress and a stop. The
+/// table of keys takes some 14 bytes for each set of pieces of each
+/// solution (the comparisons over the turns): 140 MB at the bound.
 inline constexpr double kSwapComparisonsInPlace = 1e7;
 
 /// findSwapsInOrder on a thread of its own, with its progress and a stop:

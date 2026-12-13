@@ -3,17 +3,22 @@
 // Manage solutions ▸ Remove swaps of 2 / 2 or 3 similar pieces
 // (solver/swaps-text.ts): the question's title and text for both items,
 // every kind of Details line, the cap on the Details, the progress box's
-// words and the flash of a job that ended without groups.
+// words and the flash of a job that ended without groups; and what
+// becomes of a job's groups once the user may have moved on (swapsOffer:
+// asked, waiting, or dropped and said).
 
 import { describe, expect, it } from 'vitest';
 
 import type { SwapRemoved, SwapsFound } from '../../../src/engine/api.generated.ts';
 import {
   NO_SWAPS,
+  SWAPS_CHANGED,
   SWAPS_DETAIL_LINES,
+  SWAPS_SORTED,
   swapLine,
   swapsDetails,
   swapsEndedFlash,
+  swapsOffer,
   swapsProgressText,
   swapsQuestion,
 } from '../../../src/renderer/solver/swaps-text.ts';
@@ -176,6 +181,56 @@ describe('the job', () => {
     expect(swapsEndedFlash(true, null)).toBe('Finding swapped solutions canceled');
     expect(swapsEndedFlash(false, 'too long')).toBe(
       'Swapped solutions could not be found: too long',
+    );
+  });
+});
+
+describe("a job's groups, when they come", () => {
+  // the Solver shows the problem's list as it was compared, nothing is open
+  const still = {
+    sameDocument: true,
+    canceled: false,
+    dialogOpen: false,
+    shown: true,
+    changed: false,
+    sameSort: true,
+  };
+
+  it('are asked about where nothing changed and the list is shown', () => {
+    expect(swapsOffer(still)).toBe('ask');
+  });
+
+  it('wait while a dialog is open or the Solver shows something else', () => {
+    expect(swapsOffer({ ...still, dialogOpen: true })).toBe('wait');
+    expect(swapsOffer({ ...still, shown: false })).toBe('wait');
+    // (said only where the question would have come)
+    expect(swapsOffer({ ...still, shown: false, changed: true })).toBe('wait');
+    expect(swapsOffer({ ...still, dialogOpen: true, sameSort: false })).toBe('wait');
+  });
+
+  it('are dropped, and said, when Cancel was pressed as the job ended', () => {
+    expect(swapsOffer({ ...still, canceled: true })).toBe('canceled');
+    expect(swapsOffer({ ...still, canceled: true, dialogOpen: true, shown: false })).toBe(
+      'canceled',
+    );
+  });
+
+  it('are dropped, and said, when the document changed or the list was sorted again', () => {
+    expect(swapsOffer({ ...still, changed: true })).toBe('changed');
+    expect(swapsOffer({ ...still, sameSort: false })).toBe('sorted');
+    expect(swapsOffer({ ...still, changed: true, sameSort: false })).toBe('changed');
+    expect(SWAPS_CHANGED).toBe(
+      'The puzzle changed since its solutions were compared: nothing removed',
+    );
+    expect(SWAPS_SORTED).toBe(
+      'The list was sorted again since its solutions were compared: nothing removed',
+    );
+  });
+
+  it('are dropped without a word when another document is open', () => {
+    expect(swapsOffer({ ...still, sameDocument: false })).toBe('drop');
+    expect(swapsOffer({ ...still, sameDocument: false, canceled: true, changed: true })).toBe(
+      'drop',
     );
   });
 });

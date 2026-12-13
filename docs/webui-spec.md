@@ -563,7 +563,17 @@ it all).
   engine names), Cancel clears the marks, and nothing to remove flashes
   "No swapped solutions". A list too big to compare in the reply is a job:
   its progress and Cancel (`solution.swapsStop`) in the analysis box, the
-  question when `solution.swapsEnded` brings the groups.
+  question when `solution.swapsEnded` brings the groups. The job leaves
+  the window free, so its question comes only where it is still true and
+  seen for what it is (`swapsOffer`): it waits while another dialog is
+  open (it would take an open question's place) and until the Solver tab
+  shows the problem's list again; groups of a document that changed since
+  the comparison was asked (any `document.changed`, or a list of another
+  `solutionsVersion`) are dropped with "The puzzle changed since its
+  solutions were compared: nothing removed", those of a list sorted again
+  meanwhile with "The list was sorted again since its solutions were
+  compared: nothing removed", and groups that come though Cancel was
+  pressed (the job ended first) with the cancel's flash.
 - **Piece display**: chips per piece cycling solid → wireframe → hidden,
   Show all; "show through solid pieces" for wireframes.
 

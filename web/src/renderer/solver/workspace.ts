@@ -124,7 +124,15 @@ import { RunQuestions } from './run-questions.ts';
 import { searchHelpLinkHtml } from './search-help.ts';
 import { withSearchType } from './search-type.ts';
 import { emptyText, statusLine, tagHtml } from './run-text.ts';
-import { NO_SWAPS, SWAPS_OK, swapsEndedFlash, swapsQuestion } from './swaps-text.ts';
+import {
+  NO_SWAPS,
+  SWAPS_CHANGED,
+  SWAPS_OK,
+  SWAPS_SORTED,
+  swapsEndedFlash,
+  swapsOffer,
+  swapsQuestion,
+} from './swaps-text.ts';
 import type { SwapLimit } from './swaps-text.ts';
 import { openPlacements } from '../entities/placements-dialog.ts';
 import { sameTilt, tiltName } from '../state/other-tilts.ts';
@@ -170,6 +178,16 @@ export interface SwapsJob extends SwapsOrder {
   limit: SwapLimit;
   /** 0 to 1 (solution.swapsProgress). */
   progress: number;
+  /** The store's generation when it was asked: its groups are another document's once that moved. */
+  generation: number;
+  /**
+   * The document changed since it was asked (any document.changed): its
+   * groups are of a list the engine no longer holds them for, and the
+   * rows they would mark may be gone.
+   */
+  changed: boolean;
+  /** Cancel was pressed: groups that come all the same (it ended first) are not asked about. */
+  canceled: boolean;
 }
 
 /** An analysis this client started: what it takes apart, for the ones that did not come apart. */
@@ -233,6 +251,19 @@ export class SolverWorkspace {
   pager: SolutionPager | null = null;
   /** A Remove swaps comparison run as a job, until solution.swapsEnded; null otherwise. */
   swapsJob: SwapsJob | null = null;
+  /**
+   * The groups a job brought whose question is still to be asked: at once
+   * where the Solver shows the problem's list and no dialog is open, else
+   * when that is so again (offerSwaps).
+   */
+  private swapsDue: { job: SwapsJob; found: SwapsFound } | null = null;
+  /** offerSwaps waits for the dialogs to close (onDialogsClosed asked once). */
+  private swapsWaits = false;
+
+  /** A job's groups wait for their question (`#slvAna[data-swaps-due]`, for the e2e tests). */
+  get swapsWaiting(): boolean {
+    return this.swapsDue !== null;
+  }
   /**
    * The Solutions card's tab of a Tilted Square problem: null for the tray's
    * own tilt (the solve's solutions), else one of the other tilts (its kept
@@ -520,20 +551,24 @@ export class SolverWorkspace {
       this.solCard.renderAnalysis();
       if (p.found === null) {
         flash(swapsEndedFlash(p.stopped, p.failure), 5000);
-      } else if (p.problem === this.current && this.tiltTab === null) {
-        void this.askSwaps(
-          p.problem,
-          job.limit,
-          { sortBy: job.sortBy, descending: job.descending },
-          p.found,
-        );
+      } else {
+        this.swapsDue = { job, found: p.found };
+        this.offerSwaps();
       }
     });
     store.subscribe((c) => {
       if (c.kind === 'document') {
         this.documentChanged();
+        // (groups of another document that wait for their question go)
+        this.offerSwaps();
       } else if (c.kind === 'changed') {
         const p = c.change;
+        // a comparison under way, or one whose question waits, is of the document as it was
+        for (const job of [this.swapsJob, this.swapsDue?.job]) {
+          if (job !== null && job !== undefined) {
+            job.changed = true;
+          }
+        }
         const named = (id: string): boolean => p.problems.length === 0 || p.problems.includes(id);
         const ready = this.changeWaiters.filter(
           (w) => named(w.problem) && p.what.includes('solutions'),
@@ -652,6 +687,7 @@ export class SolverWorkspace {
         this.render();
         this.showPreview();
         this.showSelected();
+        this.offerSwaps();
       } else {
         // out of sight: the playback stops, and so do the live preview's pictures
         this.player.pause();
@@ -1497,6 +1533,7 @@ export class SolverWorkspace {
     this.newPager(true);
     this.load();
     this.render();
+    this.offerSwaps();
   }
 
   /** Draws the cards, the tag and the status. */
@@ -1952,6 +1989,7 @@ export class SolverWorkspace {
     }
     this.newPager(true);
     this.render();
+    this.offerSwaps();
   }
 
   /** Try other tilts: the problem's pieces at the tilts without a finished result (tray.tiltsStart, one undo step). */
@@ -3247,23 +3285,96 @@ export class SolverWorkspace {
       flash('Swapped solutions are being found already');
       return;
     }
-    const order: SwapsOrder = {
-      sortBy: this.pager?.sortBy ?? this.sortBy,
-      descending: this.pager?.descending ?? this.descending,
-    };
+    // groups of an earlier job still to be asked about: this asks anew
+    this.swapsDue = null;
+    this.solCard.renderAnalysis();
+    const order = this.swapsOrder();
+    const generation = this.store.generation;
     try {
       const r = await this.edits.track(
         this.store.engine.call('solution.swaps', { problem, limit, ...order }),
       );
       if (r.job) {
         // (its swapsEnded comes after this reply: the job is known when it does)
-        this.swapsJob = { problem, limit, ...order, progress: 0 };
+        this.swapsJob = {
+          problem,
+          limit,
+          ...order,
+          progress: 0,
+          generation,
+          changed: false,
+          canceled: false,
+        };
         this.solCard.renderAnalysis();
       } else if (r.found !== null) {
         await this.askSwaps(problem, limit, order, r.found);
       }
     } catch (e) {
       reportError(e, 'Remove swaps');
+    }
+  }
+
+  /** The list's sort as Remove swaps takes it: the pager's, which is what the rows show. */
+  private swapsOrder(): SwapsOrder {
+    return {
+      sortBy: this.pager?.sortBy ?? this.sortBy,
+      descending: this.pager?.descending ?? this.descending,
+    };
+  }
+
+  /**
+   * Asks about the groups a job brought (swapsDue) where the question is
+   * still true and can be seen for what it is (swapsOffer): the document
+   * and the list's sort are those the comparison was asked on, no dialog
+   * is open (the question would take an open question's place), and the
+   * Solver shows the problem's own list (its rows are marked). It waits for
+   * the dialogs to close, the tab and the problem to be shown again; groups
+   * of a document that changed, or of another order, are dropped and said.
+   */
+  private offerSwaps(): void {
+    const due = this.swapsDue;
+    if (due === null) {
+      return;
+    }
+    const { job, found } = due;
+    const now = this.swapsOrder();
+    const offer = swapsOffer({
+      sameDocument: job.generation === this.store.generation,
+      canceled: job.canceled,
+      dialogOpen: dialogOpen(),
+      shown: tab === 'solver' && job.problem === this.current && this.tiltTab === null,
+      changed: job.changed,
+      sameSort: now.sortBy === job.sortBy && now.descending === job.descending,
+    });
+    if (offer === 'wait') {
+      this.solCard.renderAnalysis();
+      if (dialogOpen() && !this.swapsWaits) {
+        this.swapsWaits = true;
+        onDialogsClosed(() => {
+          this.swapsWaits = false;
+          this.offerSwaps();
+        });
+      }
+      return;
+    }
+    this.swapsDue = null;
+    this.solCard.renderAnalysis();
+    if (offer === 'ask') {
+      void this.askSwaps(
+        job.problem,
+        job.limit,
+        { sortBy: job.sortBy, descending: job.descending },
+        found,
+      );
+    } else if (offer !== 'drop') {
+      flash(
+        offer === 'canceled'
+          ? swapsEndedFlash(true, null)
+          : offer === 'changed'
+            ? SWAPS_CHANGED
+            : SWAPS_SORTED,
+        5000,
+      );
     }
   }
 
@@ -3278,7 +3389,12 @@ export class SolverWorkspace {
       flash(NO_SWAPS);
       return;
     }
-    const numbers = await this.solutionNumbers(problem);
+    const numbers = await this.solutionNumbers(problem, found.solutionsVersion);
+    if (numbers === null) {
+      // the list is another one now (a solve added to it): the groups are not its
+      flash(SWAPS_CHANGED, 5000);
+      return;
+    }
     const q = swapsQuestion(found, limit, (id) => numbers.get(id) ?? '?');
     if (q === null || problem !== this.current) {
       return;
@@ -3306,6 +3422,8 @@ export class SolverWorkspace {
     if (job === null) {
       return;
     }
+    // (should it end before the engine takes the stop, its groups are not asked about)
+    job.canceled = true;
     try {
       await this.store.engine.call('solution.swapsStop', { problem: job.problem });
     } catch (e) {
@@ -3316,8 +3434,15 @@ export class SolverWorkspace {
     }
   }
 
-  /** Each saved solution's number as the list shows it (its assembly number plus one), by id. */
-  private async solutionNumbers(problem: string): Promise<Map<string, string>> {
+  /**
+   * Each saved solution's number as the list shows it (its assembly number
+   * plus one), by id; null when the list is not the one of `version`
+   * (solution.page's solutionsVersion).
+   */
+  private async solutionNumbers(
+    problem: string,
+    version: number,
+  ): Promise<Map<string, string> | null> {
     const out = new Map<string, string>();
     for (let offset = 0; ; offset += LIMITS.solutions.page) {
       const page = await this.store.engine.call('solution.page', {
@@ -3326,6 +3451,9 @@ export class SolverWorkspace {
         offset,
         limit: LIMITS.solutions.page,
       });
+      if (page.solutionsVersion !== version) {
+        return null;
+      }
       for (const r of page.rows) {
         out.set(r.id, String(r.assembly + 1));
       }

@@ -8,7 +8,9 @@
 // for each solution that goes: the one it is like, turned or seen in a
 // mirror, and the pieces that lie otherwise ("#3: #2 with 24 x 25 and
 // 20 x 25 swapped"). Solutions are named by their numbers as the list
-// shows them. DOM-free, for the unit tests.
+// shows them. Then what becomes of the groups a comparison run as a job
+// brings once the user may have moved on (swapsOffer). DOM-free, for the
+// unit tests.
 
 import type { SwapPiece, SwapRemoved, SwapsFound } from '../../engine/api.generated.ts';
 
@@ -103,6 +105,53 @@ export function swapsQuestion(
     text: `${solutions(found.total)} form ${n(groups)} group${groups === 1 ? '' : 's'} of solutions that differ only by a swap of ${piecesText(limit)}. The first solution of each group in the list stays. Undo (Ctrl+Z) brings them back.`,
     details: swapsDetails(found, numberOf),
   };
+}
+
+/** The flash where a job's groups are of a list the document no longer has: it changed since the comparison was asked. */
+export const SWAPS_CHANGED =
+  'The puzzle changed since its solutions were compared: nothing removed';
+
+/** The flash where the list is shown in another order than the one compared (the first of each group in it would stay). */
+export const SWAPS_SORTED =
+  'The list was sorted again since its solutions were compared: nothing removed';
+
+/** What is known when a comparison run as a job has brought its groups. */
+export interface SwapsOfferState {
+  /** The document is the one the comparison was asked of. */
+  sameDocument: boolean;
+  /** Cancel was pressed (the job ended before the engine took the stop). */
+  canceled: boolean;
+  /** A dialog is open. */
+  dialogOpen: boolean;
+  /** The Solver tab shows the problem's own list. */
+  shown: boolean;
+  /** The document changed since the comparison was asked (any document.changed, or another list version). */
+  changed: boolean;
+  /** The list is sorted as it was when the comparison was asked. */
+  sameSort: boolean;
+}
+
+/**
+ * What becomes of the groups a job brought: `ask` the question now;
+ * `wait` (a dialog is open, or the Solver shows something else: the
+ * question would cover another question or come over a list it is not
+ * about; tried again when that changes); `canceled`, `changed` or `sorted`:
+ * the groups are dropped and the flash says why; `drop`: another document,
+ * nothing said.
+ */
+export function swapsOffer(
+  s: SwapsOfferState,
+): 'ask' | 'wait' | 'canceled' | 'changed' | 'sorted' | 'drop' {
+  if (!s.sameDocument) {
+    return 'drop';
+  }
+  if (s.canceled) {
+    return 'canceled';
+  }
+  if (s.dialogOpen || !s.shown) {
+    return 'wait';
+  }
+  return s.changed ? 'changed' : s.sameSort ? 'ask' : 'sorted';
 }
 
 /** The progress box's words while the engine compares the solutions as a job: "Finding swaps of 2 similar pieces", "40%". */

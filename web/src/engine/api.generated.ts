@@ -6325,7 +6325,10 @@ export interface Methods {
    * of each group in it stays). Those are worked out again on the list as it is (or taken from the
    * last solution.swaps of the problem with the same limit and order, while the document's
    * revision and the list's version are the ones it was found on), never taken from the caller, so
-   * a list that changed in between loses no solution it should keep. One undo step ("Remove
+   * a list that changed in between loses no solution it should keep. A list the engine holds no
+   * such groups for is compared in this call, however long it is, with no progress and no stop
+   * (the 83,442 assemblies of a box of 20 dominoes: 4 s by two pieces, 26 s by three): a client
+   * calls solution.swaps first and deletes when its groups have come. One undo step ("Remove
    * assemblies"; "Remove swaps of 2 similar pieces", "Remove swaps of 2 or 3 similar pieces");
    * none when nothing goes. The problem's counts of assemblies and solutions stay.
    * (solution.json)
@@ -6453,7 +6456,7 @@ export interface Methods {
    * The list is taken in the order sortBy and descending give (solution.page's); the first of each
    * group in it stays. Every solution of a sliding or stacking puzzle, or of a problem without a
    * result, is alone. A list whose work (comparisons: solutions x turns x sets of 1 to limit
-   * pieces) is above 10 million (some 0.1 s), or any with background, is compared as a job: the
+   * pieces) is above 10 million (0.1 to 0.2 s), or any with background, is compared as a job: the
    * reply comes at once with job true and found null, solution.swapsProgress tells how far it is
    * and solution.swapsEnded brings the groups; solution.swapsStop stops it. Else found holds them.
    * Allowed while the problem's solve runs (the list as it is then). invalid_state while a job of

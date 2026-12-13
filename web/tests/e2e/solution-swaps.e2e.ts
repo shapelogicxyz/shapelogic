@@ -10,7 +10,11 @@
 // way keeping the first of each group as shown; nothing left to remove
 // flashed. A box of dominoes (83442 assemblies) compared as a job: its
 // progress and Cancel in the analysis box, then the question when the
-// job brings the groups. Each test's call log holds no refusal.
+// job brings the groups. And a job while the user goes on (Audit A): its
+// question waits for an open question to be answered and for the Solver
+// tab to be shown again, and its groups are dropped, and said, when the
+// list changed or was sorted again meanwhile. Each test's call log holds
+// no refusal.
 
 import { rmSync } from 'node:fs';
 
@@ -215,23 +219,28 @@ test('Remove swaps on the bevel file: marked, asked with its Details, removed as
   }
 });
 
+/** A box of dominoes solved and kept whole (Limit 0, 83442 assemblies): some 10^8 comparisons by two pieces, a job. */
+async function solvedDominoes(page: Page): Promise<string> {
+  await newDocument(page, 'bricks');
+  const box = await dominoBox(page, 2, 4, 5);
+  await toSolver(page);
+  expect(await shownProblem(page)).toBe(box.problem);
+  await page.click('#slvOptHead');
+  await page.fill('#slvOpts [data-step="keepAtMost"] input', '0');
+  await page.locator('#slvOpts [data-step="keepAtMost"] input').press('Tab');
+  await runButton(page, 'start');
+  await runEnded(page, 'finished');
+  await expect(page.locator('#slvCount')).toHaveText('83442');
+  return box.problem;
+}
+
 test('Remove swaps on a box of dominoes: compared as a job with progress and Cancel, then asked', async () => {
   test.setTimeout(180_000);
   const { dir, log } = tmpLog();
   const a = await launch({ callLog: log });
   const page = a.page;
   try {
-    // a box of dominoes kept whole (Limit 0, 83442 assemblies): some 10^8 comparisons by two pieces
-    await newDocument(page, 'bricks');
-    const box = await dominoBox(page, 2, 4, 5);
-    await toSolver(page);
-    expect(await shownProblem(page)).toBe(box.problem);
-    await page.click('#slvOptHead');
-    await page.fill('#slvOpts [data-step="keepAtMost"] input', '0');
-    await page.locator('#slvOpts [data-step="keepAtMost"] input').press('Tab');
-    await runButton(page, 'start');
-    await runEnded(page, 'finished');
-    await expect(page.locator('#slvCount')).toHaveText('83442');
+    const box = { problem: await solvedDominoes(page) };
 
     // the job's progress in the analysis box; Cancel stops it, nothing asked or removed
     const ana = page.locator('#slvAna');
@@ -268,6 +277,103 @@ test('Remove swaps on a box of dominoes: compared as a job with progress and Can
     await d.locator('[data-x="ok"]').click();
     await solverSettled(page);
     await expect(page.locator('#slvCount')).toHaveText(String(83442 - remove));
+    expect(await lastStep(page)).toBe('Remove swaps of 2 similar pieces');
+
+    expect(readCallLog(log).filter(counted)).toEqual([]);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Remove swaps as a job while the user goes on: the question waits its turn, and is dropped when the list changed', async () => {
+  test.setTimeout(240_000);
+  const { dir, log } = tmpLog();
+  const a = await launch({ callLog: log });
+  const page = a.page;
+  try {
+    const p = await solvedDominoes(page);
+    const ana = page.locator('#slvAna');
+    const d = page.locator('#confirm');
+    const asked = /^Remove [\d,]+ solutions\?$/;
+    const saved = async (): Promise<number> =>
+      (await engineCall<{ saved: number }>(page, 'problem.get', { problem: p })).saved;
+    /** Remove swaps of 2 chosen: the job under way. */
+    const startJob = async (): Promise<void> => {
+      await manage(page, 'sw2');
+      await expect(ana).toHaveAttribute('data-swaps', '1');
+    };
+    /** The job has ended (its box gone). */
+    const jobEnded = async (): Promise<void> => {
+      await expect(ana).toHaveAttribute('data-swaps', '0', { timeout: 120_000 });
+    };
+
+    // another question open when the job ends: it stays, the job's question comes once it is answered
+    await startJob();
+    await page.click('#slvList .lrow[data-i="0"]');
+    await manage(page, 'at');
+    await expect(d.locator('h3')).toHaveText('Delete 1 solution?');
+    await jobEnded();
+    await expect(ana).toHaveAttribute('data-swaps-due', '1');
+    await expect(d.locator('h3')).toHaveText('Delete 1 solution?');
+    await expect(page.locator('#slvSpace')).toHaveAttribute('data-marked', '0');
+    await d.locator('[data-x="cancel"]').click();
+    await expect(d.locator('h3')).toHaveText(asked);
+    await expect(ana).toHaveAttribute('data-swaps-due', '0');
+    const remove = Number(((await d.locator('h3').textContent()) ?? '').replace(/[^\d]/g, ''));
+    await expect(page.locator('#slvSpace')).toHaveAttribute('data-marked', String(remove));
+    await d.locator('[data-x="cancel"]').click();
+    await expect(d).toHaveCount(0);
+    await expect(page.locator('#slvSpace')).toHaveAttribute('data-marked', '0');
+    expect(await saved()).toBe(83442);
+
+    // another tab shown when the job ends: asked when the Solver is shown again
+    await startJob();
+    await page.keyboard.press('Control+1');
+    await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'entities');
+    await jobEnded();
+    await expect(ana).toHaveAttribute('data-swaps-due', '1');
+    await expect(d).toHaveCount(0);
+    await page.keyboard.press('Control+3');
+    await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'solver');
+    await expect(d.locator('h3')).toHaveText(`Remove ${remove.toLocaleString('en-US')} solutions?`);
+    await expect(page.locator('#slvSpace')).toHaveAttribute('data-marked', String(remove));
+    await d.locator('[data-x="cancel"]').click();
+    await expect(d).toHaveCount(0);
+
+    // the list changed while it was compared (a solution removed): nothing asked, and said
+    const first = (await pageIds(page, p))[0];
+    await startJob();
+    await engineCall(page, 'solution.delete', { problem: p, which: 'one', solution: first });
+    await jobEnded();
+    await expect(page.locator('#stText')).toHaveText(
+      'The puzzle changed since its solutions were compared: nothing removed',
+    );
+    await expect(ana).toHaveAttribute('data-swaps-due', '0');
+    await expect(d).toHaveCount(0);
+    await expect(page.locator('#slvSpace')).toHaveAttribute('data-marked', '0');
+    expect(await saved()).toBe(83441);
+    await solverSettled(page);
+
+    // the list sorted again while it was compared: the first of each group as shown would not stay
+    await startJob();
+    await page.click('#slvHead [data-sort="assembly"]');
+    await expect(page.locator('#slvSel')).toHaveAttribute('data-sort', /^assembly:/);
+    await jobEnded();
+    await expect(page.locator('#stText')).toHaveText(
+      'The list was sorted again since its solutions were compared: nothing removed',
+    );
+    await expect(d).toHaveCount(0);
+    expect(await saved()).toBe(83441);
+
+    // and once more, left alone: asked in the order now shown, removed
+    await startJob();
+    await jobEnded();
+    await expect(d.locator('h3')).toHaveText(asked);
+    const now = Number(((await d.locator('h3').textContent()) ?? '').replace(/[^\d]/g, ''));
+    await d.locator('[data-x="ok"]').click();
+    await solverSettled(page);
+    await expect(page.locator('#slvCount')).toHaveText(String(83441 - now));
     expect(await lastStep(page)).toBe('Remove swaps of 2 similar pieces');
 
     expect(readCallLog(log).filter(counted)).toEqual([]);

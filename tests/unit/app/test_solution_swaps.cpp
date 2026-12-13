@@ -7,7 +7,10 @@
 // from Assembly::createSpace, every turn from Assembly::transform, every
 // pair of solutions compared. Then the pieces' forms the comparison rests
 // on (SolutionKeyer::pieceForms), hash values made to collide, the stop and
-// the progress.
+// the progress. Audit A's: a made-up list of 20 slabs in a box (the cube
+// grid with mirrors and many pieces) beside the same comparison, a flat
+// layout with its thin axis along each axis, and the times of long lists
+// (hidden: "[.bench][swaps-speed]").
 #include "../model/model_test_helpers.h"
 #include "../solve/solve_test_helpers.h"
 
@@ -18,6 +21,7 @@
 #include "shapelogic/grid/symmetries.h"
 #include "shapelogic/grid/types.h"
 #include "shapelogic/grid/voxel.h"
+#include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
@@ -30,8 +34,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -1452,4 +1460,324 @@ TEST_CASE("swaps: the progress rises to 1, and the work is counted", "[app][swap
   CHECK(swapComparisons(p, pr, 2) == 43.0 * 8 * 45);
   pr.setSolverOptions(kKeepRotations);
   CHECK(swapComparisons(p, pr, 3) == 43.0 * 129);
+}
+
+// ---- a long made-up list (Audit A) ---------------------------------------------------
+
+namespace {
+
+// A box to be filled with slabs laid across it: the result is 2 x 2 cells
+// across and as long (along x) as the slabs are thick together; each slab
+// is a part of its own, so every order of the slabs along the box is a
+// solution, and two slabs trading places move the ones between them unless
+// they are as thick as each other. The box has 8 rotations and as many
+// mirrors, and every slab is its own mirror image: 16 turns. Shape 0 is
+// the box, the slabs follow; every hotspot is at the low corner.
+Puzzle slabPuzzle(const std::vector<unsigned int>& thick) {
+  Puzzle p{GridType{GridKind::Bricks}};
+  const unsigned int length = std::accumulate(thick.begin(), thick.end(), 0U);
+  const unsigned int box = p.addShape(length, 2, 2);
+  p.getShape(box).setAll(Voxel::kFilled);
+  Problem& pr = p.getProblem(p.addProblem());
+  pr.setResultId(p, box);
+  for (const unsigned int t : thick) {
+    const unsigned int id = p.addShape(t, 2, 2);
+    p.getShape(id).setAll(Voxel::kFilled);
+    pr.setShapeMaximum(p, id, 1);
+    pr.setShapeMinimum(p, id, 1);
+  }
+  return p;
+}
+
+// The slabs laid in `order` from the box's low end (order[k]: the slab at
+// place k).
+Assembly slabsInOrder(const Puzzle& p, const std::vector<unsigned int>& thick,
+                      const std::vector<unsigned int>& order) {
+  std::vector<int> at(thick.size(), 0);
+  int x = 0;
+  for (const unsigned int slab : order) {
+    at[slab] = x;
+    x += static_cast<int>(thick[slab]);
+  }
+  Assembly a(p.getGridType());
+  for (const int low : at) {
+    a.addPlacement(0, low, 0, 0);
+  }
+  return a;
+}
+
+// `count` orders of `slabs` slabs, no two the same: `bases` orders at
+// random, and from each a walk of small changes (two neighbors swapped,
+// three neighbors in a ring, any two slabs swapped), so that the list has
+// groups, chains and lone solutions. The same list wherever it is made (no
+// distribution of the library's).
+std::vector<std::vector<unsigned int>> slabOrders(unsigned int slabs, std::size_t count,
+                                                  std::size_t bases, std::mt19937& rng) {
+  const auto below = [&rng](unsigned int n) { return static_cast<unsigned int>(rng() % n); };
+  std::set<std::vector<unsigned int>> seen;
+  std::vector<std::vector<unsigned int>> out;
+  std::vector<unsigned int> order(slabs);
+  while (out.size() < count) {
+    if (out.size() % ((count + bases - 1) / bases) == 0) {
+      std::iota(order.begin(), order.end(), 0U);
+      for (unsigned int k = slabs - 1; k > 0; k--) {
+        std::swap(order[k], order[below(k + 1)]);
+      }
+    } else {
+      const unsigned int kind = below(10);
+      if (kind < 6) {
+        const unsigned int k = below(slabs - 1);
+        std::swap(order[k], order[k + 1]);
+      } else if (kind < 9) {
+        const unsigned int k = below(slabs - 2);
+        std::rotate(order.begin() + k, order.begin() + k + 1, order.begin() + k + 3);
+      } else {
+        const unsigned int a = below(slabs);
+        const unsigned int b = below(slabs);
+        std::swap(order[a], order[b]);
+      }
+    }
+    if (seen.insert(order).second) {
+      out.push_back(order);
+    }
+  }
+  return out;
+}
+
+// Slabs 1 to 4 cells thick, `slabs` of them.
+std::vector<unsigned int> slabThicknesses(unsigned int slabs) {
+  std::vector<unsigned int> thick;
+  for (unsigned int k = 0; k < slabs; k++) {
+    thick.push_back(k % 4 + 1);
+  }
+  return thick;
+}
+
+// The slab puzzle with `count` made-up solutions saved (slabOrders).
+Puzzle slabList(unsigned int slabs, std::size_t count, std::size_t bases, unsigned int seed) {
+  const std::vector<unsigned int> thick = slabThicknesses(slabs);
+  Puzzle p = slabPuzzle(thick);
+  std::mt19937 rng(seed);
+  std::vector<Assembly> list;
+  for (const std::vector<unsigned int>& order : slabOrders(slabs, count, bases, rng)) {
+    list.push_back(slabsInOrder(p, thick, order));
+  }
+  saveAll(p.getProblem(0), list);
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE("swaps: a made-up list of 20 slabs in a box, by the pieces' cells", "[app][swaps]") {
+  // the cube grid with mirrors and many pieces, which no fixture's saved
+  // list has: 20 parts, 16 turns, and among the solutions some that are
+  // another one turned end for end with two slabs swapped
+  const std::vector<unsigned int> thick = slabThicknesses(20);
+  Puzzle p = slabPuzzle(thick);
+  Problem& pr = p.getProblem(0);
+  REQUIRE(solutionSymmetry(p, pr) == SolutionSymmetry{true, true});
+  REQUIRE(SolutionKeyer(p, pr, solutionSymmetry(p, pr)).turns().size() == 16);
+  std::mt19937 rng(65);
+  std::vector<std::vector<unsigned int>> orders = slabOrders(20, 50, 5, rng);
+  for (const std::size_t from : {std::size_t{3}, std::size_t{20}, std::size_t{41}}) {
+    std::vector<unsigned int> turned(orders[from].rbegin(), orders[from].rend());
+    std::swap(turned[5], turned[6]);
+    orders.push_back(std::move(turned));
+  }
+  std::vector<Assembly> list;
+  for (const std::vector<unsigned int>& order : orders) {
+    list.push_back(slabsInOrder(p, thick, order));
+  }
+  saveAll(pr, list);
+  SolutionKeyer keyer(p, pr, SolutionSymmetry{});
+  for (unsigned int s = 0; s < pr.getNumberOfSavedSolutions(); s++) {
+    REQUIRE(keyer.fits(pr.getSavedSolution(s)));
+  }
+  checkAgainstCells(p, pr);
+  // groups, chains and lone solutions, and the turned ones in their groups
+  const SwapGroups by2 = swapsOf(p, pr, 2);
+  const SwapGroups by3 = swapsOf(p, pr, 3);
+  CHECK(by2.groups.size() > by3.groups.size());
+  CHECK(by3.groups.size() >= 5);
+  CHECK(by2.groups.size() < 53);
+  for (const unsigned int number : {51U, 52U, 53U}) {
+    const SwapLink& link = linkOf(by2, number);
+    CHECK(link.turn != 0);
+    // (none where the list holds the solution it is a turned copy of)
+    CHECK(link.pieces.size() <= 2);
+  }
+  // and with the hash values cut to three bits: the sets of pieces of many
+  // solutions that are not alike share a key
+  const Result<SwapGroups> cut = app::detail::findSwapsHashed(p, pr, 2, 0x7, {}, {});
+  REQUIRE(cut.has_value());
+  CHECK(cut->groups == by2.groups);
+  CHECK(cut->removed == by2.removed);
+}
+
+TEST_CASE("swaps: a flat layout standing on an edge is seen mirrored by its own thin axis",
+          "[app][swaps][solve]") {
+  // A board of 3 x 2 cells, one layer, for an L of four cells and a domino,
+  // with its thin axis along x, then y, then z. Its one layout has four
+  // copies: as it is, turned half round in its plane, and the mirror images
+  // of the two, which the board's four rotations make of it. Saved together
+  // they are one group, each link a turn alone, and seen mirrored exactly where the turn
+  // takes the layout to its mirror image in its own plane (from the
+  // result's cells, seenMirrored), whichever axis that plane lacks.
+  for (const unsigned int thin : {0U, 1U, 2U}) {
+    CAPTURE(thin);
+    // a cell (u, v) of the plane, as a cell of the grid
+    const auto at = [thin](unsigned int u, unsigned int v) {
+      return thin == 0   ? std::array<unsigned int, 3>{0, u, v}
+             : thin == 1 ? std::array<unsigned int, 3>{u, 0, v}
+                         : std::array<unsigned int, 3>{u, v, 0};
+    };
+    const auto shapeOf = [&at](Puzzle& p, unsigned int us, unsigned int vs) {
+      const std::array<unsigned int, 3> last = at(us - 1, vs - 1);
+      return p.addShape(last[0] + 1, last[1] + 1, last[2] + 1);
+    };
+    Puzzle p{GridType{GridKind::Bricks}};
+    const unsigned int board = shapeOf(p, 3, 2);
+    p.getShape(board).setAll(Voxel::kFilled);
+    const unsigned int ell = shapeOf(p, 3, 2);
+    for (const auto& [u, v] : {std::pair{0U, 0U}, std::pair{1U, 0U}, std::pair{2U, 0U},
+                               std::pair{0U, 1U}}) {
+      const std::array<unsigned int, 3> c = at(u, v);
+      p.getShape(ell).setState(c[0], c[1], c[2], Voxel::kFilled);
+    }
+    const unsigned int domino = shapeOf(p, 2, 1);
+    p.getShape(domino).setAll(Voxel::kFilled);
+    Problem& pr = p.getProblem(p.addProblem());
+    pr.setResultId(p, board);
+    for (const unsigned int piece : {ell, domino}) {
+      pr.setShapeMaximum(p, piece, 1);
+      pr.setShapeMinimum(p, piece, 1);
+    }
+
+    std::unique_ptr<Assembler> a = makeAssembler(p, pr, SolverType::Classic);
+    REQUIRE(a->createMatrix(MatrixOptions{}, StopToken()) == AssemblerError::None);
+    (void)a->reduce(StopToken{});
+    std::vector<Assembly> copies;
+    (void)a->assemble(
+        [&copies](Assembly found) {
+          copies.push_back(std::move(found));
+          return true;
+        },
+        searchOptions(1, nullptr), StopToken{});
+    REQUIRE(copies.size() == 1);
+    const unsigned int plain = p.getGridType().getSymmetries().getNumTransformations();
+    for (const unsigned char t : turnsOf(p, pr).list) {
+      if (t == 0 || t >= plain) {
+        continue;
+      }
+      const std::optional<Assembly> turned = turnedBy(copies.front(), t, p, pr, nullptr);
+      REQUIRE(turned.has_value());
+      if (std::ranges::find(copies, *turned) == copies.end()) {
+        copies.push_back(*turned);
+      }
+    }
+    REQUIRE(copies.size() == 4);
+    saveAll(pr, copies);
+
+    const SwapGroups swaps = swapsOf(p, pr, 2);
+    REQUIRE(swaps.groups.size() == 1);
+    // two of the three others are mirror images of the first, one is it
+    // turned in its plane
+    unsigned int mirrored = 0;
+    for (const SwapLink& link : swaps.removed) {
+      CHECK(link.like == 0);
+      CHECK(link.pieces.empty());
+      mirrored += link.mirrored ? 1U : 0U;
+    }
+    CHECK(mirrored == 2);
+    checkAgainstCells(p, pr, {2});
+    // with mirror images kept the solve still drops them (the board turned
+    // over is a rotation): the same group
+    pr.setSolverOptions(kKeepMirrors);
+    CHECK(swapsOf(p, pr, 2).groups.size() == 1);
+    checkAgainstCells(p, pr, {2});
+  }
+}
+
+namespace {
+
+// findSwaps on the problem's list at `limit`, the best of `runs`: printed
+// with its work (swapComparisons) and the groups found.
+void timeSwaps(const char* what, const Puzzle& p, const Problem& pr, unsigned int limit,
+               int runs) {
+  const double comparisons = swapComparisons(p, pr, limit);
+  double best = 0;
+  std::size_t groups = 0;
+  for (int run = 0; run < runs; run++) {
+    const auto start = std::chrono::steady_clock::now();
+    const Result<SwapGroups> r = findSwaps(p, pr, limit);
+    const double s =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    REQUIRE(r.has_value());
+    groups = r->groups.size();
+    best = run == 0 ? s : std::min(best, s);
+  }
+  std::printf("swaps: %s, limit %u: %u solutions, %.0f comparisons, %zu groups, %.3f s (%.1f ns "
+              "a comparison)\n",
+              what, limit, pr.getNumberOfSavedSolutions(), comparisons, groups, best,
+              best / comparisons * 1e9);
+}
+
+}  // namespace
+
+// The time of a long list at both limits, to be run on the release build
+// alone (docs/TEST-SUITES.md has the times):
+//   build/release/tests/sl_tests "[.bench][swaps-speed]"
+// With SHAPELOGIC_SWAPS_BENCH_OUT set, the list is written there as a
+// puzzle file (for the engine's job and the command line).
+TEST_CASE("swaps: benchmark, 5,000 solutions of 20 pieces", "[.bench][swaps-speed]") {
+  const Puzzle p = slabList(20, 5000, 250, 2026);
+  const Problem& pr = p.getProblem(0);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 5000);
+  REQUIRE(SolutionKeyer(p, pr, solutionSymmetry(p, pr)).turns().size() == 16);
+  if (const char* out = std::getenv("SHAPELOGIC_SWAPS_BENCH_OUT"); out != nullptr) {
+    std::ofstream f(out, std::ios::binary);
+    f << io::writePuzzle(p);
+    REQUIRE(f.good());
+  }
+  for (const unsigned int limit : {2U, 3U}) {
+    // above the bound: the engine compares such a list as a job
+    CHECK(swapComparisons(p, pr, limit) > kSwapComparisonsInPlace);
+    timeSwaps("20 slabs in a box, 16 turns", p, pr, limit, 3);
+  }
+}
+
+// The same for a list a solve made, whose groups are few and long: a box
+// of 2 x 4 x 5 cells filled with 20 dominoes (one part, 8 turns), all its
+// 83,442 assemblies, and the first 5,952 of them, the longest list of it
+// the engine compares in its reply by two pieces (10 million comparisons).
+TEST_CASE("swaps: benchmark, a box of dominoes", "[.bench][swaps-speed]") {
+  Puzzle p{GridType{GridKind::Bricks}};
+  const unsigned int box = p.addShape(2, 4, 5);
+  p.getShape(box).setAll(Voxel::kFilled);
+  const unsigned int domino = p.addShape(2, 1, 1);
+  p.getShape(domino).setAll(Voxel::kFilled);
+  Problem& pr = p.getProblem(p.addProblem());
+  pr.setResultId(p, box);
+  pr.setShapeMaximum(p, domino, 20);
+  pr.setShapeMinimum(p, domino, 20);
+  std::vector<Assembly> all;
+  {
+    std::unique_ptr<Assembler> a = makeAssembler(p, pr, SolverType::Classic);
+    REQUIRE(a->createMatrix(MatrixOptions{}, StopToken()) == AssemblerError::None);
+    (void)a->reduce(StopToken{});
+    (void)a->assemble(
+        [&all](Assembly found) {
+          all.push_back(std::move(found));
+          return true;
+        },
+        searchOptions(1, nullptr), StopToken{});
+  }
+  REQUIRE(all.size() == 83442);
+  saveAll(pr, std::vector<Assembly>(all.begin(), all.begin() + 5952));
+  REQUIRE(swapComparisons(p, pr, 2) <= kSwapComparisonsInPlace);
+  timeSwaps("dominoes, in the reply", p, pr, 2, 3);
+  saveAll(pr, all);
+  for (const unsigned int limit : {2U, 3U}) {
+    timeSwaps("dominoes, every assembly", p, pr, limit, 1);
+  }
 }

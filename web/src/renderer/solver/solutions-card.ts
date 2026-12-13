@@ -780,6 +780,8 @@ export class SolutionsCard {
     el.classList.toggle('show', on || sw !== null);
     el.dataset.active = on ? '1' : '0';
     el.dataset.swaps = sw === null ? '0' : '1';
+    // a finished comparison's groups wait for their question (for the e2e tests)
+    el.dataset.swapsDue = ws.swapsWaiting ? '1' : '0';
     if (!on && sw !== null) {
       const [what, pct] = swapsProgressText(sw.limit, sw.progress);
       setHtml(

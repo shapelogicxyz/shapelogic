@@ -119,13 +119,35 @@ piece (the 128-bit forms) before it is joined. The work is
 `swapComparisons`: solutions x turns x sets of 1 to k pieces.
 
 **A job above 10⁷ comparisons.** Measured at 7 to 11 ns a comparison in
-the release build, 10⁷ (`kSwapComparisonsInPlace`) holds the engine for at
-most about 0.1 s. Above it, or with `background`, `solution.swaps` replies
+the release build on made-up lists and 17 ns on a solve's list of few,
+long groups (Audit A: 5,952 assemblies of a box of 20 dominoes, 0.17 s),
+10⁷ (`kSwapComparisonsInPlace`) holds the engine for 0.1 to 0.2 s. A long
+list takes longer for each: 5,000 solutions of 20 pieces under 16 turns
+0.16 s by two pieces and 1.05 s by three (9.6 ns), the 83,442 assemblies of
+the dominoes 3.9 s and 25.8 s (28 ns), with 0.5 and 1.9 GB of memory (some
+14 bytes for each set of pieces of each solution). Above it, or with `background`, `solution.swaps` replies
 at once with `job` true and runs a `SwapSearch` (a `BackgroundJob` on its
 own copy of the problem and shapes): `solution.swapsProgress`, then
 `solution.swapsEnded` with the groups; `solution.swapsStop` stops it. The
 Solver tab shows its progress and Cancel in the analysis box. Over 2^32 keys
 (some 50 GB) the list is refused as `unsupported`.
+
+**A job's question comes only where it is still true (Audit A).** The
+window is free while a job runs, so when `solution.swapsEnded` brings the
+groups the Solver tab asks only if the document and the list's sort are
+those the comparison was asked on (no `document.changed` since, the list
+still of `found.solutionsVersion`: the engine's own rule for reusing its
+groups), no dialog is open and the Solver shows the problem's list. It
+waits for the dialogs to close and for the tab and the problem to be shown
+again (an open "Delete 1 solution?" had been replaced by "Remove 83,439
+solutions?" in the same place); groups of a changed document or another
+sort are dropped and a flash says so, as are groups that come though
+Cancel was pressed as the job ended (`swapsOffer` in `swaps-text.ts`).
+`solution.delete` with `swaps2` or `swaps3` on a long list the engine holds
+no groups for compares it in the call, with no progress and no stop (1 s
+for 5,000 solutions of 20 pieces by three, 4 s for the 60,000 of a box of
+dominoes); the Solver tab never asks for that, a client of the API calls
+`solution.swaps` first.
 
 **The user's decisions (2026-12-12).**
 1. One piece moved counts too.
