@@ -11,6 +11,7 @@
 #include "shapelogic/mesh/polyhedron.h"
 
 #include <array>
+#include <cstddef>
 #include <optional>
 
 namespace sl {
@@ -58,6 +59,12 @@ inline constexpr double kUniformOffset = 0.005;
 /// The mesh of cells with bevel and gap (getMeshInternal): with `fast`
 /// only the cells with an empty neighbor, no gap faces, not closed.
 [[nodiscard]] Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast);
+
+/// The corners cellMesh(v, bevel, offset, fast) makes room for before it
+/// starts, from the cells that will have faces (with `fast` or without a
+/// bevel and gap, only those with an empty neighbor): an estimate, so
+/// that the room grows with the mesh and not with a solid's inside.
+[[nodiscard]] std::size_t cellMeshRoom(const Voxel& v, double bevel, double offset, bool fast);
 
 /// The mesh of a sphere shape (voxel_2_c::getMeshInternal): balls of
 /// radius `sphereRad` joined by round connections, `recursion` levels of

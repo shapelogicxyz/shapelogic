@@ -518,3 +518,156 @@ TEST_CASE("engine: a mesh from the cache is the mesh made without it", "[engine]
     }
   }
 }
+
+// Every tool-tab task the editor offers, on a shape whose meshes are kept:
+// after it, and after its undo, each mesh is the one made without the
+// cache (the key holds everything the mesh depends on). One fixture of each
+// grid but stacking (whose shapes are discs: stacking.setDiscSize, below);
+// the sliding shape carries a picture, which the turns and nudges move.
+TEST_CASE("engine: every shape task gives the mesh made without the cache", "[engine][mesh]") {
+  constexpr std::array<const char*, 8> kOnePerGrid = {
+      "CubeInCage.xmpuzzle",           "Bermuda.xmpuzzle",
+      "BallRoom_solved.xmpuzzle",      "AugmentedSecondStellation.xmpuzzle",
+      "FourPieceTetrahedron.xmpuzzle", "test_sliding_solver.xmpuzzle",
+      "new-grids/HexSlab.xmpuzzle",    "new-grids/CairoSlab.xmpuzzle",
+  };
+  const std::vector<std::string> tasks = {
+      "nudge0",       "nudge1",          "nudge2",          "nudge3",         "nudge4",
+      "nudge5",       "rotate6",         "rotate7",         "rotate8",        "rotate9",
+      "rotate10",     "rotate11",        "flip12",          "flip13",         "flip14",
+      "prune",        "insideFixed",     "outsideFixed",    "insideVariable", "outsideVariable",
+      "insideDecolor", "outsideDecolor", "double",          "triple",         "toOrigin",
+      "center",       "minimize",        "nudge27",         "nudge28",        "nudge29",
+      "nudge30",      "nudge31",         "nudge32",         "fillHoles",      "gridScale"};
+  // the first 60 x 40 PNG bytes, as much as the engine reads (the picture case above)
+  const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + std::string("\0\0\0\x0dIHDR", 8) +
+                          std::string("\0\0\0\x3c\0\0\0\x28\x08\x02\0\0\0", 13);
+  Harness h;
+  for (const char* name : kOnePerGrid) {
+    INFO(name);
+    h.result("document.open", {{"path", std::string("tests/data/puzzles/") + name}});
+    const Json shapes = h.result("shape.list")["shapes"];
+    REQUIRE_FALSE(shapes.empty());
+    const std::string id = shapes[0]["id"];
+    if (std::string(name) == "test_sliding_solver.xmpuzzle") {
+      h.result("shape.setImage", {{"shape", id}, {"data", base64Encode(png)}, {"fit", "crop"}, {"src", {0, 0, 60, 40}}});
+    }
+    // each mesh the views ask of the shape is the one made without the cache
+    const auto same = [&h, &id](const char* when) {
+      INFO(when);
+      const std::array<std::pair<mesh::MeshStyle, int>, 3> asks = {
+          {{mesh::MeshStyle::Drawing, -1}, {mesh::MeshStyle::Drawing, 1}, {mesh::MeshStyle::Flat, -1}}};
+      for (const auto& [st, t] : asks) {
+        Json params = {{"shape", id}, {"style", std::string(nameOf(meshStyleNames(), st))}};
+        std::optional<unsigned int> turned;
+        if (t >= 0) {
+          params["transformation"] = t;
+          turned = static_cast<unsigned int>(t);
+        }
+        const Result<mesh::DrawMesh> made =
+            h.engine.state().document().shapeMesh(*parseId(IdKind::Shape, id), st, turned);
+        if (!made) {
+          continue;  // a turn the shape cannot take (spheres)
+        }
+        CHECK(h.shapeMesh(params) == h.direct(*made));
+      }
+    };
+    same("before");
+    int done = 0;
+    for (const std::string& task : tasks) {
+      INFO(task);
+      const Call c = h.call("shape.task", {{"shape", id}, {"task", task}});
+      if (!c.reply.contains("result") || !c.reply["result"]["changed"].get<bool>()) {
+        continue;  // not on this grid, or nothing to do
+      }
+      done++;
+      same("after the task");
+      h.result("edit.undo");
+      same("after its undo");
+    }
+    CHECK(done > 0);
+  }
+}
+
+// A stacking disc's size and a color taken away change the cells: the
+// meshes after them are the ones made without the cache.
+TEST_CASE("engine: a disc's size and a color removed give the mesh made without the cache",
+          "[engine][mesh]") {
+  Harness h;
+  const auto same = [&h](const std::string& id) {
+    const Result<mesh::DrawMesh> made =
+        h.engine.state().document().shapeMesh(*parseId(IdKind::Shape, id), mesh::MeshStyle::Drawing, 0);
+    REQUIRE(made.has_value());
+    CHECK(h.shapeMesh({{"shape", id}, {"transformation", 0}}) == h.direct(*made));
+  };
+  SECTION("disc size") {
+    h.result("document.open", {{"path", "tests/data/puzzles/test_stacking_hanoi.xmpuzzle"}});
+    const std::string id = h.result("shape.list")["shapes"][0]["id"];
+    same(id);
+    const Harness::Mesh before = h.shapeMesh({{"shape", id}, {"transformation", 0}});
+    h.result("stacking.setDiscSize", {{"shape", id}, {"size", 5}});
+    same(id);
+    CHECK_FALSE(h.shapeMesh({{"shape", id}, {"transformation", 0}}) == before);
+  }
+  SECTION("color removed") {
+    h.result("document.new", {{"grid", "bricks"}});
+    const std::string s = h.result("shape.create", {{"size", {3, 1, 1}}})["shape"];
+    h.result("shape.setCells", {{"shape", s}, {"tool", "fixed"}, {"cells", {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}}}});
+    const std::string c1 = h.result("color.add", {{"rgb", "#c80a0a"}})["color"];
+    const std::string c2 = h.result("color.add", {{"rgb", "#0ac80a"}})["color"];
+    h.result("shape.setCells", {{"shape", s}, {"tool", "paint"}, {"color", c1}, {"cells", {{0, 0, 0}}}});
+    h.result("shape.setCells", {{"shape", s}, {"tool", "paint"}, {"color", c2}, {"cells", {{2, 0, 0}}}});
+    same(s);
+    // the second color becomes the first: the cells' colors are renumbered
+    h.result("color.delete", {{"color", c1}});
+    same(s);
+  }
+}
+
+// The Solver's playback draws the assembled view's meshes (player.ts):
+// playback.mesh of a piece is the frame shape.mesh sends for its shape in
+// its orientation, in every style a view draws (a stacking disc's hotspot,
+// which the frame does not hold, is the only difference).
+TEST_CASE("engine: playback.mesh sends shape.mesh's frame for the piece's orientation",
+          "[engine][mesh][playback]") {
+  constexpr std::array<const char*, 9> kOnePerGrid = {
+      "CubeInCage.xmpuzzle",           "Bermuda.xmpuzzle",
+      "BallRoom_solved.xmpuzzle",      "AugmentedSecondStellation.xmpuzzle",
+      "FourPieceTetrahedron.xmpuzzle", "test_sliding_solver.xmpuzzle",
+      "test_stacking_hanoi.xmpuzzle",  "new-grids/HexSlab.xmpuzzle",
+      "new-grids/CairoSlab.xmpuzzle",
+  };
+  Harness h;
+  int compared = 0;
+  for (const char* name : kOnePerGrid) {
+    INFO(name);
+    h.result("document.open", {{"path", std::string("tests/data/puzzles/") + name}});
+    const Json problems = h.result("problem.list")["problems"];
+    if (problems.empty()) {
+      continue;
+    }
+    const Json rows = h.result("solution.page", {{"problem", problems[0]["id"]}, {"limit", 2}})["rows"];
+    for (const Json& row : rows) {
+      const Json opened = h.result("playback.open", {{"problem", problems[0]["id"]}, {"solution", row["id"]}});
+      const std::string handle = opened["handle"];
+      for (unsigned int i = 0; i < opened["pieces"].size(); i++) {
+        const Json& piece = opened["pieces"][i];
+        for (const char* style : {"drawing", "flat", "wireframe"}) {
+          INFO("piece " << i << ", " << style);
+          const Harness::Mesh played =
+              h.mesh("playback.mesh", {{"handle", handle}, {"piece", i}, {"style", style}});
+          const Harness::Mesh shown = h.shapeMesh(
+              {{"shape", piece["shape"]}, {"style", style}, {"transformation", piece["orientation"]}});
+          CHECK(played.frame == shown.frame);
+          Json a = played.summary;
+          Json b = shown.summary;
+          a.erase("hotspot");
+          b.erase("hotspot");
+          CHECK(a == b);
+          compared++;
+        }
+      }
+    }
+  }
+  CHECK(compared > 0);
+}

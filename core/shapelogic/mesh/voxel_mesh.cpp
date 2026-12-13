@@ -115,6 +115,42 @@ int addCornerFace(Polyhedron& poly, VertexList& vl, const std::vector<float>& c,
 
 }  // namespace
 
+std::size_t cellMeshRoom(const Voxel& v, double bevel, double offset, bool fast) {
+  const bool own = bevel >= 1e-5 || offset >= 1e-5;
+  // Without `fast`, a cell with bevels or a gap has faces of its own
+  // whatever its neighbors; else only a cell with an empty neighbor has
+  // any. Counting all the cells there made room for the inside of a solid
+  // too: a 64-cube's drawing mesh reserved 256 MiB for its 10 MB of corners.
+  std::size_t cells = 0;
+  if (!fast && own) {
+    cells = v.countState(Voxel::kFilled) + v.countState(Voxel::kVariable);
+  } else {
+    for (unsigned int z = 0; z < v.getZ(); z++) {
+      for (unsigned int y = 0; y < v.getY(); y++) {
+        for (unsigned int x = 0; x < v.getX(); x++) {
+          if (v.isEmpty(x, y, z)) {
+            continue;
+          }
+          int nx = 0;
+          int ny = 0;
+          int nz = 0;
+          for (unsigned int n = 0; v.getNeighbor(n, 0, asInt(x), asInt(y), asInt(z), &nx, &ny, &nz);
+               n++) {
+            if (v.isEmpty2(nx, ny, nz)) {
+              cells++;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  // A cube with bevels or a gap has 24 corners of its own; plain cells
+  // share theirs with their neighbors. Only room made ahead: the count
+  // need not be right.
+  return own ? 24 * cells : 2 * cells;
+}
+
 Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast) {
   Polyhedron res;
   // too small a bevel or gap is none
@@ -125,11 +161,7 @@ Polyhedron cellMesh(const Voxel& v, double bevel, double offset, bool fast) {
     offset = 0;
   }
   {
-    // A cube with bevels or a gap has 24 corners of its own; plain cells
-    // share theirs with their neighbors. Only room made ahead: the count
-    // need not be right.
-    const std::size_t cells = v.countState(Voxel::kFilled) + v.countState(Voxel::kVariable);
-    VertexList vl(res, (bevel > 0 || offset > 0) ? 24 * cells : 2 * cells);
+    VertexList vl(res, cellMeshRoom(v, bevel, offset, fast));
     std::vector<float> faceCorners;
     std::vector<float> faceCorners2;
     std::vector<int> cornerIds;

@@ -7,6 +7,7 @@
 // tests/unit/app/test_app_dump.cpp checks the polyhedra cellMesh makes
 // with VertexList against the original's, vertex order included.
 
+#include "shapelogic/grid/grid_type.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/mesh/draw_mesh.h"
@@ -20,9 +21,11 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -286,4 +289,26 @@ TEST_CASE("vertex merge: the hashed meshes are the std::map ones, drawing and fl
 TEST_CASE("vertex merge: the hashed meshes are the std::map ones in the other styles too",
           "[mesh][slow]") {
   compareStyles({MeshStyle::Wireframe, MeshStyle::Stl, MeshStyle::Uniform});
+}
+
+// The room cellMesh makes ahead for its corners grows with the cells that
+// have faces, not with a solid's inside (stage 8's audit: the drawing mesh
+// of a solid 64-cube reserved 256 MiB of table for its 10 MB of corners).
+TEST_CASE("cellMesh makes room for the corners of the cells it draws", "[mesh]") {
+  constexpr unsigned int kSide = 40;
+  const std::unique_ptr<Voxel> solid =
+      GridType(GridKind::Bricks).makeVoxel(kSide, kSide, kSide, Voxel::kFilled);
+  const std::size_t all = std::size_t{kSide} * kSide * kSide;
+  const std::size_t outside = all - std::size_t{kSide - 2} * (kSide - 2) * (kSide - 2);
+  // the drawing style (fast, bevels and a gap): the cells on the outside, 24 corners each
+  CHECK(cellMeshRoom(*solid, 0.03, 0.005, true) == 24 * outside);
+  // the flat style (no bevel, no gap): faces only toward empty neighbors
+  CHECK(cellMeshRoom(*solid, 0, 0, false) == 2 * outside);
+  // the wire frame (not fast, bevels): every cell has bevel faces
+  CHECK(cellMeshRoom(*solid, 0.03, 0.005, false) == 24 * all);
+  // a plate one cell thick: every cell is on the outside
+  const std::unique_ptr<Voxel> plate = GridType(GridKind::Bricks).makeVoxel(7, 5, 1, Voxel::kFilled);
+  CHECK(cellMeshRoom(*plate, 0.03, 0.005, true) == 24 * 35);
+  // and the room is enough for the mesh it is made for
+  CHECK(cellMesh(*plate, 0.03, 0.005, true).numVertices() <= static_cast<int>(24 * 35));
 }

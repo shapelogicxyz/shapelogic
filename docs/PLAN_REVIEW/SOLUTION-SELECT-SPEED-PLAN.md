@@ -141,7 +141,7 @@ are not needed.
   ms (120 of it `OPEN_AFTER_MS`'s rest), no mesh moved twice over IPC.
 - [ ] ~~Stage 6: `shape.meshes`, side by side~~ — not needed (checkpoint)
 - [ ] ~~Stage 7: fewer triangles~~ — not needed (checkpoint)
-- [ ] Stage 8: audit — Opus 5.5, a fresh agent, high
+- [x] Stage 8: audit — Opus 5.5, a fresh agent, high (one fix: cellMesh's room for corners; tests added)
 - [ ] Stage 9: docs, plan finished — Opus 5.5, low
 
 ## Order
@@ -962,3 +962,89 @@ alone (`E2E_WORKERS=1`, 21 tests, 59 s; stage 3's failure is gone since
 956be24f) all passed. No test was changed but the two named above
 (added to). The player's own unit test was run five times more: no
 flake.
+
+**Stage 8 (2026-12-12): audit.** A fresh agent read `git diff
+main...HEAD -- core engine web tests` and the log cold, against each
+stage's promises, and checked:
+- **Outputs.** `tests/data/app_dump.txt`, the reference screenshots and
+  the fake engine's recordings are unchanged on the branch. `npm run
+  record` against the release engine: every `shape.mesh` and
+  `playback.mesh` frame (17 in `basic`, with the reply's counts, box and
+  hotspot) and every `playback.poses` / `playback.track` frame has the
+  committed bytes; the transcripts differ only in time fields and the
+  counts of a solve paused while it runs. The recordings were put back.
+- **The engine's key.** The meshers read only the grid's kind, the size,
+  the cells (state and color, through `isEmpty`, `isFilled`,
+  `isVariable`, `getColor`, `countState`, `getNeighbor`,
+  `validCoordinate`), the hotspot and the bottom picture's box and turn:
+  all in `MeshKey`, and `GridType` is its kind alone. So the cache is a
+  memo of a function of its key, and keying on the turned copy (stage 4)
+  is sound whatever `transform` does to it (hotspot, picture turn,
+  stacking's ensured hotspot, sphere cells). Added tests, all passing on
+  the stages' code: every `shape.task` the editor offers, and its undo,
+  on one fixture of each grid but stacking (the sliding shape with a
+  picture), gives the mesh made without the cache, in three asks; so do a
+  disc's new size and a color removed (cells renumbered); and
+  `playback.mesh` sends the very frame `shape.mesh` sends for the piece's
+  shape in its orientation, drawing, flat and wire frame, on the nine
+  grids (what stage 5's reuse relies on; only a disc's hotspot differs).
+- **Memory.** Driving the release engine with every shape of the plates
+  fixture in 48 turns, drawing and flat (2.4 GiB of frames), the engine's
+  RSS levelled at 228 to 269 MB with the cache full (92 MB with one turn
+  each: the rest is the tray's mesh being made and the allocator's
+  high-water). `SolidSixPieceBurrs` (26 shapes, 48 turns) 105 MB,
+  `HexSticks` (90,000 cells) 39 MB. The accounting counts the arrays'
+  capacities, keys, list and index nodes. The renderer's bound counts
+  each reply's own frame buffer once it comes. Both hold.
+  **Found (medium, fixed):** stage 2's `cellMesh` made room for 24
+  corners a filled cell, inside a solid too, where the drawing and flat
+  meshes draw only cells with an empty neighbor. A solid 64-cube's
+  drawing mesh reserved a 256 MiB table for about 10 MB of corners (the
+  engine's peak RSS 576 MB, 331 MB after the fix); a 256-cube, inside the
+  16M-cell limit, would have asked 16 GiB. `cellMeshRoom` (voxel_mesh.h)
+  now counts the cells that will have faces. The plates reserve what
+  they did, and the timing tool's first choice (25 ms) and tray (32 ms)
+  are as in stages 4 and 5. Test: "cellMesh makes room for the corners of
+  the cells it draws" (fails on the old rule).
+- **Tests.** None skipped, timed or given a longer timeout. The one
+  loosened, `sliding.e2e.ts`'s paused Details line (956be24f), allows
+  exactly the "Move N's work so far is kept" note c1c5f2be added on main,
+  where the test had failed since: sound.
+- **The renderer.** A mesh is disposed only by `sweep()`, after the view's
+  model was replaced or set to null, and only when neither `assembled` nor
+  `playMeshes` holds it; every model the player hands the view is drawn
+  from those two, so nothing drawn is disposed; a `playback.mesh` that
+  comes for a passed-over choice is disposed at once. Materials are per
+  piece (`SolutionScene.set`), so two pieces sharing one geometry hover,
+  fade and pick apart. Chips: in the assembled view a chip's wire frame is
+  a new `shape.mesh`, the copies' shared solid stays held; in the playback
+  `assembled` is empty, so a chip or Display style asks `playback.mesh`.
+  The flagged leak is not one: on another document the workspace's
+  `documentChanged` follows `player.close()` with `newPager(true)`, which
+  calls `show(null, null)` and so `sweep()`, whichever tab is shown; at
+  most one choice's meshes wait, still the view's player layer's, until
+  the next model. Not fixed.
+- **Centers.** `drawingBox` walks the same cells, bevel faces and empty
+  sides as `cellMesh(…, true)` with the same NaN-normal rule; only the
+  cube grid's take-aparts turn pieces, and the sphere and new grids use
+  the mesh's own box. The lazy `center0` is the trans0 copy's, as before;
+  stage 3's tests cover every turn.
+- **Concurrency.** `load()` resets `loading` in a `finally` on every path
+  (an error, `superseded`, an engine exit: the client rejects every
+  pending call), runs the newest choice after the one at the engine (the
+  token is read when it starts), and `close()` clears `waiting`; every
+  await in `loadAssembled`, `openPlayback` and `showPlayback` is followed
+  by the token check. No stale draw, lost choice or stuck queue found.
+
+Outside the plan, seen in passing: the wire frame (`fillPolyhedronHoles`,
+untouched here) takes about 0.5 to 1 s a plate and 46 s for the 65 x 65
+tray on the release engine.
+
+Suites after the fix (1-minute load 2 to 19, other sessions'): `just
+test-all` passed, 158 of 158 (601 s); `just test-asan` passed, 157 of
+157 (2,023 s); `just check` on the three changed sources passed (no
+suppressions); `just app-test` passed (115 files, 1,526 tests, none
+skipped). No web source changed, so no e2e spec was run. The fix and the
+tests are left uncommitted, with the message in
+`build/commit-msg-stage8.txt`. Stage 9 should give `cellMeshRoom` its
+words in ARCHITECTURE.md's `voxel_mesh` line.
