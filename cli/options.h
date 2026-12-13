@@ -93,7 +93,7 @@ struct Options {
   /// --show-unrecognized: the report shows each file's unrecognized data
   bool showUnrecognized = false;
 
-  // --swaps's mode (docs/PLAN_REVIEW/SWAP-DEDUPLICATION-PLAN.md, stage 3)
+  // --swaps's mode (docs/PLAN_FINISHED/SWAP-DEDUPLICATION-PLAN.md, stage 3)
   /// --swaps 2|3: the most pieces two similar saved solutions differ in
   /// (app::findSwaps' limit); 0: not given
   unsigned int swapsLimit = 0;

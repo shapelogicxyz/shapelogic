@@ -2070,7 +2070,7 @@ SWAPS = PUZZLES / "swaps" / "SquareDissection-bevel1.xmpuzzle"
 
 
 def test_swaps() -> None:
-    """--swaps (docs/PLAN_REVIEW/SWAP-DEDUPLICATION-PLAN.md, stage 3) on the
+    """--swaps (docs/PLAN_FINISHED/SWAP-DEDUPLICATION-PLAN.md, stage 3) on the
     bevel file: 43 saved solutions in 11 groups at limit 2 and 8 at limit
     3, the Details' lines, --json in the engine's SwapsFound, the file
     written with --out (the input untouched, the counts kept), the

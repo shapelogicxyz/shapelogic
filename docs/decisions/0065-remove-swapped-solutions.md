@@ -1,7 +1,7 @@
 # 0065: Removing the solutions that are swaps of similar pieces
 
 **Status:** accepted (2026-12-12); built by
-`docs/PLAN_REVIEW/SWAP-DEDUPLICATION-PLAN.md` (stages 1 to 5). Builds on
+`docs/PLAN_FINISHED/SWAP-DEDUPLICATION-PLAN.md` (stages 1 to 5). Builds on
 0004 (a stop token, never reset), 0011 ("pause first"), 0012 (the order of
 a call's reply and its events) and 0058 (the solution key of a merge, whose
 piece forms and symmetry this reuses).

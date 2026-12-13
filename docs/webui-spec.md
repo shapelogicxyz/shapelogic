@@ -548,7 +548,7 @@ it all).
   Export to STL, **Remove assemblies**: this solution only, all before this
   one, all after this one, all without a disassembly, **Remove swaps of 2
   similar pieces** and **Remove swaps of 2 or 3 similar pieces** (brick
-  puzzles only, tilted trays included; docs/PLAN_REVIEW/SWAP-DEDUPLICATION-PLAN.md),
+  puzzles only, tilted trays included; docs/PLAN_FINISHED/SWAP-DEDUPLICATION-PLAN.md),
   all (each asks first). A Remove swaps item calls `solution.swaps` in the
   list's sort, marks the rows that would go (`will-del`) and asks "Remove
   32 solutions?" ("43 solutions form 11 groups of solutions that differ

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Manage solutions ▸ Remove swaps of 2 similar pieces and Remove swaps of
-// 2 or 3 similar pieces (docs/PLAN_REVIEW/SWAP-DEDUPLICATION-PLAN.md,
+// 2 or 3 similar pieces (docs/PLAN_FINISHED/SWAP-DEDUPLICATION-PLAN.md,
 // stage 4) in the built app with the release engine. The bevel fixture
 // (43 solutions): the items after "All without a disassembly"; the rows
 // that go marked, the question's words and its Details, Cancel clearing

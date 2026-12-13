@@ -1,15 +1,14 @@
 # Plan: remove swaps of similar pieces (aggressive de-duplication)
 
-**To be built (2026-12-12), after [SOLUTION-SELECT-SPEED-PLAN](../PLAN_FINISHED/SOLUTION-SELECT-SPEED-PLAN.md).** The plan
-is committed on main. Its worktree `feature_swap-dedupe` (branch
-`feature/swap-dedupe`) is made from main once the select-speed branch has
-been merged into it. **No commit is made on the main branch** while the
-plan is built: every stage's commit goes on `feature/swap-dedupe`. The
-user asked (2026-12-12) that, once every stage is clean and passing, the
-guide's screenshots are retaken (`just docs-screenshots`), the
-documentation updated and the site's demo rebuilt (`just site-demo`), and
-then the branch is merged into main (not pushed); after the merge the
-worktree and branch are removed and the main checkout's builds rebuilt.
+**Finished (2026-12-12).** Built on `feature/swap-dedupe` (worktree
+`feature_swap-dedupe`), made from main after the
+[SOLUTION-SELECT-SPEED-PLAN](SOLUTION-SELECT-SPEED-PLAN.md) merge; no
+commit was made on main while it was built. Stages 0 to 5 and the audit
+are done (the Status below). As the user asked (2026-12-12), the guide's
+screenshots were retaken (`just docs-screenshots`), the site's demo
+rebuilt (`just site-demo`), and the branch merged into main (not
+pushed); then the worktree and branch were removed and the main
+checkout's builds rebuilt. The rule is recorded in decision 0065.
 
 ## Context
 
