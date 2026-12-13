@@ -14,6 +14,10 @@
 
 namespace sl::cli {
 
+/// A JSON string: quotes, backslashes and control characters escaped (UTF-8
+/// passes as it is). The --swaps report's too.
+[[nodiscard]] std::string jsonString(std::string_view text);
+
 /// The report as text: a header naming the two files, then by section each
 /// item with its status, its subject and detail, the choice the merge makes
 /// (after the needs) and the others it allows, and its warnings; then what

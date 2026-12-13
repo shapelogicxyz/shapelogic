@@ -15,6 +15,7 @@
 #include "shapelogic/app/explorers.h"
 #include "shapelogic/app/merge.h"
 #include "shapelogic/app/playback.h"
+#include "shapelogic/app/solution_swaps.h"
 #include "shapelogic/solve/solver_type.h"
 
 #include <chrono>
@@ -206,6 +207,43 @@ struct State {
   /// solution.page's last order of each problem (methods_solution.cpp);
   /// dropped with the document and with a problem that is gone.
   std::map<app::Id, PageOrder> pageOrders;
+  /// What a comparison of a problem's saved solutions (solution.swaps) was
+  /// asked for, and the list it was made on.
+  struct SwapsAsked {
+    unsigned int limit = 2;
+    /// solution.page's sort: -1 the list's order.
+    int by = -1;
+    bool descending = false;
+    /// The document's revision and the problem's solutionsVersion().
+    std::uint64_t revision = 0;
+    std::uint64_t version = 0;
+    bool operator==(const SwapsAsked&) const = default;
+  };
+  /// A comparison run as a job (a long list): the poll tells
+  /// solution.swapsProgress while it runs and solution.swapsEnded with its
+  /// groups when it has ended. One a problem.
+  struct SwapJob {
+    SwapsAsked asked;
+    std::unique_ptr<app::SwapSearch> search;
+    /// When solution.swapsProgress was last told (its start, at first).
+    std::chrono::steady_clock::time_point toldAt;
+  };
+  std::map<app::Id, SwapJob> swapJobs;
+  /// Comparisons that were stopped and have not ended yet, as
+  /// stoppedBuilds.
+  std::vector<std::unique_ptr<app::SwapSearch>> stoppedSwaps;
+  /// Stops the job of `problem` and queues its solution.swapsEnded,
+  /// stopped; false when no job of it runs.
+  bool stopSwapJob(app::Id problem);
+  /// The groups the last comparison of each problem found, with what it
+  /// was asked: solution.delete's swaps2 and swaps3 take them while that
+  /// is still the list (SwapsAsked equal), so a long list is not compared
+  /// twice. Dropped with the document and with a problem that is gone.
+  struct SwapsKept {
+    SwapsAsked asked;
+    app::SwapGroups groups;
+  };
+  std::map<app::Id, SwapsKept> swapsKept;
 
   bool shutdown = false;
   /// For the app's e2e tests of its Saving dialog (D.7): the least time a
@@ -270,10 +308,11 @@ struct State {
   /// {revision}: the result of a mutating method.
   [[nodiscard]] Json changed() const { return Json{{"revision", revision()}}; }
   /// Replaces the document; drops the handles, the other file of a merge
-  /// and its list, the meshes kept, and what the events told,
-  /// after queueing a last solve.state idle, solution.analyseEnded,
-  /// tray.fitEnded and tray.tiltsEnded for the old document's problems
-  /// whose work the events were reporting.
+  /// and its list, the meshes kept, the comparisons of solutions and their
+  /// groups, and what the events told, after queueing a last solve.state
+  /// idle, solution.analyseEnded, tray.fitEnded, tray.tiltsEnded and
+  /// solution.swapsEnded for the old document's problems whose work the
+  /// events were reporting.
   void replaceDocument(app::Document d, std::optional<std::filesystem::path> from);
   /// Sends a frame now (before the reply) and describes it. Throws
   /// (std::runtime_error) inside a notification: no reply would refer to
@@ -328,7 +367,8 @@ class Engine {
   void handleLine(std::string_view line);
   /// Sends the events of the background work.
   void poll();
-  /// A solve, an analysis or an explorer's build is active: poll often.
+  /// A solve, an analysis, an explorer's build or a comparison of
+  /// solutions is active: poll often.
   [[nodiscard]] bool busy() const;
   /// engine.shutdown was called.
   [[nodiscard]] bool stopped() const { return state_.shutdown; }

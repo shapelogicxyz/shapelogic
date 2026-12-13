@@ -7,7 +7,8 @@
 /// early (cleanup item 11.12). A document's are Analysis, PlacementFit and
 /// TiltFit;
 /// AssemblyExplorerBuild (explorers.h) is kept by whoever opened the
-/// explorer. New code.
+/// explorer, SwapSearch (solution_swaps.h) by whoever asked for the
+/// comparison. New code.
 
 #include "shapelogic/base/stop.h"
 

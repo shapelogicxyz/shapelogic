@@ -469,6 +469,8 @@ test('Analyse: what does not come apart is marked, the rest removed; a stop keep
     // a brick puzzle's Manage menu has the three analyses (cleanup item 6.5)
     await page.click('#slvAct [data-a="manage"]');
     await expect(page.locator('#pop [data-k^="ad"]')).toHaveCount(3);
+    // and the two Remove swaps (solution-swaps.e2e.ts)
+    await expect(page.locator('#pop [data-k^="sw"]')).toHaveCount(2);
     await page.keyboard.press('Escape');
     await manage(page, 'ada');
     await expect(page.locator('#slvList .lrow .c5.ok')).toHaveCount(fromCli.solutions, {

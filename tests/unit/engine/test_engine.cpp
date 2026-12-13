@@ -5,6 +5,7 @@
 #include "engine.h"
 #include "output.h"
 #include "rpc.h"
+#include "../app/app_test_helpers.h"
 #include "../app/document_test_access.h"
 #include "../app/run_hold.h"
 #include "../scratch_dir.h"
@@ -3186,4 +3187,284 @@ TEST_CASE("engine: a half-built move is not dropped beside a run without its loc
   CHECK(std::filesystem::is_directory(lockFile));
   h.result("solve.abort", {{"problem", p}});
   CHECK_FALSE(h.engine.busy());
+}
+
+namespace {
+
+// The messages of a call or a poll named `method`.
+std::vector<Json> named(const Captured& c, const std::string& method) {
+  std::vector<Json> out;
+  for (const Json& m : c.messages) {
+    if (m.contains("method") && m["method"] == method) {
+      out.push_back(m["params"]);
+    }
+  }
+  return out;
+}
+
+// The removed entry of a solution in solution.swaps' found.
+Json removedOf(const Json& found, const std::string& solution) {
+  for (const Json& r : found["removed"]) {
+    if (r["solution"] == solution) {
+      return r;
+    }
+  }
+  FAIL("not removed: " << solution);
+  return {};
+}
+
+// The first id of each group.
+std::vector<std::string> firsts(const Json& found) {
+  std::vector<std::string> out;
+  for (const Json& group : found["groups"]) {
+    out.push_back(group[0].get<std::string>());
+  }
+  std::ranges::sort(out);
+  return out;
+}
+
+// The ids of the saved solutions, sorted.
+std::vector<std::string> savedIds(Harness& h, const std::string& p) {
+  std::vector<std::string> out;
+  for (const Json& row : h.result("solution.page", {{"problem", p}, {"limit", 1000}})["rows"]) {
+    out.push_back(row["id"].get<std::string>());
+  }
+  std::ranges::sort(out);
+  return out;
+}
+
+}  // namespace
+
+TEST_CASE("engine: the swaps of similar pieces, found and removed", "[engine][swaps]") {
+  Harness h;
+  const Json opened = h.result(
+      "document.open", {{"path", "tests/data/puzzles/swaps/SquareDissection-bevel1.xmpuzzle"}});
+  const std::string p = opened["problems"][0]["id"];
+
+  // a short list: the groups in the reply
+  const Json two = h.result("solution.swaps", {{"problem", p}, {"limit", 2}});
+  CHECK(two["job"] == false);
+  // 43 solutions, 16 turns, 9 + 36 sets of pieces
+  CHECK(two["comparisons"] == 43.0 * 16 * 45);
+  const Json& found = two["found"];
+  CHECK(found["total"] == 43);
+  CHECK(found["remove"] == 32);
+  CHECK(found["removed"].size() == 32);
+  CHECK(found["groups"].size() == 11);
+  CHECK(found["groups"][0] == Json{"sol1", "sol12", "sol34", "sol37"});
+  CHECK(removedOf(found, "sol3") ==
+        Json{{"solution", "sol3"},
+             {"like", "sol2"},
+             {"mirrored", false},
+             {"turned", false},
+             {"pieces",
+              {{{"label", "S5"}, {"name", "24 x 25"}}, {{"label", "S8"}, {"name", "20 x 25"}}}}});
+  // #1 seen in a mirror (the flat tray turned over), two pieces swapped
+  const Json mirrored = removedOf(found, "sol34");
+  CHECK(mirrored["like"] == "sol1");
+  CHECK(mirrored["mirrored"] == true);
+  CHECK(mirrored["turned"] == false);
+  CHECK(mirrored["pieces"] ==
+        Json{{{"label", "S6"}, {"name", "17 x 20"}}, {{"label", "S8"}, {"name", "20 x 25"}}});
+  const Json three = h.result("solution.swaps", {{"problem", p}, {"limit", 3}});
+  CHECK(three["found"]["groups"].size() == 8);
+  CHECK(three["found"]["remove"] == 35);
+  CHECK(removedOf(three["found"], "sol5")["pieces"].size() == 3);
+  CHECK(removedOf(three["found"], "sol6")["mirrored"] == true);
+  // the list taken backward: the last of each group stays
+  const Json backward = h.result(
+      "solution.swaps", {{"problem", p}, {"limit", 2}, {"sortBy", "list"}, {"descending", true}});
+  CHECK(backward["found"]["groups"][0] == Json{"sol43", "sol42", "sol41", "sol40"});
+  CHECK(h.errc("solution.swaps", {{"problem", p}, {"limit", 4}}) == "invalid_params");
+
+  SECTION("as a job, to its end") {
+    const Json job =
+        h.result("solution.swaps", {{"problem", p}, {"limit", 2}, {"background", true}});
+    CHECK(job["job"] == true);
+    CHECK(job["found"].is_null());
+    // one at a time
+    CHECK(h.errc("solution.swaps", {{"problem", p}, {"limit", 3}}) == "invalid_state");
+    CHECK(h.engine.busy());
+    std::vector<Json> ended;
+    for (int i = 0; i < 20000 && ended.empty(); i++) {
+      h.out.str("");
+      h.engine.poll();
+      ended = named(parse(h.out.str()), "solution.swapsEnded");
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0]["problem"] == p);
+    CHECK(ended[0]["limit"] == 2);
+    CHECK(ended[0]["stopped"] == false);
+    CHECK(ended[0]["failure"].is_null());
+    CHECK(ended[0]["found"] == found);
+    CHECK_FALSE(h.engine.busy());
+    CHECK(h.errc("solution.swapsStop", {{"problem", p}}) == "invalid_state");
+  }
+
+  SECTION("as a job, stopped: told after the stop's reply") {
+    h.result("solution.swaps", {{"problem", p}, {"limit", 3}, {"background", true}});
+    const Captured stop = h.call("solution.swapsStop", {{"problem", p}});
+    REQUIRE(stop.messages.size() >= 2);
+    CHECK(stop.messages[0].contains("result"));
+    const std::vector<Json> ended = named(stop, "solution.swapsEnded");
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0] == Json{{"problem", p},
+                           {"limit", 3},
+                           {"stopped", true},
+                           {"failure", nullptr},
+                           {"found", nullptr}});
+    CHECK(h.errc("solution.swapsStop", {{"problem", p}}) == "invalid_state");
+    // nothing more of it, and another may start
+    h.out.str("");
+    h.engine.poll();
+    CHECK(named(parse(h.out.str()), "solution.swapsEnded").empty());
+    CHECK(h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["job"] == false);
+  }
+
+  SECTION("a job of a document that is replaced is told stopped") {
+    h.result("solution.swaps", {{"problem", p}, {"limit", 3}, {"background", true}});
+    const Captured replaced = h.call("document.new", {{"grid", "bricks"}});
+    const std::vector<Json> ended = named(replaced, "solution.swapsEnded");
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0]["stopped"] == true);
+    CHECK_FALSE(h.engine.busy());
+  }
+
+  SECTION("a job of a problem that is removed is told stopped at the next poll") {
+    h.result("solution.swaps", {{"problem", p}, {"limit", 3}, {"background", true}});
+    const Captured removed = h.call("problem.delete", {{"problem", p}});
+    CHECK(named(removed, "solution.swapsEnded").empty());
+    h.out.str("");
+    h.engine.poll();
+    const std::vector<Json> ended = named(parse(h.out.str()), "solution.swapsEnded");
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0] == Json{{"problem", p},
+                           {"limit", 3},
+                           {"stopped", true},
+                           {"failure", nullptr},
+                           {"found", nullptr}});
+    CHECK_FALSE(h.engine.busy());
+    // the problem back: nothing runs for it, and it is compared anew
+    h.result("edit.undo");
+    CHECK(h.errc("solution.swapsStop", {{"problem", p}}) == "invalid_state");
+    CHECK(h.result("solution.swaps", {{"problem", p}, {"limit", 3}})["found"]["groups"].size() == 8);
+  }
+
+  SECTION("a job's groups are of the list as it was; a delete after a change works them out") {
+    // the job copies the list, then a solution goes before it has ended
+    h.result("solution.swaps", {{"problem", p}, {"limit", 2}, {"background", true}});
+    h.result("solution.delete", {{"problem", p}, {"which", "one"}, {"solution", "sol1"}});
+    std::vector<Json> ended;
+    for (int i = 0; i < 20000 && ended.empty(); i++) {
+      h.out.str("");
+      h.engine.poll();
+      ended = named(parse(h.out.str()), "solution.swapsEnded");
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0]["found"] == found);
+    CHECK(ended[0]["found"]["solutionsVersion"] !=
+          h.result("solution.page", {{"problem", p}})["solutionsVersion"]);
+    // its groups name 43 solutions, the list has 42: they are not taken
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    const std::vector<std::string> left = savedIds(h, p);
+    CHECK(left.size() == 11);
+    // #12 stays for the group #1 led
+    CHECK(std::ranges::find(left, "sol12") != left.end());
+    h.result("edit.undo");
+    CHECK(firsts(h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"]) == left);
+  }
+
+  SECTION("groups found are not taken once the list or the problem changed") {
+    // found on 43 solutions (above), then one removed: worked out on the 42
+    h.result("solution.delete", {{"problem", p}, {"which", "one"}, {"solution", "sol2"}});
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    std::vector<std::string> left = savedIds(h, p);
+    CHECK(left.size() == 11);
+    CHECK(std::ranges::find(left, "sol3") != left.end());
+    h.result("edit.undo");
+    CHECK(firsts(h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"]) == left);
+    h.result("edit.undo");
+    REQUIRE(h.result("solution.page", {{"problem", p}})["total"] == 43);
+    // found on the list as stored, then the rotated copies said to be kept:
+    // the same list, other groups (16, decision 0065)
+    CHECK(h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"]["groups"].size() ==
+          11);
+    h.result("problem.setSolverSettings",
+             {{"problem", p}, {"settings", {{"keepRotations", true}}}});
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    CHECK(h.result("solution.page", {{"problem", p}})["total"] == 16);
+    // found, removed, undone: the list is the same again, the revision is not
+    h.result("edit.undo");
+    const Json again = h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"];
+    CHECK(again["groups"].size() == 16);
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    h.result("edit.undo");
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    CHECK(savedIds(h, p) == firsts(again));
+  }
+
+  SECTION("removed: worked out again, one step, undone") {
+    CHECK(h.errc("solution.delete", {{"problem", p}, {"which", "all"}, {"sortBy", "level"}}) ==
+          "invalid_argument");
+    h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+    CHECK(savedIds(h, p) == firsts(found));
+    CHECK(h.result("edit.history")["undo"].back() == "Remove swaps of 2 similar pieces");
+    // nothing more to remove: no step
+    const Json removeAgain = {{"problem", p}, {"which", "swaps2"}};
+    const Json revision = h.result("solution.delete", removeAgain)["revision"];
+    CHECK(h.result("solution.delete", removeAgain)["revision"] == revision);
+    h.result("edit.undo");
+    CHECK(h.result("solution.page", {{"problem", p}})["total"] == 43);
+    // in the order asked, after a query of that order (its groups taken)
+    const Json asked = h.result(
+        "solution.swaps", {{"problem", p}, {"limit", 3}, {"sortBy", "list"}, {"descending", true}});
+    h.result("solution.delete",
+             {{"problem", p}, {"which", "swaps3"}, {"sortBy", "list"}, {"descending", true}});
+    CHECK(savedIds(h, p) == firsts(asked["found"]));
+    CHECK(h.result("edit.history")["undo"].back() == "Remove swaps of 2 or 3 similar pieces");
+    // and without one: the same
+    h.result("edit.undo");
+    h.result("solution.swaps", {{"problem", p}, {"limit", 2}});
+    h.result("solution.delete",
+             {{"problem", p}, {"which", "swaps3"}, {"sortBy", "list"}, {"descending", true}});
+    CHECK(savedIds(h, p) == firsts(asked["found"]));
+  }
+}
+
+TEST_CASE("engine: copies of a solution by a turn alone are swaps with no piece",
+          "[engine][swaps]") {
+  const ScratchDir scratch("engine_swaps");
+  const std::filesystem::path path = scratch.path() / "turned.xmpuzzle";
+  {
+    std::ofstream f(path, std::ios::binary);
+    f << io::writePuzzle(test::bevelWithTurnedCopies());
+  }
+  Harness h;
+  const std::string p = h.result("document.open", {{"path", path.string()}})["problems"][0]["id"];
+  const Json found = h.result("solution.swaps", {{"problem", p}, {"limit", 2}})["found"];
+  CHECK(found["total"] == 45);
+  CHECK(found["groups"].size() == 11);
+  // #1 turned in the tray's plane, and turned over
+  const std::vector<std::string> ids = [&h, &p] {
+    std::vector<std::string> out;
+    for (const Json& row : h.result("solution.page", {{"problem", p}, {"limit", 100}})["rows"]) {
+      out.push_back(row["id"].get<std::string>());
+    }
+    return out;
+  }();
+  REQUIRE(ids.size() == 45);
+  const Json inPlane = removedOf(found, ids[43]);
+  CHECK(inPlane["like"] == ids[0]);
+  CHECK(inPlane["turned"] == true);
+  CHECK(inPlane["mirrored"] == false);
+  CHECK(inPlane["pieces"] == Json::array());
+  const Json over = removedOf(found, ids[44]);
+  CHECK(over["like"] == ids[0]);
+  CHECK(over["turned"] == false);
+  CHECK(over["mirrored"] == true);
+  CHECK(over["pieces"] == Json::array());
+  h.result("solution.delete", {{"problem", p}, {"which", "swaps2"}});
+  CHECK(h.result("solution.page", {{"problem", p}})["total"] == 11);
 }

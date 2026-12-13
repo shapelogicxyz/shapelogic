@@ -2971,19 +2971,21 @@ Errors: `not_found`, `invalid_argument`
 
 ### `solution.delete`
 
-Removes saved solutions: one, all before or after one (in the stored order), all without a disassembly, or all.
+Removes saved solutions: one, all before or after one (in the stored order), all without a disassembly, or all; or, with swaps2 and swaps3, all but the first of each group of solutions that are one another with one piece moved or two similar pieces swapped (swaps3: or three rearranged), as solution.swaps finds them, in the order sortBy and descending give (the first of each group in it stays). Those are worked out again on the list as it is (or taken from the last solution.swaps of the problem with the same limit and order, while the document's revision and the list's version are the ones it was found on), never taken from the caller, so a list that changed in between loses no solution it should keep. A list the engine holds no such groups for is compared in this call, however long it is, with no progress and no stop (the 83,442 assemblies of a box of 20 dominoes: 4 s by two pieces, 26 s by three): a client calls solution.swaps first and deletes when its groups have come. One undo step ("Remove assemblies"; "Remove swaps of 2 similar pieces", "Remove swaps of 2 or 3 similar pieces"); none when nothing goes. The problem's counts of assemblies and solutions stay.
 
 Params:
 
 | name | type | | description |
 |---|---|---|---|
 | `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
-| `which` | `"one"` \| `"before"` \| `"after"` \| `"withoutDisassembly"` \| `"all"` | required |  |
+| `which` | `"one"` \| `"before"` \| `"after"` \| `"withoutDisassembly"` \| `"all"` \| `"swaps2"` \| `"swaps3"` | required |  |
 | `solution` | [SolutionId](#solutionid) |  | Needed for one, before and after. |
+| `sortBy` | `"list"` \| `"assembly"` \| `"level"` \| `"moves"` \| `"pieces"` |  | Only with swaps2 and swaps3 (invalid_argument with another which): the order the list is taken in, solution.page's; default list. |
+| `descending` | boolean |  | Only with swaps2 and swaps3, as sortBy. |
 
 Result: [Changed](#changed)
 
-Errors: `not_found`, `invalid_argument`, `invalid_state`
+Errors: `not_found`, `invalid_argument`, `invalid_state`, `unsupported`
 
 ### `solution.deleteDisassembly`
 
@@ -3069,6 +3071,44 @@ Result: [Empty](#empty)
 
 Errors: `not_found`, `invalid_state`
 
+### `solution.swaps`
+
+The groups of saved solutions that are one another with one piece moved or two similar pieces swapped (limit 2), or with three rearranged too (limit 3), changing nothing: what solution.delete's swaps2 and swaps3 would remove. Two solutions are similar when one, turned by a symmetry the problem's solve drops copies by (the result's rotations; its mirrors where mirror images are dropped, by the stored Solver settings), has every piece but at most limit on the same cells, looking the same, as in the other; the pieces of one part are interchangeable, a piece placed in one and left out of the other never links them, a solution that no longer fits its pieces is alone, and similar solutions are joined through each other. The list is taken in the order sortBy and descending give (solution.page's); the first of each group in it stays. Every solution of a sliding or stacking puzzle, or of a problem without a result, is alone. A list whose work (comparisons: solutions x turns x sets of 1 to limit pieces) is above 10 million (0.1 to 0.2 s), or any with background, is compared as a job: the reply comes at once with job true and found null, solution.swapsProgress tells how far it is and solution.swapsEnded brings the groups; solution.swapsStop stops it. Else found holds them. Allowed while the problem's solve runs (the list as it is then). invalid_state while a job of the problem runs; unsupported for a list too long to compare (over 4 thousand million sets of pieces).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `limit` | `2` \| `3` | required | How many pieces may differ. |
+| `sortBy` | `"list"` \| `"assembly"` \| `"level"` \| `"moves"` \| `"pieces"` |  | The order the list is taken in, solution.page's; default list. |
+| `descending` | boolean |  |  |
+| `background` | boolean |  | A job whatever the work; default false. |
+
+Result:
+
+| name | type | | description |
+|---|---|---|---|
+| `job` | boolean | required | Compared as a job: solution.swapsEnded brings the groups. |
+| `comparisons` | number | required | The work: the saved solutions times the turns times the sets of 1 to limit pieces. |
+| `found` | SwapsFound or null | required | The groups; null for a job. |
+
+Errors: `not_found`, `invalid_state`, `unsupported`
+
+### `solution.swapsStop`
+
+Stops the comparison of a problem's solutions that solution.swaps started as a job: solution.swapsEnded follows the reply at once, stopped, with no groups. Does not wait for the job's thread. invalid_state when no job of the problem runs (one that has ended was told by its solution.swapsEnded).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+
+Result: [Empty](#empty)
+
+Errors: `not_found`, `invalid_state`
+
 ### `solution.analyseStatus`
 
 Where an analysis stands.
@@ -3109,6 +3149,28 @@ An analysis ended (through, stopped, or ended by an internal error: failure says
 | `stopped` | boolean | required | Ended before it was through (stopped, or by an internal error). |
 | `failure` | string or null | required | What an internal error on the analysis's thread said; null otherwise. |
 
+### event `solution.swapsProgress`
+
+How far a comparison of a problem's solutions run as a job (solution.swaps) is; at most four times a second, and not at all for one that ends sooner.
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `limit` | integer | required | 2 or 3, as asked. |
+| `progress` | number | required | 0 to 1. |
+
+### event `solution.swapsEnded`
+
+A comparison of a problem's solutions run as a job ended: found holds the groups, of the list as it was when solution.swaps was called (found.solutionsVersion), or it was stopped (solution.swapsStop, after whose reply it comes; the problem removed; the document replaced, after the replacing call's reply), or failed (failure says why).
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `limit` | integer | required | 2 or 3, as asked. |
+| `stopped` | boolean | required |  |
+| `failure` | string or null | required | Why there are no groups when it was not stopped (a list too long to compare, an internal error); null otherwise. |
+| `found` | SwapsFound or null | required |  |
+
 #### SolutionParam
 
 | name | type | | description |
@@ -3128,6 +3190,37 @@ An analysis ended (through, stopped, or ended by an internal error: failure says
 | `stopped` | boolean | required | Ended before it was through (stopped, or by an internal error). |
 | `failure` | string or null | required | What an internal error on the analysis's thread said; what was done before it stays. |
 | `current` | [TakeApartProgress](#takeapartprogress) or null | required |  |
+
+#### SwapsFound
+
+The groups of similar saved solutions (solution.swaps).
+
+| name | type | | description |
+|---|---|---|---|
+| `solutionsVersion` | [SolutionsVersion](#solutionsversion) | required | The list they are of. |
+| `total` | integer | required | The saved solutions compared. |
+| `remove` | integer | required | The solutions that would go: total less the groups. |
+| `groups` | [SolutionId](#solutionid)[][] | required | Every saved solution, group by group, each group in the order asked and the groups by their first; a group's first stays. |
+| `removed` | SwapRemoved[] | required | One for each solution that would go, in the order asked. |
+
+#### SwapRemoved
+
+Why a solution is in its group: it is like another solution of the group (the first, or one that leads there link by link), seen as it is or turned, but for one to limit pieces. No piece: the same solution turned, which a list saved with more copies kept than the stored Solver settings say can hold.
+
+| name | type | | description |
+|---|---|---|---|
+| `solution` | [SolutionId](#solutionid) | required | A saved solution, unique within its problem. |
+| `like` | [SolutionId](#solutionid) | required | A saved solution, unique within its problem. |
+| `mirrored` | boolean | required | like is seen as in a mirror: turned by a mirror, or, a flat result (one cell thick on the cube grid), turned over. |
+| `turned` | boolean | required | like is turned, not mirrored. |
+| `pieces` | SwapPiece[] | required | The pieces of solution that lie otherwise, in the problem's piece order: one moved, two swapped, three rearranged. |
+
+#### SwapPiece
+
+| name | type | | description |
+|---|---|---|---|
+| `label` | string | required | The shape's label (S1...). |
+| `name` | string | required | The shape's name; may be empty. |
 
 #### AnalyseEvent
 

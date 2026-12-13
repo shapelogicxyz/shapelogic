@@ -87,7 +87,8 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 def test_help_and_mistakes() -> None:
     r = run("-h")
     check("help", r.returncode == 0 and r.stdout.startswith("shapelogic_cli [options] file") and
-          "--merge B.xmpuzzle [--out C.xmpuzzle]" in r.stdout, r.stdout[:80])
+          "--merge B.xmpuzzle [--out C.xmpuzzle]" in r.stdout and
+          "--swaps 2|3 [--problem n] [--out C.xmpuzzle]" in r.stdout, r.stdout[:80])
     check("help brick", "brick puzzles:" in run("-h", "brick").stdout)
     r = run("--help", "slider")
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
@@ -2063,6 +2064,81 @@ def test_merge_hidden_data() -> None:
                        (["--keep-unrecognized", "a"], "--keep-unrecognized goes with --merge")):
         r = run(*args, ua)
         check(f"merge mistake {args}", r.returncode == 2 and text in r.stderr, r.stderr)
+
+
+SWAPS = PUZZLES / "swaps" / "SquareDissection-bevel1.xmpuzzle"
+
+
+def test_swaps() -> None:
+    """--swaps (docs/PLAN_FINISHED/SWAP-DEDUPLICATION-PLAN.md, stage 3) on the
+    bevel file: 43 saved solutions in 11 groups at limit 2 and 8 at limit
+    3, the Details' lines, --json in the engine's SwapsFound, the file
+    written with --out (the input untouched, the counts kept), the
+    refusals."""
+    before = SWAPS.read_bytes()
+    for limit, groups in ((2, 11), (3, 8)):
+        r = run(SWAPS, "--swaps", str(limit))
+        lines = r.stdout.splitlines()
+        swap = "2 similar pieces" if limit == 2 else "2 or 3 similar pieces"
+        listed = lines[2:lines.index("Removed:")] if "Removed:" in lines else []
+        check(f"swaps {limit}", r.returncode == 0 and lines[0] ==
+              f"43 solutions form {groups} groups of solutions that differ only by a swap of {swap}. The first "
+              f"solution of each group in the list stays; {43 - groups} solutions go." and lines[1] == "Groups:" and
+              len(listed) == groups and len(lines) == 3 + groups + 43 - groups, r.stdout + r.stderr)
+        check(f"swaps {limit} groups", sorted(int(n[1:]) for g in listed for n in g.split()) == list(range(1, 44)),
+              str(listed))
+        out = own_folder() / f"swaps{limit}.xmpuzzle"
+        r = run(SWAPS, "--swaps", str(limit), "--out", out)
+        xml = puzzle_xml(out) if out.exists() else ""
+        kept = xml.count("<solution") - xml.count("<solutions")
+        check(f"swaps {limit} --out", r.returncode == 0 and r.stdout.endswith("\nWritten to " + out.name + ".\n")
+              and kept == groups, f"{r.stdout}{r.stderr} {kept} saved")
+        check(f"swaps {limit} --out keeps the counts",
+              re.search(r'<problem [^>]*assemblies="43"', xml) is not None, xml[:400])
+        # it loads, and has nothing left to remove
+        r = run(out, "--swaps", str(limit))
+        check(f"swaps {limit} --out loads", r.returncode == 0 and r.stdout ==
+              f"No swapped solutions: no two of the {groups} saved solutions differ only by a swap of {swap}.\n",
+              r.stdout + r.stderr)
+    check("swaps reads only", SWAPS.read_bytes() == before)
+
+    # the Details' lines
+    lines = run(SWAPS, "--swaps", "2").stdout.splitlines()
+    for line in ("  #3: #2 with 24 x 25 and 20 x 25 swapped",
+                 "  #34: #1 mirrored, with 17 x 20 and 20 x 25 swapped"):
+        check(f"swaps line {line.strip()}", line in lines, "\n".join(lines))
+    lines = run(SWAPS, "--swaps", "3").stdout.splitlines()
+    check("swaps line #5", "  #5: #1 with 22 x 24, 24 x 25 and 22 x 25 rearranged" in lines, "\n".join(lines))
+
+    # --json: the engine's solution.swaps found
+    r = run(SWAPS, "--swaps", "2", "--json", "--problem", "0")
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    sys.path.insert(0, str(ROOT / "api"))
+    from apischema import Api  # noqa: PLC0415
+    api = Api()
+    schema, file = api.resolve("solution.json#/$defs/SwapsFound", "solution.json")
+    errors = api.errors(j, schema, file)
+    check("swaps --json is the API's", not errors and j.get("total") == 43 and j.get("remove") == 32 and
+          len(j.get("groups", [])) == 11 and j["groups"][0] == ["sol1", "sol12", "sol34", "sol37"], str(errors) +
+          r.stdout[:400] + r.stderr)
+    first = j.get("removed", [{}])[0]
+    check("swaps --json link", first == {"solution": "sol3", "like": "sol2", "mirrored": False, "turned": False,
+                                         "pieces": [{"label": "S5", "name": "24 x 25"},
+                                                    {"label": "S8", "name": "20 x 25"}]}, str(first))
+
+    for args, text in ((["--swaps", "4"], "--swaps takes 2 or 3"),
+                       (["--swaps", "2", "-d"], "--swaps takes only --problem, --out and --json, not -d"),
+                       (["--swaps", "2", "--merge", SWAPS], "--swaps takes only"),
+                       (["--swaps", "2", "--problem", "1"], "there is no problem 1"),
+                       (["--swaps", "2", "--problem", "x"], "--problem takes a problem number"),
+                       (["--problem", "0"], "--problem goes with --swaps"),
+                       (["--swaps", "2", "--out", SWAPS], "only read"),
+                       (["--swaps", "2", "--out", SWAPS.parent / ".." / "swaps" / SWAPS.name], "only read")):
+        r = run(SWAPS, *args)
+        check(f"swaps mistake {args}", r.returncode == 2 and text in r.stderr, r.stderr)
+    check("swaps onto the input wrote nothing", SWAPS.read_bytes() == before)
+    r = run(MERGE / "slide_a.xmpuzzle", "--swaps", "2")
+    check("swaps of a sliding puzzle", r.returncode == 2 and "--swaps is for brick puzzles" in r.stderr, r.stderr)
 
 
 def main() -> int:

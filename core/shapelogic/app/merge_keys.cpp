@@ -538,6 +538,77 @@ struct SolutionKeyer::Impl {
     return {asIs, rotated, mirrored};
   }
 
+  // ---- the pieces' forms, turn by turn ----
+
+  // The pieces whose rows are in `rows`, under each rotation: into `out`
+  // from `first` on. A rotation one of the pieces cannot take gives none.
+  void formsOfRows(std::size_t first, PieceForms& out) const {
+    for (std::size_t k = 0; k < turns.size(); k++) {
+      TurnedPieces turnedPieces;
+      turnedPieces.unplaced.assign(partFirst.size(), 0);
+      bool ok = true;
+      for (unsigned int p = 0; p < pieces && ok; p++) {
+        if (rows[p] == kNoRow) {
+          turnedPieces.unplaced[partOf[p]]++;
+          continue;
+        }
+        const Image& image = images[std::size_t{rows[p]} * turns.size() + k];
+        ok = image.ok;
+        if (ok) {
+          turnedPieces.placed.push_back(PieceForm{p, partOf[p], image.form});
+        }
+      }
+      if (ok) {
+        out[first + k] = std::move(turnedPieces);
+      }
+    }
+  }
+
+  [[nodiscard]] PieceForms pieceForms(const Assembly& a) {
+    PieceForms out(turns.size() * (mirror != nullptr ? 2 : 1));
+    const std::vector<Placement>& at = a.getPlacements();
+    if (at.size() != pieces) {
+      return out;
+    }
+    // a placement no piece can take is told by its numbers: no form
+    for (unsigned int p = 0; p < pieces; p++) {
+      if (at[p].transformation == kUnplacedTrans) {
+        continue;
+      }
+      const Turned* e = turned.of(shapeOf[p], at[p].transformation);
+      if (e == nullptr || !e->ok) {
+        return out;
+      }
+    }
+    rowsOf(at);
+    formsOfRows(0, out);
+    // the mirror image and its rotations, where assemblyKeys takes them
+    if (mirror != nullptr && !anyMirrored(at)) {
+      Assembly image = placedFirst(a);
+      if (image.transform(mirrorTurn, puzzle, problem, mirror.get()) &&
+          !anyMirrored(image.getPlacements()) && image.validSolution(problem)) {
+        rowsOf(image.getPlacements());
+        formsOfRows(turns.size(), out);
+      }
+    }
+    return out;
+  }
+
+  [[nodiscard]] std::vector<SolutionTurn> turnList() const {
+    std::vector<SolutionTurn> out;
+    out.reserve(turns.size() * (mirror != nullptr ? 2 : 1));
+    for (const unsigned char t : turns) {
+      out.push_back(SolutionTurn{t, false});
+    }
+    if (mirror != nullptr) {
+      const Symmetries& sym = puzzle.getGridType().getSymmetries();
+      for (const unsigned char t : turns) {
+        out.push_back(SolutionTurn{t == 0 ? mirrorTurn : sym.transAdd(mirrorTurn, t), true});
+      }
+    }
+    return out;
+  }
+
   // ---- sliding and stacking puzzles ----
 
   // What a piece of the path is told by at one place: its form there, or
@@ -792,6 +863,12 @@ std::array<MergeKey, 3> SolutionKeyer::keys(const Solution& solution) {
 bool SolutionKeyer::fits(const Solution& solution) { return impl_->fits(solution); }
 
 SolutionSymmetry SolutionKeyer::symmetry() const { return impl_->symmetry; }
+
+std::vector<SolutionTurn> SolutionKeyer::turns() const { return impl_->turnList(); }
+
+PieceForms SolutionKeyer::pieceForms(const Solution& solution) {
+  return impl_->pieceForms(solution.getAssembly());
+}
 
 std::vector<MergeKey> solutionKeys(const Puzzle& puzzle, const Problem& problem,
                                    SolutionSymmetry symmetry) {

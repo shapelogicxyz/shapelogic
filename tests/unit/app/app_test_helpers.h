@@ -2,18 +2,24 @@
 #pragma once
 
 // Helpers for the app tests: documents from the fixtures, the undo / redo
-// round trip every command is checked with, and a disassembly given the
-// orientations a file without <dt> dropped.
+// round trip every command is checked with, a disassembly given the
+// orientations a file without <dt> dropped, and the swaps fixture with
+// copies of a solution by a turn alone.
 
 #include "shapelogic/app/document.h"
+#include "shapelogic/app/merge_keys.h"
 #include "shapelogic/base/clone_ptr.h"
+#include "shapelogic/grid/voxel.h"
 #include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/model/disassembly.h"
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -114,6 +120,51 @@ inline Separation withOrientations(const Separation& t, const Assembly& assm) {
     out.appendState(std::move(st));
   }
   return out;
+}
+
+/// The swaps fixture, the bevel tray of 43 solutions, with its solution #1
+/// saved twice more: turned in the tray's plane (#44) and turned over
+/// (#45), each the same solution by a turn alone, which a list saved with
+/// more copies kept than its Solver settings say can hold.
+inline Puzzle bevelWithTurnedCopies() {
+  Puzzle p = openFixture("swaps/SquareDissection-bevel1.xmpuzzle").puzzle();
+  Problem& pr = p.getProblem(0);
+  const Voxel& result = p.getShape(pr.getResultId());
+  REQUIRE(result.boundZ1() == result.boundZ2());
+  const app::SolutionKeyer keyer(p, pr, app::solutionSymmetry(p, pr));
+  // the first rotation that keeps the tray's face up, and the first that
+  // turns it over
+  std::array<std::optional<unsigned char>, 2> turns;
+  for (const app::SolutionTurn& t : keyer.turns()) {
+    int x = 0;
+    int y = 0;
+    int z = 1;
+    if (t.mirror || t.transformation == 0) {
+      continue;
+    }
+    result.transformPoint(&x, &y, &z, t.transformation);
+    std::optional<unsigned char>& slot = turns[z > 0 ? 0 : 1];
+    if (z != 0 && !slot) {
+      slot = t.transformation;
+    }
+  }
+  std::vector<Assembly> list;
+  for (unsigned int s = 0; s < pr.getNumberOfSavedSolutions(); s++) {
+    list.push_back(pr.getSavedSolution(s).getAssembly());
+  }
+  for (const std::optional<unsigned char>& t : turns) {
+    REQUIRE(t.has_value());
+    Assembly turned = list.front();
+    REQUIRE(turned.transform(*t, p, pr, nullptr));
+    list.push_back(std::move(turned));
+  }
+  pr.removeAllSolutions();
+  pr.markSolving();
+  for (std::size_t k = 0; k < list.size(); k++) {
+    pr.addSolution(std::move(list[k]), std::uint64_t{k});
+  }
+  pr.finishedSolving();
+  return p;
 }
 
 }  // namespace sl::test

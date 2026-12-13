@@ -15,10 +15,12 @@
 #include "dot_level.h"
 #include "merge_report.h"
 #include "options.h"
+#include "swaps_report.h"
 #include "text_print.h"
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/merge.h"
+#include "shapelogic/app/solution_swaps.h"
 #include "shapelogic/app/solve_setup.h"
 #include "shapelogic/base/file_lock.h"
 #include "shapelogic/base/solve_state.h"
@@ -2720,22 +2722,40 @@ int saveMode(const Options& o, sl::Puzzle& puzzle) {
   return exitCode;
 }
 
+// Whether --out names `input`: the same file by its path, or by what it is
+// (a path that cannot be made canonical, an input in a folder that cannot
+// be read, is compared by neither: reading it says why).
+bool outIsInput(const char* out, const char* input) {
+  namespace fs = std::filesystem;
+  std::error_code outError;
+  std::error_code inError;
+  std::error_code sameError;
+  const fs::path outPath = fs::weakly_canonical(out, outError);
+  const fs::path inPath = fs::weakly_canonical(input, inError);
+  return (!outError && !inError && outPath == inPath) || fs::equivalent(out, input, sameError);
+}
+
+// A puzzle file opened as the app opens it; none, with the reason on
+// stderr, when it cannot be read.
+std::optional<sl::app::Document> openDocument(const char* path) {
+  sl::Result<sl::app::Document> d = sl::app::Document::open(path);
+  if (!d) {
+    std::fprintf(stderr, "shapelogic_cli: could not read \"%s\": %s\n", path,
+                 d.error().message.c_str());
+    return std::nullopt;
+  }
+  return std::move(*d);
+}
+
 // --merge: the list of what differs between the file (A) and B, the dry
 // run of a merge of B into A with the choices the options make, and with
 // --out the merge itself, written there. A and B are only read.
 int mergeMode(const Options& o) {
   namespace fs = std::filesystem;
-  // never onto either input: the same file by its path, or by what it is
-  if (o.mergeOut != nullptr) {
-    // (a path that cannot be made canonical, an input in a folder that
-    // cannot be read, is compared by neither: reading it says why)
-    std::error_code outError;
-    const fs::path out = fs::weakly_canonical(o.mergeOut, outError);
+  // never onto either input
+  if (o.outFile != nullptr) {
     for (const char* input : {o.file, o.mergeFrom}) {
-      std::error_code inError;
-      std::error_code sameError;
-      const fs::path in = fs::weakly_canonical(input, inError);
-      if ((!outError && !inError && out == in) || fs::equivalent(o.mergeOut, input, sameError)) {
+      if (outIsInput(o.outFile, input)) {
         std::fprintf(stderr,
                      "shapelogic_cli: --out names \"%s\", which is merged: the inputs are only "
                      "read, so write the merged puzzle to another file\n",
@@ -2744,20 +2764,11 @@ int mergeMode(const Options& o) {
       }
     }
   }
-  const auto open = [](const char* path) -> std::optional<sl::app::Document> {
-    sl::Result<sl::app::Document> d = sl::app::Document::open(path);
-    if (!d) {
-      std::fprintf(stderr, "shapelogic_cli: could not read \"%s\": %s\n", path,
-                   d.error().message.c_str());
-      return std::nullopt;
-    }
-    return std::move(*d);
-  };
-  std::optional<sl::app::Document> a = open(o.file);
+  std::optional<sl::app::Document> a = openDocument(o.file);
   if (!a) {
     return kExitUsage;
   }
-  std::optional<sl::app::Document> b = open(o.mergeFrom);
+  std::optional<sl::app::Document> b = openDocument(o.mergeFrom);
   if (!b) {
     return kExitUsage;
   }
@@ -2811,7 +2822,7 @@ int mergeMode(const Options& o) {
     std::fprintf(stderr, "shapelogic_cli: %s\n", preview.error().message.c_str());
     return kExitError;
   }
-  if (o.mergeOut == nullptr) {
+  if (o.outFile == nullptr) {
     std::fputs((o.json ? sl::cli::mergeReportJson(*plan, &*preview, nullptr)
                        : sl::cli::mergeReportText(*plan, *preview, nameA, choices, o.showUnrecognized))
                    .c_str(),
@@ -2838,8 +2849,8 @@ int mergeMode(const Options& o) {
                  done.error().message.c_str());
     return kExitError;
   }
-  if (const auto saved = a->save(o.mergeOut); !saved) {
-    std::fprintf(stderr, "shapelogic_cli: could not write \"%s\": %s\n", o.mergeOut,
+  if (const auto saved = a->save(o.outFile); !saved) {
+    std::fprintf(stderr, "shapelogic_cli: could not write \"%s\": %s\n", o.outFile,
                  saved.error().message.c_str());
     return kExitError;
   }
@@ -2856,8 +2867,79 @@ int mergeMode(const Options& o) {
             " of " + nameB + " could not be placed on this puzzle's pieces and " +
             (done->notMerged == 1 ? "was" : "were") + " left out.\n";
   }
-  text += "Written to " + fs::path(o.mergeOut).filename().string() + ".\n";
+  text += "Written to " + fs::path(o.outFile).filename().string() + ".\n";
   std::fputs(text.c_str(), stdout);
+  return kExitOk;
+}
+
+// --swaps: the groups of the problem's saved solutions that are one another
+// with a few similar pieces changing places (app::findSwaps, in the saved
+// order), each group's first kept, and why each other one goes; with --out
+// the file written without them, as the Solver tab's "Remove swaps of …"
+// leaves it (the run's counts stay). The file is only read.
+int swapsMode(const Options& o) {
+  if (o.outFile != nullptr && outIsInput(o.outFile, o.file)) {
+    std::fprintf(stderr,
+                 "shapelogic_cli: --out names \"%s\", which is only read: write the puzzle "
+                 "without the swaps to another file\n",
+                 o.file);
+    return kExitUsage;
+  }
+  std::optional<sl::app::Document> doc = openDocument(o.file);
+  if (!doc) {
+    return kExitUsage;
+  }
+  const sl::Puzzle& puzzle = doc->puzzle();
+  if (const PuzzleKind kind = puzzleKind(puzzle); kind != PuzzleKind::Brick) {
+    std::fprintf(stderr,
+                 "shapelogic_cli: --swaps is for brick puzzles, whose solutions are layouts; "
+                 "this is a %s puzzle\n",
+                 kindName(kind));
+    return kExitUsage;
+  }
+  if (o.problem >= puzzle.getNumberOfProblems()) {
+    std::fprintf(stderr, "shapelogic_cli: there is no problem %u; the file has %u (numbered from 0)\n",
+                 o.problem, puzzle.getNumberOfProblems());
+    return kExitUsage;
+  }
+  std::string report;
+  sl::Result<sl::app::SwapGroups> found =
+      doc->readProblem(o.problem, [&](const sl::Problem& problem) {
+        sl::Result<sl::app::SwapGroups> groups = sl::app::findSwaps(puzzle, problem, o.swapsLimit);
+        if (groups) {
+          report = o.json ? sl::cli::swapsReportJson(puzzle, problem, *groups)
+                          : sl::cli::swapsReportText(puzzle, problem, *groups, o.swapsLimit);
+        }
+        return groups;
+      });
+  if (!found) {
+    std::fprintf(stderr, "shapelogic_cli: %s\n", found.error().message.c_str());
+    return kExitError;
+  }
+  if (o.outFile != nullptr) {
+    // the groups just found, on the list as it is: the step removes each
+    // group's all but first (none: nothing changes, and the file is written
+    // as it was read)
+    sl::app::SwapsToDelete swaps;
+    swaps.found = &*found;
+    if (const auto removed = doc->deleteSolutions(
+            doc->problemIds().at(o.problem),
+            o.swapsLimit == 2 ? sl::app::SolutionsToDelete::Swaps2 : sl::app::SolutionsToDelete::Swaps3,
+            0, swaps);
+        !removed) {
+      std::fprintf(stderr, "shapelogic_cli: %s\n", removed.error().message.c_str());
+      return kExitError;
+    }
+    if (const auto saved = doc->save(o.outFile); !saved) {
+      std::fprintf(stderr, "shapelogic_cli: could not write \"%s\": %s\n", o.outFile,
+                   saved.error().message.c_str());
+      return kExitError;
+    }
+    if (!o.json) {
+      report += "Written to " + std::filesystem::path(o.outFile).filename().string() + ".\n";
+    }
+  }
+  std::fputs(report.c_str(), stdout);
   return kExitOk;
 }
 
@@ -2875,6 +2957,9 @@ int run(int argc, char** argv) {
   (void)sl::raiseOpenFileLimit(4096);
   if (o.mergeFrom != nullptr) {
     return mergeMode(o);
+  }
+  if (o.swapsLimit != 0) {
+    return swapsMode(o);
   }
 
   sl::Result<sl::Puzzle> loaded = sl::io::loadPuzzle(o.file);

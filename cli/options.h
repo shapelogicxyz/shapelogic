@@ -77,7 +77,9 @@ struct Options {
 
   // --merge's mode (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md)
   const char* mergeFrom = nullptr;  ///< --merge B: the other puzzle, merged into the file
-  const char* mergeOut = nullptr;   ///< --out C: where the merged puzzle goes (none: the dry run)
+  /// --out C: where the merged puzzle goes, or with --swaps the file
+  /// without the swaps (none: the dry run)
+  const char* outFile = nullptr;
   /// --prefer b: every part both have but differently taken from B; a or
   /// not given: A's kept (the default choices)
   bool preferB = false;
@@ -90,6 +92,14 @@ struct Options {
   bool keepUnrecognizedB = false;
   /// --show-unrecognized: the report shows each file's unrecognized data
   bool showUnrecognized = false;
+
+  // --swaps's mode (docs/PLAN_FINISHED/SWAP-DEDUPLICATION-PLAN.md, stage 3)
+  /// --swaps 2|3: the most pieces two similar saved solutions differ in
+  /// (app::findSwaps' limit); 0: not given
+  unsigned int swapsLimit = 0;
+  /// --problem n: the problem --swaps compares the saved solutions of (from
+  /// 0), in `problem`
+  bool problemGiven = false;
 
   // A/B switches
   bool noSimd = false;

@@ -1,15 +1,14 @@
 # Plan: remove swaps of similar pieces (aggressive de-duplication)
 
-**To be built (2026-12-12), after [SOLUTION-SELECT-SPEED-PLAN](../PLAN_FINISHED/SOLUTION-SELECT-SPEED-PLAN.md).** The plan
-is committed on main. Its worktree `feature_swap-dedupe` (branch
-`feature/swap-dedupe`) is made from main once the select-speed branch has
-been merged into it. **No commit is made on the main branch** while the
-plan is built: every stage's commit goes on `feature/swap-dedupe`. The
-user asked (2026-12-12) that, once every stage is clean and passing, the
-guide's screenshots are retaken (`just docs-screenshots`), the
-documentation updated and the site's demo rebuilt (`just site-demo`), and
-then the branch is merged into main (not pushed); after the merge the
-worktree and branch are removed and the main checkout's builds rebuilt.
+**Finished (2026-12-12).** Built on `feature/swap-dedupe` (worktree
+`feature_swap-dedupe`), made from main after the
+[SOLUTION-SELECT-SPEED-PLAN](SOLUTION-SELECT-SPEED-PLAN.md) merge; no
+commit was made on main while it was built. Stages 0 to 5 and the audit
+are done (the Status below). As the user asked (2026-12-12), the guide's
+screenshots were retaken (`just docs-screenshots`), the site's demo
+rebuilt (`just site-demo`), and the branch merged into main (not
+pushed); then the worktree and branch were removed and the main
+checkout's builds rebuilt. The rule is recorded in decision 0065.
 
 ## Context
 
@@ -145,7 +144,9 @@ have dropped that mirror image.
 
 ### The fixture's groups
 
-`tests/data/puzzles/SquareDissection-bevel1.xmpuzzle` (stage 0), solutions
+`tests/data/puzzles/swaps/SquareDissection-bevel1.xmpuzzle` (stage 0; moved
+into `swaps/` by stage 1, since the tests that compare every top-level
+fixture with the original's recordings have none for it), solutions
 numbered from 1 in the saved order:
 
 | Limit | Turns | Groups |
@@ -157,6 +158,21 @@ numbered from 1 in the saved order:
 
 `keepRotations` stored (no turns) gives the same as `keepMirrors` here: no
 rotation alone links two of its solutions.
+
+**Stage 1 finding (2026-12-12): rows 2 and 4 are what `keepRotations`
+stored gives, not `keepMirrors`.** The tray is one layer of cells, so its
+mirror image in the plane is the tray turned over, and that is a rotation
+of the grid: the result has 8 rotations, not 4, and a solve with **Keep
+mirrors** on still drops those copies (checked on the solver with a small
+flat puzzle, `test_solution_swaps.cpp`). With `keepMirrors` stored the
+turns of `solutionSymmetry` are those 8 rotations and the groups are rows
+1 and 3 (11 and 8). The 16 and 14 groups come only with no turn at all
+(`keepRotations` stored). `groups.py … rot` models the 4 turns in the plane
+only. The rows are left as written; the tests assert rows 1 and 3 as
+stored and under `keepMirrors`, and the groups of rows 2 and 4 under
+`keepRotations`. For the same reason the link of #34 (#1 seen in a mirror,
+with `17 x 20` and `20 x 25` swapped) is found under a rotation, so its
+`mirrored` is false: see "Stage 1 notes".
 
 The three-piece links (limit 3) are #1–#5, #12–#16, #34–#36 and #37–#39
 (`22 x 24`, `24 x 25`, `22 x 25`, no turn); #6–#8 and #9–#11 (`18 x 25`,
@@ -267,17 +283,60 @@ or stacking puzzle, or a problem with no valid result, it returns every
 solution as its own group. A limit other than 2 or 3 is an
 `invalid_argument` error.
 
+### Stage 1 notes (as built, for the later stages)
+
+- **The signature** takes the token by reference, as the core does
+  elsewhere: `findSwaps(puzzle, problem, limit, const StopToken& stop = {},
+  progress = {})`. Errors: `InvalidArgument` (the limit), `InvalidState`
+  (stopped; no groups), `Unsupported` (more than 2^32 keys, some 50 GB).
+- **`swapComparisons(puzzle, problem, limit)`** gives the bound
+  `n·T·(C(P,1)+…+C(P,k))` for stage 2's choice of a job. For the bevel file
+  T is 16 (8 rotations and as many mirrors), so 30,960 and 88,752 lookups,
+  twice the table's.
+- **`SwapLink::turn`** is the grid's transformation number and `mirrored`
+  whether that is a mirror of the grid. **On a flat puzzle a mirror image
+  in the plane is a rotation** (the result turned over), so the bevel
+  file's links to mirrored solutions have `mirrored` false: by the flags
+  the Details would read "#34: #1 turned, with 17 x 20 and 20 x 25
+  swapped", not "mirrored". Open for the user: keep "turned", or have
+  stage 2 tell a flat result's turn-over from a turn in the plane.
+  **Stage 2 (the coordinator's decision):** `mirrored` is now what the
+  user sees: a mirror of the grid, or, on the cube grid with a result one
+  cell thick along exactly one axis, a turn that reverses that axis (a
+  mirror that reverses it is a turn in the plane). #34, #37 and #6 read
+  "mirrored".
+- **`SwapLink::pieces`** are the removed solution's own pieces, ascending,
+  and **may be empty**: a copy of a solution by a turn alone is in its
+  group with no piece named. A solve never saves one, but a list can hold
+  them (saved with more kept than the stored settings say). The Details
+  needs a line for it ("#k: #j turned"). Open for the user: whether such
+  lists should be read by the symmetry they bear out
+  (`savedSolutionKeys().symmetry`) instead of the stored one.
+- **Which link a solution gets:** each group is walked from its first
+  solution outward, so a link leads to the kept solution by the fewest
+  steps; between two solutions the turn with the fewest pieces, then the
+  earliest (none, the rotations, the mirrors). It does not depend on the
+  hash values.
+- **No more pieces than the limit:** when a problem places 3 pieces or
+  fewer (2 with limit 2), every two of its solutions that leave out the
+  same pieces are similar, so they are one group: the rule lets every piece
+  differ.
+- **The hash** is only the way pairs are found; a pair is compared piece
+  by piece (the 128-bit forms the merge compares solutions by) before it
+  is joined. `detail::findSwapsHashed` cuts the hash values to a mask: the
+  audit's hook for collisions, already used by a test.
+
 ## Status
 
 | Stage | State |
 |---|---|
-| 0 Worktree | not started |
-| 1 Core | not started |
-| 2 Document and engine | not started |
-| 3 Command line | not started |
-| 4 Solver tab | not started |
-| 5 Documentation | not started |
-| A Audit | not started |
+| 0 Worktree | done 2026-12-12: worktree from main at 96cd6f12 (select-speed merged), dev and release built, fixture copied (6 min) |
+| 1 Core | done 2026-12-12: `SolutionKeyer::turns` and `pieceForms` (`key()` untouched); `app/solution_swaps.{h,cpp}` with `findSwaps` (hash, then a piece-by-piece comparison; stop and progress), `swapComparisons` (stage 2's bound) and `detail::findSwapsHashed` (the hash cut to a mask, for tests); the fixture moved to `tests/data/puzzles/swaps/` (at the top level the `imports` case failed on it and the `app dump` case ran over 9 minutes on it without ending: there are no recordings for it). `tests/unit/app/test_solution_swaps.cpp`: 18 `[swaps]` cases, 3 s together in the dev build, none `[slow]`: the fixture's 11 and 8 groups, kept lists and links; the order; a made-up puzzle for each part of the rule; every group and link beside a comparison without a hash; the forms beside the cells on four grids; colliding hash values; stop; progress. Suites: `just test-all` 159 of 159 (558 s on a loaded machine), `just test` 31 of 31 (187 s), `just check` on the four changed sources and `check-names` clean with no suppression, ASan and UBSan on `[swaps],[merge]` 157 cases clean (161 s). The table's rows 2 and 4 hold under `keepRotations`, not `keepMirrors`: see the finding under the table and "Stage 1 notes" |
+| 2 Document and engine | done 2026-12-12 (suites below): `SolutionsToDelete::Swaps2`/`Swaps3`, `deleteSolutions` one step "Remove swaps of 2 similar pieces" / "… 2 or 3 …" (none when nothing goes, counts untouched), with `SwapsToDelete` (the order the list is taken in; groups the engine already found on that same list). Core additions: `findSwapsInOrder` (the list in a given order, so the first of each group **as shown** stays: the Solver tab's sort is `solution.page`'s view, not the stored order, so the plan's `{problem, limit}` gained `sortBy`/`descending`), `SwapSearch` (a `BackgroundJob` on its own copy of the problem and shapes), `kSwapComparisonsInPlace`. **`mirrored` as the user sees it** (coordinator's decision): a mirror of the grid, or on the cube grid with a result one cell thick along exactly one axis a turn that reverses that axis, a mirror that reverses it counting as a turn in the plane; other grids and bars keep the grid's flag. Engine: `solution.swaps {problem, limit, sortBy?, descending?, background?}` → `{job, comparisons, found}`, `found` = `{solutionsVersion, total, remove, groups, removed: [{solution, like, mirrored, turned, pieces: [{label, name}]}]}` (`pieces: []` for a copy by a turn alone); `solution.swapsStop`; events `solution.swapsProgress`, `solution.swapsEnded` (with `found`); `solution.delete` `which` gains `swaps2`/`swaps3` with `sortBy`/`descending`, recomputing unless the engine holds that problem's last groups for the same revision, list version, limit and order. **Job threshold: 10⁷ comparisons** (`swapComparisons`), measured 7 to 11 ns each in the release build (strips of 12 to 30 pieces, 2,000 to 10,000 solutions), so the reply blocks the engine for at most some 0.1 s; above it, or with `background`, a job. Tests: `test_solution_swaps.cpp` 21 cases (the mirrored rule beside one from the result's cells; #34, #37, #6 mirrored; #1 turned in the plane not mirrored, turned over mirrored, both with no piece; the order; the job), 4 in `test_document_solving.cpp` (one step each limit, undo in place, counts, save/reopen 11 and 8, order and given groups, turned copies, a sliding list), 2 in the engine's `test_engine.cpp`, the API tables, the contract's `solution_swaps`. Suites: `just test-all` 159 of 159 (545 s, loaded machine), `just test-asan` 157 of 158 (30 min, loaded): the known load flake `assembly_explorer_prepared_beside_the_calls` in the contract, which passed alone on the ASan engine with `solution_swaps`, `just check` on the 10 changed sources clean (no suppression), contract and `api-docs` (in test-all), `just app-gen` (the staleness test in app-test), `just app-check` clean, `just app-test` 1525 of 1526 then clean (the one a British spelling of "canceling" in ARCHITECTURE.md, fixed; `spelling.test.ts` passed after). No recording needed the new methods (`npm run record` not run) |
+| 3 Command line | done 2026-12-12: `shapelogic_cli FILE --swaps 2|3 [--problem N] [--out OUT] [--json]` (`swapsMode` in `cli/main.cpp`, the report in a new `cli/swaps_report.{h,cpp}`): a line as the dialog's ("43 solutions form 11 groups of solutions that differ only by a swap of 2 similar pieces. The first solution of each group in the list stays; 32 solutions go.", or "No swapped solutions: …"), each group with the kept one first, then each removed solution's Details line (`swapReason`, the same words as stage 4's `swapLine`: pieces by shape name, or label where unnamed; solutions numbered from 1 in the saved order); `--json` the engine's `found` (`SwapsFound`); `--out` the file written through `Document::deleteSolutions` with the groups found (FILE only read and refused as `--out`; counts kept). `--problem N` counts from 0 like `-o`, goes with `--swaps` only; `--swaps` takes only `--problem`, `--out`, `--json`; sliding and stacking puzzles refused. `--merge`'s same-file check and document opening became helpers both modes use; `merge_report`'s JSON escaping is public (`jsonString`); `--out` alone now says it goes with `--merge or --swaps`. No core or engine change. Help text in `options.cpp`; the guide's command-line page is left to stage 5. Tests: `test_cli.py` `test_swaps` (11 and 8 groups, every solution in one group, three Details lines, `--json` against `solution.json#/$defs/SwapsFound`, `--out` with 11 and 8 saved solutions and `assemblies="43"` that loads with nothing left to remove, the input unchanged, 9 refusals) and the help check. Suites: `just test` 30 of 31, the one failure `architecture-map` on stage 4's new `web/src/renderer/solver/swaps-text.ts` (no map line yet; not this stage's), 182 s; the `cli` test alone after the last change all passed (29 s); `just regress-text` 86 of 86 runs match (it builds `build/release` first); `just check` on the four changed sources clean, no suppression |
+| 4 Solver tab | done 2026-12-12: `solutions-card.ts` MENU gains `sw2` "Remove swaps of 2 similar pieces" and `sw3` "Remove swaps of 2 or 3 similar pieces" after `nda` (`brickOnly`: `manageMenu(takeApart, brick)`, shown for the brick family, tilted trays included); `workspace.ts` `RemoveWhich` gains `swaps2`/`swaps3`: `removeSwaps` calls `solution.swaps` in the pager's sort, `askSwaps` reads the list's numbers (`solution.page`, assembly + 1), marks the rows that go (`SolutionsCard.mark`, kept as the list scrolls; `#slvSpace[data-marked]`), asks with a Details fold (`askChoice` on the `confirm` dialog, Remove in red), Remove sends `solution.delete` `swaps2`/`swaps3` with the same `sortBy`/`descending`, Cancel clears the marks, `remove` 0 flashes "No swapped solutions"; a job (`SwapsJob`): its progress and Cancel in the analysis box (`#slvAna[data-swaps]`, `solution.swapsStop`), the question on `solution.swapsEnded` (a stop or failure flashed). The words in a new DOM-free `solver/swaps-text.ts` (`swapsQuestion`, `swapLine`, `swapsDetails` capped at 500 lines then "… and N solutions more"). On the fixture: "Remove 32 solutions?" / "Remove 35 solutions?", Details "#3: #2 with 24 x 25 and 20 x 25 swapped", "#34: #1 mirrored, with 17 x 20 and 20 x 25 swapped", "#5: #1 with 22 x 24, 24 x 25 and 22 x 25 rearranged". Tests: `web/tests/unit/renderer/swaps-text.test.ts` (15: every line kind, both wordings, singulars, the cap, the job's words); `web/tests/e2e/solution-swaps.e2e.ts` (2 tests, 8 s side by side: the fixture's 32 marked, Cancel, Remove to 11 with the engine's step name, nothing left flashed, Ctrl+Z to 43, 35 marked and 8 left, the list sorted by number descending keeping the last of each group; a 2x4x5 box of dominoes, 83442 assemblies, compared as a job: progress, Cancel, then to its end, the question with 500 Details lines and the rest counted, Remove to 3); one line each in `solver.e2e.ts` (shown on a brick puzzle), `tilted.e2e.ts` (shown on a tilted tray), `sliding.e2e.ts` (hidden). Suites: `just app-check` clean, `just app-test` 1541 of 1541 after the plan's British "canceling" spelling in stage 2's row was reworded, `solution-swaps.e2e.ts` 4 runs all passed, `solver.e2e.ts` + `tilted.e2e.ts` + `security.e2e.ts` 19 of 19 (13 s), `sliding.e2e.ts` 21 of 21 (`E2E_WORKERS=1`, 64 s). The guide's `solutions-manage` crop (`guide-pages.docs.ts`) gains the two items: retaken with the other screenshots |
+| 5 Documentation | done 2026-12-12: decision record `docs/decisions/0065-remove-swapped-solutions.md` (the rule, why not stricter, chains, the symmetry with the stage 1 finding on flat results, "mirrored" as the user sees it, turned copies with no piece, the first in the order shown stays, the counts kept, the engine recomputing or reusing its groups on delete, the job above 10⁷ comparisons, the user's five decisions); there is no decisions index, so it is named on ARCHITECTURE.md's map lines of `solution_swaps`, `swaps_report` and `swaps-text.ts` and in the app section's Rules list (no new prose). The guide: `solver-tab.md`'s Manage solutions gains the two items and a "Removing swaps of similar pieces" part (the bevel file's question, Details, Remove, Cancel, undo, the list's order, the counts, the job, brick only); `command-line.md` gains the Swaps mode, `--swaps 2\|3` and `--problem n` in the options table, a `--swaps` section (`--problem`, `--out`, `--json`, the report) and the exit codes. No new screenshot references. `docs/API.md` was already current (`api-docs` passed). `docs/TEST-SUITES.md`: rows for the `[swaps]` cases (27, 3.7 s; the core's 21 3.2 s, the document's 4 0.3 s, the engine's 2 0.4 s), the contract's `solution_swaps` (0.4 s), the CLI's `test_swaps` (1.1 s beside the others, the `cli` test 27 s), `swaps-text.test.ts` (15, 0.4 s) and `solution-swaps.e2e.ts` (8 s, stage 4's figure). Checks: `ctest -R "architecture-map\|api-docs"` passed, `spelling.test.ts` passed, `just site-build` built with every internal link valid and 19 of 20 site tests: "the demo is the current app" fails until the demo is rebuilt (`just site-demo`, the coordinator's) |
+| A Audit | done 2026-12-12 (Fable 5.2, which built none of it; fixes in the working tree, message in `build/commit-msg-A.txt`). **Checked and sound, nothing changed:** the rule against the decision and the guide at both limits (an unplaced piece never links, a stale solution stays, the turns are `solutionSymmetry`'s, exact turned copies are one group; a 20-piece list on the cube grid with mirrors against the comparison without a hash); the hash cannot link by itself (every candidate is compared piece by piece: with `detail::findSwapsHashed` and the hash cut to three bits the groups are the same, and a comparison made to pass by mistake fails the tests); delete removes what the query showed on an unchanged list in every sort order, and the engine takes its kept groups only for the same revision, list version, limit and order (three new engine sections; taking them by limit alone trips the document's assert); undo, redo, save, reopen and the counts; the job (progress, `solution.swapsStop`, a second call, a document replaced, a problem removed); the stop against the end, which is inherent and no fault (660 runs on the release engine in both orders: always one `solution.swapsEnded`, the one the stop's reply says, so the contract test's retry hides nothing); the command line (each refusal, `--out` never the input, by name, symlink or hard link, the counts kept). **Found and fixed, all in the Solver tab's handling of a job (`workspace.ts` `offerSwaps`, `swaps-text.ts` `swapsOffer`):** (1, medium) the job's question took an open question's place: "Delete 1 solution?" became "Remove 83,439 solutions?" with the red button where Delete was; it now waits for the dialogs to close. (2, low) it came over another tab; it now waits for the Solver tab to show the problem's own list. (3, medium) it was asked of a list changed during the job, with the old count and marks, and Remove took another set; any change now drops the groups with "The puzzle changed since its solutions were compared: nothing removed". (4, low) the list sorted again during the job made "the first in the list stays" untrue; dropped with its own line. (5, low) Cancel pressed as the job ended still brought the question; dropped with the cancel's line (covered by `swapsOffer`'s unit test alone: the race cannot be made in an e2e test). (6, low, wording) the times said 7 to 11 ns a comparison and 0.1 s at the bound; a solve's list of few, long groups takes 17 ns there (0.17 s) and 28 ns for the whole box of dominoes: header, decision 0065, ARCHITECTURE.md and the API's summaries corrected. **Found, written down, not changed:** `solution.delete` with `swaps2`/`swaps3` and no groups kept compares in its call, with no progress and no stop (1 s for 5,000 solutions of 20 pieces by three, 4 s and 26 s for the 83,442 dominoes); the Solver tab no longer reaches it for a long list, and the API and the decision now tell clients to call `solution.swaps` first. Memory is about 14 bytes a key: 0.5 GB and 1.9 GB for the dominoes by two and three, and some 19 GB for a million solutions of 20 pieces by three, bounded only by the 2³² keys the plan chose. **Tests added:** `solution-swaps.e2e.ts`'s third test (five jobs on the box of dominoes; fails without fix 1), 5 `swapsOffer` cases, 3 engine sections, the 20-slab list beside the comparison without a hash, a flat layout with its thin axis along x, y and z (the fixtures had z alone: a wrong axis in `MirrorSeen` passed every test), two hidden benchmarks (`[.bench][swaps-speed]`). No test skipped, loosened or given more time. **Speed (release, quiet machine; docs/TEST-`just test-all` 159 of 159 (13.6 min beside other work on the machine); `just test-asan` 157 of 158 in 40 min, the one the known load flake of the contract suite (`assembly_explorer_prepared_beside_the_calls`), whose ASan run alone then passed (110 s); `just check` on the two changed test files clean; `just app-check` passed; `just app-test` 116 files, 1,546 tests passed (98 s, the engine tests on the release build); `solution-swaps.e2e.ts` 3 passed (30 s) and again three times over (9 passed); `just site-build` built, every internal link valid, 19 of 20 site tests ("the demo is the current app" until the coordinator rebuilds the demo). Not run: `just app-e2e`, `just test-tsan` (no threaded code changed), the regression tiers (no solver code changed).md "Swap speed"):** 5,000 solutions of 20 pieces under 16 turns 0.16 s by two (16.8 million comparisons) and 1.05 s by three (108 million), 9.6 ns each; both run as jobs in the engine (the reply in 1 ms, 0.22 s and 1.15 s to the end, Cancel answered in the stop's reply); 5,952 domino assemblies (10 million comparisons, the bound) 0.17 s in the reply; all 83,442 3.9 s and 25.8 s (the jobs 5.3 s and 27.7 s); the command line 0.55 s and 1.06 s (124 MB) for the made-up list, 4.5 s and 25.8 s for the dominoes. **Suites on the final tree:** `just test-all` 159 of 159 (13.6 min beside other work on the machine); `just test-asan` 157 of 158 in 40 min, the one the known load flake of the contract suite (`assembly_explorer_prepared_beside_the_calls`), whose ASan run alone then passed (110 s); `just check` on the two changed test files clean; `just app-check` passed; `just app-test` 116 files, 1,546 tests passed (98 s, the engine tests on the release build); `solution-swaps.e2e.ts` 3 passed (30 s) and again three times over (9 passed); `just site-build` built, every internal link valid, 19 of 20 site tests ("the demo is the current app" until the coordinator rebuilds the demo). Not run: `just app-e2e`, `just test-tsan` (no threaded code changed), the regression tiers (no solver code changed) |
 
 ## Stages
 
@@ -312,7 +371,8 @@ before each suite run, and run only the e2e specs a change touches.
   (a new worktree's install skips Electron's script).
 - `just build dev`.
 - Copy `tmp/SquareDissection-bevel1.xmpuzzle` (1 KB, the user's puzzle) to
-  `tests/data/puzzles/SquareDissection-bevel1.xmpuzzle` as the fixture.
+  `tests/data/puzzles/swaps/SquareDissection-bevel1.xmpuzzle` as the fixture
+  (stage 1 moved it there from the top level: see "The fixture's groups").
 
 ### Stage 1: core
 

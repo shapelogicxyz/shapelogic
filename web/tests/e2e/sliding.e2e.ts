@@ -536,6 +536,8 @@ test('the nested fixture with and without nested slides, as shapelogic_cli; part
           await page.click('#slvAct [data-a="manage"]');
           await expect(page.locator('#pop [data-k="at"]')).toBeVisible();
           await expect(page.locator('#pop [data-k^="ad"]')).toHaveCount(0);
+          // nor Remove swaps: a sliding solution is a move sequence, not a layout
+          await expect(page.locator('#pop [data-k^="sw"]')).toHaveCount(0);
           await page.keyboard.press('Escape');
           managed = true;
         }

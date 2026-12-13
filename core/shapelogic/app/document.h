@@ -26,6 +26,7 @@
 #include "shapelogic/app/playback.h"
 #include "shapelogic/app/queries.h"
 #include "shapelogic/app/shape_tools.h"
+#include "shapelogic/app/solution_swaps.h"
 #include "shapelogic/app/tilt_fit.h"
 #include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/error.h"
@@ -165,6 +166,24 @@ enum class SolutionsToDelete : std::uint8_t {
   After,
   WithoutDisassembly,
   All,
+  /// All but the first of each group of solutions that are one another
+  /// with one piece moved or two similar pieces swapped (findSwaps, limit 2).
+  Swaps2,
+  /// The same with three similar pieces rearranged too (limit 3).
+  Swaps3,
+};
+
+/// How deleteSolutions' Swaps2 and Swaps3 take the list.
+struct SwapsToDelete {
+  /// The saved list's places in the order whose first solution of each
+  /// group stays (the order the list is shown in: solution.page's sort);
+  /// empty: the list's own order.
+  std::vector<unsigned int> order;
+  /// findSwapsInOrder's answer on the list as it is now, in `order`, with
+  /// the limit deleteSolutions is given, where the caller kept one (the
+  /// engine keeps a finished comparison's while the document's revision
+  /// and the list's version stand); none: it is worked out.
+  const SwapGroups* found = nullptr;
 };
 
 /// The options of "Convert assemblies to pieces" (assmImportWindow_c).
@@ -737,8 +756,12 @@ class Document {
   // ---- solutions --------------------------------------------------------------
 
   /// Removes saved solutions (solution.delete); `solution` names the one
-  /// that One, Before and After are relative to.
-  Result<void> deleteSolutions(Id problem, SolutionsToDelete which, Id solution = 0);
+  /// that One, Before and After are relative to, `swaps` how Swaps2 and
+  /// Swaps3 take the list (their steps are named "Remove swaps of 2
+  /// similar pieces" and "Remove swaps of 2 or 3 similar pieces"; the
+  /// problem's counts stay). Nothing to remove: no step.
+  Result<void> deleteSolutions(Id problem, SolutionsToDelete which, Id solution = 0,
+                               const SwapsToDelete& swaps = {});
   /// Drops the disassembly of one solution, or of all.
   Result<void> deleteDisassemblies(Id problem, std::optional<Id> solution);
   /// Turns assemblies into new shapes (solution.toShapes); returns their ids.
@@ -1260,6 +1283,9 @@ class Document {
   /// A problem's place, for a command that edits it: NotFound for an
   /// unknown id, then checkProblemFree()'s refusal.
   [[nodiscard]] Result<unsigned int> freeProblem(Id problem) const;
+  /// deleteSolutions' Swaps2 and Swaps3 of the problem at `index`, free.
+  Result<void> deleteSwaps(Id problem, unsigned int index, unsigned int limit,
+                           const SwapsToDelete& swaps);
   /// A command that sets one field of a shape and nothing else (its
   /// weight, its own color), the one way such a command goes (cleanup item
   /// 19.2): editableShape(); `value(shape)` gives what the field is set

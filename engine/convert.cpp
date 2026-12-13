@@ -2,6 +2,7 @@
 #include "convert.h"
 
 #include "shapelogic/app/open_report.h"
+#include "shapelogic/app/list_words.h"
 #include "shapelogic/app/shape_tools.h"
 #include "shapelogic/base/system.h"
 #include "shapelogic/base/thread_pool.h"
@@ -182,7 +183,9 @@ const Names<app::SolutionsToDelete>& solutionsToDeleteNames() {
                              {"before", W::Before},
                              {"after", W::After},
                              {"withoutDisassembly", W::WithoutDisassembly},
-                             {"all", W::All}};
+                             {"all", W::All},
+                             {"swaps2", W::Swaps2},
+                             {"swaps3", W::Swaps3}};
   return n;
 }
 
@@ -980,6 +983,39 @@ Json placementsJson(const std::vector<Placement>& pl) {
                        {"at", Json::array({pl[i].xpos, pl[i].ypos, pl[i].zpos})}});
   }
   return out;
+}
+
+Json swapsFoundJson(const Puzzle& puzzle, const Problem& problem, const app::SwapGroups& found) {
+  const auto idOf = [&problem](unsigned int s) {
+    return formatId(IdKind::Solution, problem.getSavedSolution(s).getId());
+  };
+  Json groups = Json::array();
+  for (const std::vector<unsigned int>& group : found.groups) {
+    Json ids = Json::array();
+    for (const unsigned int s : group) {
+      ids.push_back(idOf(s));
+    }
+    groups.push_back(std::move(ids));
+  }
+  Json removed = Json::array();
+  for (const app::SwapLink& link : found.removed) {
+    Json pieces = Json::array();
+    for (const unsigned int piece : link.pieces) {
+      const unsigned int shape = problem.getShapeIdOfPart(problem.getPartIdToPieceId(piece));
+      pieces.push_back(Json{{"label", app::words::shapeLabel(puzzle, shape)},
+                            {"name", puzzle.getShape(shape).getName()}});
+    }
+    removed.push_back(Json{{"solution", idOf(link.solution)},
+                           {"like", idOf(link.like)},
+                           {"mirrored", link.mirrored},
+                           {"turned", link.turn != 0 && !link.mirrored},
+                           {"pieces", std::move(pieces)}});
+  }
+  return Json{{"solutionsVersion", problem.solutionsVersion()},
+              {"total", problem.getNumberOfSavedSolutions()},
+              {"remove", found.removed.size()},
+              {"groups", std::move(groups)},
+              {"removed", std::move(removed)}};
 }
 
 }  // namespace sl::engine

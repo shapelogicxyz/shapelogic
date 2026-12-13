@@ -113,7 +113,7 @@ shapelogic_cli [options] file [options]
   tetrahedra-octahedra, hexagonal prisms and cairo prisms. Options that don't apply to the file's type are refused
   with a message, not ignored.
 
-The tool has five modes. Which one runs depends on the options:
+The tool has six modes. Which one runs depends on the options:
 
 | Mode | Chosen by | What it does |
 |---|---|---|
@@ -122,6 +122,7 @@ The tool has five modes. Which one runs depends on the options:
 | [Retake](#-x-take-the-saved-solutions-apart-again) | `-x` | Takes apart again the solutions already saved in the file. |
 | [Ask](#-a-read-information-from-the-file) | `-a s0`, `-a s1`, `-a c` | Prints the saved solutions or the comment, without solving. |
 | [Merge](#--merge-merge-two-puzzle-files) | `--merge B` | Lists what differs between the file and `B`, and with `--out` writes the two merged into a new file. Nothing is solved. |
+| [Swaps](#--swaps-remove-swaps-of-similar-pieces) | `--swaps 2` or `--swaps 3` | Lists the saved solutions that are another one with one piece moved or 2 similar pieces swapped (with 3, or 3 rearranged), and with `--out` writes the file without them. Nothing is solved. |
 
 ## Options at a glance
 
@@ -146,6 +147,8 @@ The tool has five modes. Which one runs depends on the options:
 | `--progress` | Print a progress line to stderr once a second. |
 | `--save FILE` | Solve as the app does and write the solved puzzle to `FILE`. |
 | `--merge B` | Merge the puzzle file `B` into the file: the list of differences, and with `--out C` the merged puzzle written to `C`. |
+| `--swaps 2\|3` | A brick puzzle's saved solutions that are swaps of 2 (or 2 or 3) similar pieces: the groups and why each one goes, and with `--out C` the file written to `C` without them. |
+| `--problem n` | With `--swaps`: the problem whose solutions are compared, counting from 0. The default is 0. |
 | `-h`, `--help [TYPE]` | Show the help; with `brick`, `sliding` or `stacking`, also that type's options. |
 | `--version` | Print the version. |
 
@@ -1382,6 +1385,54 @@ Two puzzles on different grids, or Tilted Square puzzles with different
 trays, cannot be merged: the reason goes to stderr and the exit code is
 `1`.
 
+## `--swaps`: remove swaps of similar pieces
+
+```sh
+# Which saved solutions are another one with 2 similar pieces swapped
+shapelogic_cli --swaps 2 SquareDissection-bevel1.xmpuzzle
+
+# The same counting 3 pieces rearranged, on the second problem, written without them
+shapelogic_cli --swaps 3 --problem 1 --out Unique.xmpuzzle SquareDissection-bevel1.xmpuzzle
+```
+
+`--swaps 2` does what the app's **Manage solutions ▸ Remove swaps of 2
+similar pieces** does, and `--swaps 3` **Remove swaps of 2 or 3 similar
+pieces** (see [Removing swaps of similar
+pieces](/docs/solver-tab/#removing-swaps-of-similar-pieces)): two saved
+solutions are the same when every piece but at most 2 (or 3) lies on
+exactly the same cells in both, as they are or turned as the solve drops
+copies. Similar solutions form groups; the first of each, in the saved
+order, stays. The file is only read.
+
+| Option | Meaning |
+|---|---|
+| `--problem n` | The problem whose saved solutions are compared, counting from 0 as `-o` does. The default is 0. |
+| `--out C` | Write the puzzle to `C` with every solution but the first of each group removed. `C` may not be the file itself. The problem's counts of assemblies and solutions stay as the solve found them. |
+| `--json` | Print the groups as one JSON object in the fields of the app's engine (`solution.swaps`' `found`). |
+
+No other option goes with `--swaps`, and it is refused for sliding and
+stacking puzzles, whose solutions are moves rather than layouts. The
+report on the 43 solutions of a square dissection:
+
+```text
+43 solutions form 11 groups of solutions that differ only by a swap of 2 similar pieces. The first solution of each group in the list stays; 32 solutions go.
+Groups:
+  #1 #12 #34 #37
+  #2 #3 #13 #14
+  …
+Removed:
+  #3: #2 with 24 x 25 and 20 x 25 swapped
+  …
+  #34: #1 mirrored, with 17 x 20 and 20 x 25 swapped
+  …
+```
+
+Each group lists the solution that stays first, then each removed solution
+says which solution it is like and how (the app's Details lines): pieces by
+their shape names, or labels where unnamed; solutions numbered from 1 in
+the saved order. With nothing to remove the first line starts `No swapped
+solutions:`. With `--out` the report ends with `Written to Unique.xmpuzzle.`
+
 ## Reading the drawings
 
 The drawings (from a solve without `-q`, and from `-s`, `-p` and `-a s1`) are
@@ -1418,8 +1469,8 @@ to move out.
 | Code | Meaning |
 |---|---|
 | `0` | Success. This includes a solve with 0 solutions, and, outside `--json`, a puzzle that cannot be set up (the reason is printed on stdout). |
-| `1` | No file was given. With `--json`, the puzzle cannot be set up or solved. A search stopped before its end, or the solver failed with `--save`. With `--merge`, the two puzzles cannot be merged (other grids or trays), or the merged file could not be written. |
-| `2` | A usage error: an unknown or misplaced option, a missing value, options that don't go together or don't apply to the file's puzzle type, a problem number that doesn't exist, a file that can't be read or written, or `--out` naming one of the files merged. |
+| `1` | No file was given. With `--json`, the puzzle cannot be set up or solved. A search stopped before its end, or the solver failed with `--save`. With `--merge`, the two puzzles cannot be merged (other grids or trays), or the merged file could not be written. With `--swaps`, the solutions could not be compared or the file could not be written. |
+| `2` | A usage error: an unknown or misplaced option, a missing value, options that don't go together or don't apply to the file's puzzle type, a problem number that doesn't exist, a file that can't be read or written, or `--out` naming one of the files merged or the file `--swaps` reads. |
 | `130` | A second Ctrl-C during a Panex search quit at once. |
 
 Messages about usage errors go to stderr and start with `shapelogic_cli:`.

@@ -668,6 +668,59 @@ export interface AnalyseProgress {
   current: TakeApartProgress | null;
 }
 
+/** The groups of similar saved solutions (solution.swaps). */
+export interface SwapsFound {
+  /** The list they are of. */
+  solutionsVersion: SolutionsVersion;
+  /**
+   * The saved solutions compared.
+   * @minimum 0
+   */
+  total: number;
+  /**
+   * The solutions that would go: total less the groups.
+   * @minimum 0
+   */
+  remove: number;
+  /**
+   * Every saved solution, group by group, each group in the order asked and the groups by their
+   * first; a group's first stays.
+   */
+  groups: SolutionId[][];
+  /** One for each solution that would go, in the order asked. */
+  removed: SwapRemoved[];
+}
+
+/**
+ * Why a solution is in its group: it is like another solution of the group (the first, or one that
+ * leads there link by link), seen as it is or turned, but for one to limit pieces. No piece: the
+ * same solution turned, which a list saved with more copies kept than the stored Solver settings
+ * say can hold.
+ */
+export interface SwapRemoved {
+  solution: SolutionId;
+  like: SolutionId;
+  /**
+   * like is seen as in a mirror: turned by a mirror, or, a flat result (one cell thick on the cube
+   * grid), turned over.
+   */
+  mirrored: boolean;
+  /** like is turned, not mirrored. */
+  turned: boolean;
+  /**
+   * The pieces of solution that lie otherwise, in the problem's piece order: one moved, two
+   * swapped, three rearranged.
+   */
+  pieces: SwapPiece[];
+}
+
+export interface SwapPiece {
+  /** The shape's label (S1...). */
+  label: string;
+  /** The shape's name; may be empty. */
+  name: string;
+}
+
 export interface AnalyseEvent {
   problem: ProblemId;
   /** @minimum 0 */
@@ -6266,18 +6319,36 @@ export interface Methods {
   };
   /**
    * Removes saved solutions: one, all before or after one (in the stored order), all without a
-   * disassembly, or all.
+   * disassembly, or all; or, with swaps2 and swaps3, all but the first of each group of solutions
+   * that are one another with one piece moved or two similar pieces swapped (swaps3: or three
+   * rearranged), as solution.swaps finds them, in the order sortBy and descending give (the first
+   * of each group in it stays). Those are worked out again on the list as it is (or taken from the
+   * last solution.swaps of the problem with the same limit and order, while the document's
+   * revision and the list's version are the ones it was found on), never taken from the caller, so
+   * a list that changed in between loses no solution it should keep. A list the engine holds no
+   * such groups for is compared in this call, however long it is, with no progress and no stop
+   * (the 83,442 assemblies of a box of 20 dominoes: 4 s by two pieces, 26 s by three): a client
+   * calls solution.swaps first and deletes when its groups have come. One undo step ("Remove
+   * assemblies"; "Remove swaps of 2 similar pieces", "Remove swaps of 2 or 3 similar pieces");
+   * none when nothing goes. The problem's counts of assemblies and solutions stay.
    * (solution.json)
    */
   'solution.delete': {
     params: {
       problem: ProblemId;
-      which: 'one' | 'before' | 'after' | 'withoutDisassembly' | 'all';
+      which: 'one' | 'before' | 'after' | 'withoutDisassembly' | 'all' | 'swaps2' | 'swaps3';
       /** Needed for one, before and after. */
       solution?: SolutionId;
+      /**
+       * Only with swaps2 and swaps3 (invalid_argument with another which): the order the list is
+       * taken in, solution.page's; default list.
+       */
+      sortBy?: 'list' | 'assembly' | 'level' | 'moves' | 'pieces';
+      /** Only with swaps2 and swaps3, as sortBy. */
+      descending?: boolean;
     };
     result: Changed;
-    errors: 'not_found' | 'invalid_argument' | 'invalid_state';
+    errors: 'not_found' | 'invalid_argument' | 'invalid_state' | 'unsupported';
   };
   /**
    * Drops the moves of one solution (or of all), keeping their level summary.
@@ -6367,6 +6438,64 @@ export interface Methods {
    * (solution.json)
    */
   'solution.analyseStop': {
+    params: {
+      problem: ProblemId;
+    };
+    result: Empty;
+    errors: 'not_found' | 'invalid_state';
+  };
+  /**
+   * The groups of saved solutions that are one another with one piece moved or two similar pieces
+   * swapped (limit 2), or with three rearranged too (limit 3), changing nothing: what
+   * solution.delete's swaps2 and swaps3 would remove. Two solutions are similar when one, turned
+   * by a symmetry the problem's solve drops copies by (the result's rotations; its mirrors where
+   * mirror images are dropped, by the stored Solver settings), has every piece but at most limit
+   * on the same cells, looking the same, as in the other; the pieces of one part are
+   * interchangeable, a piece placed in one and left out of the other never links them, a solution
+   * that no longer fits its pieces is alone, and similar solutions are joined through each other.
+   * The list is taken in the order sortBy and descending give (solution.page's); the first of each
+   * group in it stays. Every solution of a sliding or stacking puzzle, or of a problem without a
+   * result, is alone. A list whose work (comparisons: solutions x turns x sets of 1 to limit
+   * pieces) is above 10 million (0.1 to 0.2 s), or any with background, is compared as a job: the
+   * reply comes at once with job true and found null, solution.swapsProgress tells how far it is
+   * and solution.swapsEnded brings the groups; solution.swapsStop stops it. Else found holds them.
+   * Allowed while the problem's solve runs (the list as it is then). invalid_state while a job of
+   * the problem runs; unsupported for a list too long to compare (over 4 thousand million sets of
+   * pieces).
+   * (solution.json)
+   */
+  'solution.swaps': {
+    params: {
+      problem: ProblemId;
+      /** How many pieces may differ. */
+      limit: 2 | 3;
+      /** The order the list is taken in, solution.page's; default list. */
+      sortBy?: 'list' | 'assembly' | 'level' | 'moves' | 'pieces';
+      descending?: boolean;
+      /** A job whatever the work; default false. */
+      background?: boolean;
+    };
+    result: {
+      /** Compared as a job: solution.swapsEnded brings the groups. */
+      job: boolean;
+      /**
+       * The work: the saved solutions times the turns times the sets of 1 to limit pieces.
+       * @minimum 0
+       */
+      comparisons: number;
+      /** The groups; null for a job. */
+      found: SwapsFound | null;
+    };
+    errors: 'not_found' | 'invalid_state' | 'unsupported';
+  };
+  /**
+   * Stops the comparison of a problem's solutions that solution.swaps started as a job:
+   * solution.swapsEnded follows the reply at once, stopped, with no groups. Does not wait for the
+   * job's thread. invalid_state when no job of the problem runs (one that has ended was told by
+   * its solution.swapsEnded).
+   * (solution.json)
+   */
+  'solution.swapsStop': {
     params: {
       problem: ProblemId;
     };
@@ -7481,6 +7610,41 @@ export interface Events {
     params: AnalyseEvent;
   };
   /**
+   * How far a comparison of a problem's solutions run as a job (solution.swaps) is; at most four
+   * times a second, and not at all for one that ends sooner.
+   * (solution.json)
+   */
+  'solution.swapsProgress': {
+    params: {
+      problem: ProblemId;
+      /** 2 or 3, as asked. */
+      limit: number;
+      /** 0 to 1. */
+      progress: number;
+    };
+  };
+  /**
+   * A comparison of a problem's solutions run as a job ended: found holds the groups, of the list
+   * as it was when solution.swaps was called (found.solutionsVersion), or it was stopped
+   * (solution.swapsStop, after whose reply it comes; the problem removed; the document replaced,
+   * after the replacing call's reply), or failed (failure says why).
+   * (solution.json)
+   */
+  'solution.swapsEnded': {
+    params: {
+      problem: ProblemId;
+      /** 2 or 3, as asked. */
+      limit: number;
+      stopped: boolean;
+      /**
+       * Why there are no groups when it was not stopped (a list too long to compare, an internal
+       * error); null otherwise.
+       */
+      failure: string | null;
+      found: SwapsFound | null;
+    };
+  };
+  /**
    * A solve's state changed, as the engine's poll saw it: states a run passes through within one
    * poll (50 ms) are skipped, the last state of a run (finished, paused, error, or idle after an
    * abort) is always sent, and it comes before the document.changed that gives the run's end its
@@ -7715,6 +7879,8 @@ export const METHOD_NAMES = [
   'solution.deleteDisassembly',
   'solution.get',
   'solution.page',
+  'solution.swaps',
+  'solution.swapsStop',
   'solution.toShapes',
   'solve.abort',
   'solve.continue',
@@ -7768,6 +7934,8 @@ export const EVENT_NAMES = [
   'frame',
   'solution.analyseEnded',
   'solution.analyseProgress',
+  'solution.swapsEnded',
+  'solution.swapsProgress',
   'solve.error',
   'solve.preview',
   'solve.progress',
