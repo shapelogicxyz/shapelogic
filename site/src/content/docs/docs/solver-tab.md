@@ -944,6 +944,11 @@ solutions** works out a solution's disassembly.
   listed before or after the selected one.
 - **All without a disassembly**: removes every solution that has no stored
   disassembly.
+- **Remove swaps of 2 similar pieces**: removes every solution that is
+  another solution with one piece moved or two similar pieces swapped,
+  keeping the first of each such group.
+- **Remove swaps of 2 or 3 similar pieces**: the same, also counting three
+  similar pieces rearranged.
 - **All solutions**: removes all the solutions of this problem.
 
 **Disassemblies**
@@ -962,6 +967,61 @@ analysis uses **Check Rotations** and the **Solver type** as they are set.
 
 **Export to STL** writes each piece the selected solution uses as its own STL
 file, for 3D printing. See [Exports](/docs/exports/#export-solution-pieces-to-stl).
+
+#### Removing swaps of similar pieces
+
+A solve keeps two solutions as different when two pieces of the same size
+trade places, though the layout looks the same to you. Take a square
+dissection with 43 solutions where, in solutions 2 and 3, two pieces of
+width 25 stacked in a column have swapped places, and everything else lies
+where it was. **Remove swaps of 2 similar pieces** finds every such
+solution and keeps one of each group.
+
+Two solutions are counted as the same when every piece but at most two (or
+three, with the second item) lies on exactly the same cells in both. The
+pieces that differ can have notches that move or shift a cell sideways: what
+counts is that all the other pieces are where they were. Solutions are also
+compared turned or mirrored, as far as the solve drops turned and mirrored
+copies (see [Keep Mirror Solutions](#keep-mirror-solutions) and
+[Keep Rotated Solutions](#keep-rotated-solutions)). Similar solutions join
+up through each other, so a group can hold two solutions that differ in
+more pieces. A solution that leaves a piece out is never the same as one
+that places it, and a solution that no longer fits its pieces (they were
+edited after the solve) always stays.
+
+Choosing either item marks the rows that would go in the list and asks
+first. For the square dissection with the first item:
+
+> **Remove 32 solutions?** 43 solutions form 11 groups of solutions that
+> differ only by a swap of 2 similar pieces. The first solution of each
+> group in the list stays. Undo (Ctrl+Z) brings them back.
+
+Open **Details** to see why each one goes, by the numbers the list shows:
+
+- `#3: #2 with 24 x 25 and 20 x 25 swapped`: solution 3 is solution 2 with
+  those two pieces (by shape name, or label) traded.
+- `#34: #1 mirrored, with 17 x 20 and 20 x 25 swapped`: solution 1 seen in
+  a mirror, then two pieces swapped.
+- `#5: #1 with 22 x 24, 24 x 25 and 22 x 25 rearranged`: three pieces
+  shuffled, with **Remove swaps of 2 or 3 similar pieces** only (it leaves 8
+  of the 43).
+
+A solution that is another one turned, with no piece changed, reads
+`#k: #j turned`. A long list shows the first 500 lines and counts the rest.
+
+**Remove** deletes them as one undo step; **Cancel** clears the marks. When
+there is nothing to remove, "No swapped solutions" flashes. The first
+solution of each group **in the list's current order** stays, so sort the
+list first (by level or moves, say) to keep the hardest or easiest of each
+group. Only the saved list changes: the problem's counts of assemblies and
+solutions stay as the solve found them, as with the other Remove items. A
+very long list is compared in the background, its progress and **Cancel**
+shown above the menu.
+
+Both items are shown for brick puzzles only (Tilted Square trays
+included), not for sliding and stacking puzzles, whose solutions are
+moves, not layouts. The [command line](/docs/command-line/#--swaps-remove-swaps-of-similar-pieces)
+does the same for a saved file with `--swaps`.
 
 ### Piece display
 
