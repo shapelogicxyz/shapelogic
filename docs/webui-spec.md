@@ -546,7 +546,24 @@ it all).
   checked").
 - **Actions**: Analyse disassembly (for solutions stored without one),
   Export to STL, **Remove assemblies**: this solution only, all before this
-  one, all after this one, all without a disassembly, all (each asks first).
+  one, all after this one, all without a disassembly, **Remove swaps of 2
+  similar pieces** and **Remove swaps of 2 or 3 similar pieces** (brick
+  puzzles only, tilted trays included; docs/PLAN_REVIEW/SWAP-DEDUPLICATION-PLAN.md),
+  all (each asks first). A Remove swaps item calls `solution.swaps` in the
+  list's sort, marks the rows that would go (`will-del`) and asks "Remove
+  32 solutions?" ("43 solutions form 11 groups of solutions that differ
+  only by a swap of 2 similar pieces. The first solution of each group in
+  the list stays. Undo (Ctrl+Z) brings them back."), with a Details fold
+  of a line for each solution that goes, by the numbers the list shows
+  ("#3: #2 with 24 x 25 and 20 x 25 swapped", "#34: #1 mirrored, with
+  17 x 20 and 20 x 25 swapped", "#k: #j turned, with A moved", "#5: #1
+  with 22 x 24, 24 x 25 and 22 x 25 rearranged", "#k: #j turned" for a
+  copy by a turn alone; at most 500, then how many more); Remove sends
+  `solution.delete` `swaps2`/`swaps3` in the same sort (one undo step the
+  engine names), Cancel clears the marks, and nothing to remove flashes
+  "No swapped solutions". A list too big to compare in the reply is a job:
+  its progress and Cancel (`solution.swapsStop`) in the analysis box, the
+  question when `solution.swapsEnded` brings the groups.
 - **Piece display**: chips per piece cycling solid → wireframe → hidden,
   Show all; "show through solid pieces" for wireframes.
 

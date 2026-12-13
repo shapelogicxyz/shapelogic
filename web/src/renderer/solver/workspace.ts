@@ -41,6 +41,7 @@ import type {
   SolveOptions,
   SolveProgress,
   SolveState,
+  SwapsFound,
   TiltSlope,
 } from '../../engine/api.generated.ts';
 import { EngineError, isQuietError } from '../../engine/errors.ts';
@@ -50,7 +51,7 @@ import { isActive } from '../state/solves.ts';
 import type { SolveRecord, Solves } from '../state/solves.ts';
 import type { Store } from '../state/store.ts';
 import { CACHE_DELETED } from '../shell/cache-events.ts';
-import { askConfirm } from '../shell/confirm.ts';
+import { askConfirm, CONFIRM_ID } from '../shell/confirm.ts';
 import { askChoice, closeDialog, dialogOpen, onDialogsClosed, tell } from '../shell/dialog.ts';
 import { byId } from '../shell/dom.ts';
 import { addEscapeStep, ESC_ORDER } from '../shell/escape.ts';
@@ -123,6 +124,8 @@ import { RunQuestions } from './run-questions.ts';
 import { searchHelpLinkHtml } from './search-help.ts';
 import { withSearchType } from './search-type.ts';
 import { emptyText, statusLine, tagHtml } from './run-text.ts';
+import { NO_SWAPS, SWAPS_OK, swapsEndedFlash, swapsQuestion } from './swaps-text.ts';
+import type { SwapLimit } from './swaps-text.ts';
 import { openPlacements } from '../entities/placements-dialog.ts';
 import { sameTilt, tiltName } from '../state/other-tilts.ts';
 import { unfitIds, unfitNote } from '../state/tilted.ts';
@@ -152,7 +155,22 @@ export type Board = Methods['stacking.board']['result'];
 export type SavedSearch = NonNullable<Methods['solve.status']['result']['savedSearch']>;
 
 /** What the Remove menu removes (solution.delete's `which`). */
-export type RemoveWhich = 'one' | 'before' | 'after' | 'withoutDisassembly' | 'all';
+export type RemoveWhich =
+  'one' | 'before' | 'after' | 'withoutDisassembly' | 'swaps2' | 'swaps3' | 'all';
+
+/** Remove swaps' order: the list's sort when it was asked (so the first of each group as shown stays). */
+interface SwapsOrder {
+  sortBy: SortKey;
+  descending: boolean;
+}
+
+/** A Remove swaps comparison the engine runs as a job (solution.swaps' `job`): its progress, then its question. */
+export interface SwapsJob extends SwapsOrder {
+  problem: string;
+  limit: SwapLimit;
+  /** 0 to 1 (solution.swapsProgress). */
+  progress: number;
+}
 
 /** An analysis this client started: what it takes apart, for the ones that did not come apart. */
 interface AnalysisRun {
@@ -213,6 +231,8 @@ export class SolverWorkspace {
   descending = false;
   view: 'list' | 'slider' = 'list';
   pager: SolutionPager | null = null;
+  /** A Remove swaps comparison run as a job, until solution.swapsEnded; null otherwise. */
+  swapsJob: SwapsJob | null = null;
   /**
    * The Solutions card's tab of a Tilted Square problem: null for the tray's
    * own tilt (the solve's solutions), else one of the other tilts (its kept
@@ -484,6 +504,31 @@ export class SolverWorkspace {
         this.explorer.pieceDragged(piece, dx, dy);
       },
     };
+    store.engine.on('solution.swapsProgress', (p) => {
+      const job = this.swapsJob;
+      if (job?.problem === p.problem && job.limit === p.limit) {
+        job.progress = p.progress;
+        this.solCard.renderAnalysis();
+      }
+    });
+    store.engine.on('solution.swapsEnded', (p) => {
+      const job = this.swapsJob;
+      if (job?.problem !== p.problem || job.limit !== p.limit) {
+        return;
+      }
+      this.swapsJob = null;
+      this.solCard.renderAnalysis();
+      if (p.found === null) {
+        flash(swapsEndedFlash(p.stopped, p.failure), 5000);
+      } else if (p.problem === this.current && this.tiltTab === null) {
+        void this.askSwaps(
+          p.problem,
+          job.limit,
+          { sortBy: job.sortBy, descending: job.descending },
+          p.found,
+        );
+      }
+    });
     store.subscribe((c) => {
       if (c.kind === 'document') {
         this.documentChanged();
@@ -508,6 +553,11 @@ export class SolverWorkspace {
       } else if (c.kind === 'status') {
         if (!store.running) {
           this.shown = -1;
+          // an engine that stopped ends its jobs without a word
+          if (this.swapsJob !== null) {
+            this.swapsJob = null;
+            this.solCard.renderAnalysis();
+          }
         }
         // an engine started again knows nothing of the preview asked of the last
         this.previewFor = { generation: -1, problem: null };
@@ -3148,6 +3198,10 @@ export class SolverWorkspace {
     if (this.edits.refuse(this.running || this.analysing)) {
       return;
     }
+    if (which === 'swaps2' || which === 'swaps3') {
+      void this.removeSwaps(problem, which === 'swaps2' ? 2 : 3);
+      return;
+    }
     const needsRow = which === 'one' || which === 'before' || which === 'after';
     if (needsRow && row === null) {
       return;
@@ -3182,10 +3236,110 @@ export class SolverWorkspace {
     });
   }
 
+  /**
+   * Remove swaps of 2 (or 2 or 3) similar pieces: solution.swaps in the
+   * list's order, then the question over its groups; a big list is
+   * compared as a job (its progress and Cancel in the analysis box), the
+   * question coming with solution.swapsEnded.
+   */
+  private async removeSwaps(problem: string, limit: SwapLimit): Promise<void> {
+    if (this.swapsJob !== null) {
+      flash('Swapped solutions are being found already');
+      return;
+    }
+    const order: SwapsOrder = {
+      sortBy: this.pager?.sortBy ?? this.sortBy,
+      descending: this.pager?.descending ?? this.descending,
+    };
+    try {
+      const r = await this.edits.track(
+        this.store.engine.call('solution.swaps', { problem, limit, ...order }),
+      );
+      if (r.job) {
+        // (its swapsEnded comes after this reply: the job is known when it does)
+        this.swapsJob = { problem, limit, ...order, progress: 0 };
+        this.solCard.renderAnalysis();
+      } else if (r.found !== null) {
+        await this.askSwaps(problem, limit, order, r.found);
+      }
+    } catch (e) {
+      reportError(e, 'Remove swaps');
+    }
+  }
+
+  /** The question over a list's groups (the rows that go marked), and the removal on Remove. */
+  private async askSwaps(
+    problem: string,
+    limit: SwapLimit,
+    order: SwapsOrder,
+    found: SwapsFound,
+  ): Promise<void> {
+    if (found.remove === 0) {
+      flash(NO_SWAPS);
+      return;
+    }
+    const numbers = await this.solutionNumbers(problem);
+    const q = swapsQuestion(found, limit, (id) => numbers.get(id) ?? '?');
+    if (q === null || problem !== this.current) {
+      return;
+    }
+    this.solCard.mark(new Set(found.removed.map((r) => r.solution)));
+    const k = await askChoice(
+      CONFIRM_ID,
+      q.title,
+      q.text,
+      [
+        { key: 'cancel', label: 'Cancel', tip: 'Close this question without doing anything' },
+        { key: 'ok', label: SWAPS_OK, kind: 'danger' },
+      ],
+      { details: q.details },
+    );
+    if (k === 'ok') {
+      await this.doRemove(problem, limit === 2 ? 'swaps2' : 'swaps3', null, order);
+    }
+    this.solCard.mark(null);
+  }
+
+  /** Stops the Remove swaps comparison run as a job; its swapsEnded follows. */
+  async stopSwaps(): Promise<void> {
+    const job = this.swapsJob;
+    if (job === null) {
+      return;
+    }
+    try {
+      await this.store.engine.call('solution.swapsStop', { problem: job.problem });
+    } catch (e) {
+      // ended meanwhile: its swapsEnded told it
+      if (!(e instanceof EngineError && e.errc === 'invalid_state')) {
+        reportError(e, 'Cancel');
+      }
+    }
+  }
+
+  /** Each saved solution's number as the list shows it (its assembly number plus one), by id. */
+  private async solutionNumbers(problem: string): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (let offset = 0; ; offset += LIMITS.solutions.page) {
+      const page = await this.store.engine.call('solution.page', {
+        problem,
+        sortBy: 'list',
+        offset,
+        limit: LIMITS.solutions.page,
+      });
+      for (const r of page.rows) {
+        out.set(r.id, String(r.assembly + 1));
+      }
+      if (offset + page.rows.length >= page.total || page.rows.length === 0) {
+        return out;
+      }
+    }
+  }
+
   private async doRemove(
     problem: string,
     which: RemoveWhich,
     solution: string | null,
+    order: SwapsOrder | null = null,
   ): Promise<void> {
     const before = this.problem?.saved ?? 0;
     this.player.holdOpen();
@@ -3198,6 +3352,7 @@ export class SolverWorkspace {
           ...(solution !== null && (which === 'one' || which === 'before' || which === 'after')
             ? { solution }
             : {}),
+          ...(order !== null && (which === 'swaps2' || which === 'swaps3') ? order : {}),
         }),
       (rev) => this.whenShown(rev),
     );

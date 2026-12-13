@@ -40,6 +40,7 @@ import {
   REWRITE_NOTE,
 } from './performance.ts';
 import type { RemoveWhich, SolverWorkspace } from './workspace.ts';
+import { swapsProgressText } from './swaps-text.ts';
 import { animationOf, exportsAllowed } from '../export/exports.ts';
 import type { FileExport } from '../export/exports.ts';
 
@@ -58,7 +59,7 @@ const SORTS: readonly [SortKey, string, string, string][] = [
 
 /** An item of the Manage menu: its key, label, tooltip and key text; a heading; a rule. */
 type MenuEntry =
-  | { k: string; label: string; title: string; kb: string; needsTakeApart?: true }
+  | { k: string; label: string; title: string; kb: string; needsTakeApart?: true; brickOnly?: true }
   | { head: string }
   | 'hr';
 
@@ -83,6 +84,21 @@ const MENU: readonly MenuEntry[] = [
     label: 'All without a disassembly',
     title: 'Remove every solution that has no stored disassembly',
     kb: 'w/o DA',
+  },
+  {
+    k: 'sw2',
+    label: 'Remove swaps of 2 similar pieces',
+    title:
+      'Remove the solutions that are another solution with one piece moved or two similar pieces swapped; the first of each stays',
+    kb: 'Swaps 2',
+    brickOnly: true,
+  },
+  {
+    k: 'sw3',
+    label: 'Remove swaps of 2 or 3 similar pieces',
+    title: 'The same, also counting three similar pieces rearranged',
+    kb: 'Swaps 3',
+    brickOnly: true,
   },
   {
     k: 'all',
@@ -137,9 +153,18 @@ export function canTakeApart(ws: { family: Family; canDisassemble: boolean }): b
   return ws.family === 'brick' && ws.canDisassemble;
 }
 
-/** The Manage menu's HTML; without the analyses where nothing can be taken apart. */
-export function manageMenu(takeApart: boolean): string {
-  return MENU.filter((e) => takeApart || typeof e !== 'object' || !('needsTakeApart' in e))
+/**
+ * The Manage menu's HTML; without the analyses where nothing can be taken
+ * apart, and without the swaps off a brick puzzle (`brick`: a sliding or
+ * stacking puzzle's solutions are move sequences, not layouts).
+ */
+export function manageMenu(takeApart: boolean, brick: boolean): string {
+  return MENU.filter(
+    (e) =>
+      typeof e !== 'object' ||
+      'head' in e ||
+      ((takeApart || e.needsTakeApart !== true) && (brick || e.brickOnly !== true)),
+  )
     .map((e) =>
       e === 'hr'
         ? '<hr>'
@@ -188,10 +213,21 @@ export class SolutionsCard {
    */
   private perfLive: { f: SlideForecast; at: number } | null = null;
   private perfTimer: number | null = null;
+  /** The rows a Remove swaps question marks as going (its `will-del` preview), while it is asked. */
+  private marked: ReadonlySet<string> | null = null;
 
   constructor(ws: SolverWorkspace) {
     this.ws = ws;
     this.wire();
+  }
+
+  /**
+   * Marks the rows that would go (solution ids), as the Manage menu's
+   * preview does, kept on rows drawn as the list scrolls; null clears them.
+   */
+  mark(ids: ReadonlySet<string> | null): void {
+    this.marked = ids;
+    this.renderRows();
   }
 
   /** Draws the card. */
@@ -584,12 +620,15 @@ export class SolutionsCard {
       this.maxSteps = Math.max(this.maxSteps, r.steps ?? 0);
       const has = r.disassembly !== 'none';
       const da = daCell(r, ws.inseparable(r.id));
-      html += `<div class="lrow ${i === ws.sel ? 'sel' : ''}" role="option" aria-selected="${String(i === ws.sel)}" style="top:${top}px" data-i="${String(i)}" data-id="${r.id}" data-index="${String(r.index)}" data-da="${r.disassembly}"><span class="c1">${String(r.assembly + 1)}</span><span class="c2 ${has ? '' : 'mut'}" title="${esc(r.movesText ?? '')}">${has ? esc(r.movesText ?? '') : '—'}</span><span class="c3 ${has ? '' : 'mut'}">${has ? `<i style="width:${String(Math.round(((r.steps ?? 0) / this.maxSteps) * 100))}%"></i><b>${movesOf(r)}</b>` : '—'}</span><span class="c4">${String(r.pieces)}</span><span class="c5 ${da[0]}" title="${da[2]}">${da[1]}</span></div>`;
+      const goes = this.marked?.has(r.id) === true ? ' will-del' : '';
+      html += `<div class="lrow${goes} ${i === ws.sel ? 'sel' : ''}" role="option" aria-selected="${String(i === ws.sel)}" style="top:${top}px" data-i="${String(i)}" data-id="${r.id}" data-index="${String(r.index)}" data-da="${r.disassembly}"><span class="c1">${String(r.assembly + 1)}</span><span class="c2 ${has ? '' : 'mut'}" title="${esc(r.movesText ?? '')}">${has ? esc(r.movesText ?? '') : '—'}</span><span class="c3 ${has ? '' : 'mut'}">${has ? `<i style="width:${String(Math.round(((r.steps ?? 0) / this.maxSteps) * 100))}%"></i><b>${movesOf(r)}</b>` : '—'}</span><span class="c4">${String(r.pieces)}</span><span class="c5 ${da[0]}" title="${da[2]}">${da[1]}</span></div>`;
     }
     setHtml(space, html);
     // the rows shown, readable from outside (the e2e tests compare them with solution.page)
     space.dataset.first = String(first);
     space.dataset.current = String(pager.current(first, Math.max(first + 1, last)));
+    // the rows a Remove swaps question marks, drawn or not (for the e2e tests)
+    space.dataset.marked = String(this.marked?.size ?? 0);
   }
 
   private renderSlider(n: number): void {
@@ -730,14 +769,25 @@ export class SolutionsCard {
     );
   }
 
-  /** An analysis under way: its progress and Stop. */
-  private renderAnalysis(): void {
+  /** An analysis under way: its progress and Stop; else a Remove swaps comparison run as a job: its progress and Cancel. */
+  renderAnalysis(): void {
     const ws = this.ws;
     const a = ws.record?.analysis ?? null;
     const el = byId('slvAna');
     const on = a?.active === true;
-    el.classList.toggle('show', on);
+    // the problem's solutions compared as a job for Remove swaps: its progress and Cancel
+    const sw = ws.swapsJob?.problem === ws.current ? ws.swapsJob : null;
+    el.classList.toggle('show', on || sw !== null);
     el.dataset.active = on ? '1' : '0';
+    el.dataset.swaps = sw === null ? '0' : '1';
+    if (!on && sw !== null) {
+      const [what, pct] = swapsProgressText(sw.limit, sw.progress);
+      setHtml(
+        el,
+        `<div class="t"><b>${esc(what)}</b><span id="slvAnaN">${pct}</span></div><div class="slv-prog"><div class="bar"><i style="width:${(sw.progress * 100).toFixed(1)}%"></i></div><button class="btn sm" data-a="stopSwaps" title="Stop comparing the solutions; nothing is removed">Cancel</button></div>`,
+      );
+      return;
+    }
     if (!on) {
       setHtml(el, '');
       return;
@@ -895,7 +945,7 @@ export class SolutionsCard {
               : k === 'nda'
                 ? r.dataset.da === 'none'
                 : k === 'all';
-      r.classList.toggle('will-del', goes);
+      r.classList.toggle('will-del', goes || this.marked?.has(r.dataset.id ?? '') === true);
     }
   }
 
@@ -906,6 +956,8 @@ export class SolutionsCard {
       before: 'before',
       after: 'after',
       nda: 'withoutDisassembly',
+      sw2: 'swaps2',
+      sw3: 'swaps3',
       all: 'all',
     };
     const which = remove[k];
@@ -1018,7 +1070,7 @@ export class SolutionsCard {
       this.menuOpen = true;
       openPop(
         b,
-        manageMenu(canTakeApart(ws)),
+        manageMenu(canTakeApart(ws), ws.family === 'brick'),
         (k) => {
           this.menuOpen = false;
           this.preview(null);
@@ -1048,6 +1100,8 @@ export class SolutionsCard {
     byId('slvAna').addEventListener('click', (e) => {
       if ((e.target as Element).closest('[data-a="stopAnalysis"]') !== null) {
         void ws.stopAnalysis();
+      } else if ((e.target as Element).closest('[data-a="stopSwaps"]') !== null) {
+        void ws.stopSwaps();
       }
     });
     byId('slvPcs').addEventListener('click', (e) => {

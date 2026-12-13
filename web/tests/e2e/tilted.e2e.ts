@@ -343,6 +343,8 @@ test('Triple Play opened and solved: turned over, and one face up', async () => 
     await page.click('#slvAct [data-a="manage"]');
     await expect(page.locator('#pop [data-k="at"]')).toBeVisible();
     await expect(page.locator('#pop [data-k^="ad"]')).toHaveCount(0);
+    // Remove swaps is offered: a tilted tray's assemblies are layouts
+    await expect(page.locator('#pop [data-k^="sw"]')).toHaveCount(2);
     await page.keyboard.press('Escape');
   } finally {
     await a.close();
