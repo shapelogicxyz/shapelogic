@@ -1,0 +1,11 @@
+Name - X size in mm - Y size in mm
+Piece 1 - 21.4 - 25.2
+Piece 2 - 22.7 - 25.2
+Piece 3 - 22.7 - 31.5
+Piece 4 - 25.2 - 31.5
+Piece 5 - 22.7 - 29
+Piece 6 - 26.5 - 29
+Piece 7 - 30.2 - 31.5
+Piece 8 - 27.7 - 30.2
+Piece 9 - 27.7 - 31.5
+Tray - 82.6 - 82.6

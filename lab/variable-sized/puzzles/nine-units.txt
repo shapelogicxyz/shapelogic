@@ -1,0 +1,11 @@
+Name - X - Y
+Piece 1 - 17 - 20
+Piece 2 - 18 - 20
+Piece 3 - 18 - 25
+Piece 4 - 20 - 25
+Piece 5 - 18 - 23
+Piece 6 - 21 - 23
+Piece 7 - 24 - 25
+Piece 8 - 22 - 24
+Piece 9 - 22 - 25
+Tray - 65 - 65
