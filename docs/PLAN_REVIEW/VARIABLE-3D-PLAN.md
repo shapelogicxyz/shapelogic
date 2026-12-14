@@ -1,7 +1,7 @@
 # Plan: Variable Sized 3D Cubes (boxes with sizes in a box)
 
 **Not built (2026-12-13).** Nothing of this plan is built and it has no
-worktree yet: step 0 makes it. The search exists as a lab program
+worktree yet: the build plan's step 0 makes it. The search exists as a lab program
 (`lab/variable-sized/box_lab.cpp`, on main), checked against a brute
 force.
 
@@ -38,10 +38,13 @@ puzzle of boxes can be drawn as a Bricks puzzle with a cell a
 millimeter, but a 50 mm cube is then 125 000 cells; here a piece is
 three numbers, and the search's work does not grow with its size.
 
-**How it stands to the tray plan.** Its stage L can run at any time;
-its stages A to E are built once the tray plan's stages A to F are on
-main (the tray plan's "The order of the two plans" has the whole order),
-and follow them: a shape that carries a
+**How it stands to the tray plan.** Both are built together, on one
+branch, by a coordinator that follows
+[VARIABLE-BUILD-PLAN.md](VARIABLE-BUILD-PLAN.md) ("the build plan"): it
+has the order of both plans' stages, and is right where it and a stage
+here disagree about order, branch, commits or a go or no-go. This plan's
+stage L comes first of all; its stages A to E come after the tray plan's
+stages A to F, and follow them: a shape that carries a
 size, a mark on the puzzle, a search of its own launched by the session.
 Each stage below says only what differs.
 
@@ -133,7 +136,7 @@ reasoning effort. Each step's section repeats it on its **Agent:** line.
 
 | Step | What | Agent | Why |
 |---|---|---|---|
-| 0 | The worktree `feature_variable-3d` and its branch from main, the builds | Opus 5.5, low | Git commands and `just` recipes. |
+| 0 | The worktree and its builds | the build plan's step 0 | One worktree for both plans. |
 | L | Speed in the lab | Fable 5.2, xhigh | Edges taken from what is placed, threads, one piece's turns fixed; go or no-go on pieces turned six ways. |
 | A | Model and file | Opus 5.5, high | The size, the mark, the file, as the tray plan's stage A. |
 | B | Document rules, engine and API | Opus 5.5, high | As the tray plan's stage B. |
@@ -159,21 +162,16 @@ The tray plan's "Rules for every stage", all of them, with `<boxed>` for
   branch only. The stage's agent does not commit: it leaves its changes
   unstaged and writes the commit message to a file in the scratchpad.
   Once the stage's checks pass, the coordinator stages every change in
-  the worktree and commits it on `feature/variable-3d` with that message,
+  the worktree and commits it on `feature/variable-sized` with that message,
   the trailer set to the session's attribution line. One commit per
   stage, step or audit; an audit's fixes are a commit of their own. No
   push, and no merge into main, until the user says.
 
 ## Step 0: the worktree
 
-**Agent:** Opus 5.5, low.
-
-`git -C /Users/colin/git/shapelogic/shapelogic worktree add
-/Users/colin/git/shapelogic/feature_variable-3d -b feature/variable-3d
-main`. In it: `just build`, `just build release`, `just app-install`,
-then in `web/`: `node node_modules/electron/install.js`. Stage L needs
-only the lab, which is on main. Before stage A the branch takes main in,
-with the tray plan's stages A to F on it.
+The build plan's step 0 makes it, for both plans:
+`/Users/colin/git/shapelogic/feature_variable-sized`, on the branch
+`feature/variable-sized`.
 
 ## Stage L: speed in the lab
 
@@ -196,7 +194,8 @@ before it is timed, one run at a time on a quiet machine:
 **Go or no-go**, written here with the numbers: go when the eight-box
 sets with pieces turned run to the end in under a minute on all threads.
 If not, the mode is built with "Pieces may be turned" off by default and
-a warning beside it, or the user stops the plan.
+a warning beside it that says what turning costs. The build goes on
+either way (the build plan's gate G1).
 
 ## Stage A: model and file
 
@@ -301,7 +300,7 @@ This plan's Status, and the plan moved to `docs/PLAN_FINISHED/`.
 
 | Step | Status |
 |---|---|
-| 0 | not started |
+| 0 | the build plan's step 0 |
 | L | not started (the lab's first version exists: see "What the lab found") |
 | A | not started |
 | B | not started |

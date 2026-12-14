@@ -1,7 +1,8 @@
 # Plan: Variable Sized 2D Polygons (pieces with sizes and 45° corners, not cells)
 
 **Not built (2026-12-13).** Nothing of this plan is built and it has no
-worktree: step 0 makes it. The lab is on main (`lab/variable-sized/`, see
+worktree: the build plan's step 0 makes it (see "The order of the two
+plans"). The lab is on main (`lab/variable-sized/`, see
 its README: the prototype's search with switches, metrics, a brute force
 and a benchmark, for experiments before stage C). A prototype of the
 search exists outside git (see "The prototype").
@@ -314,8 +315,7 @@ reasoning effort. Each step's section repeats it on its **Agent:** line.
 
 | Step | What | Agent | Why |
 |---|---|---|---|
-| 0.1 | The worktree `feature_variable-2d` and its branch from main | Opus 5.5, low | Git commands; nothing to decide. |
-| 0.2 | The builds there | Opus 5.5, low (the agent of 0.1, same run) | `just build`, `just build release`, `just app-install`. |
+| 0 | The worktree and its builds | the build plan's step 0 | One worktree for both plans. |
 | L | Corner cuts in the lab | Fable 5.2, xhigh | The order and the slide for cuts of any depth, proven against the brute force; go or no-go on deep cuts before anything is built. |
 | A | Geometry, model and file | Opus 5.5, high | The size on a shape, the mark on the puzzle, the file; the fan-out checked first. |
 | B | Document rules, engine and API | Opus 5.5, high | The commands, the guards on what has no meaning here, the schema. |
@@ -336,23 +336,12 @@ run on Opus 5.5 at xhigh, and the Status says so.
 
 ## The order of the two plans
 
-This plan and [VARIABLE-3D-PLAN.md](VARIABLE-3D-PLAN.md) are both built
-before a release, and the user left the order to the builder
-(2026-12-13). It is:
-
-1. Stage L of both plans, in the lab. They decide each mode's scope and
-   need nothing built; either first, or side by side in the two
-   worktrees.
-2. This plan's stages A to F (model, engine, search, session, command
-   line), then merged into main when the user says.
-3. The 3D plan's stages A to E on that main: it follows this plan's
-   sized shapes and session.
-4. The app: this plan's stages G and H, then the 3D plan's stage F, so
-   that the New menu and the size fields are made with both modes in
-   view.
-5. Both second audits, then stage I here and stage G there.
-
-A plan's branch takes main in before each of its turns.
+This plan and [VARIABLE-3D-PLAN.md](VARIABLE-3D-PLAN.md) are built
+together, on one branch, by a coordinator that follows
+[VARIABLE-BUILD-PLAN.md](VARIABLE-BUILD-PLAN.md) ("the build plan"): it
+has the order of both plans' stages, what is checked between them, and
+what is done at each go or no-go. Where it and a stage here disagree
+about order, branch, commits or a go or no-go, the build plan is right.
 
 ## Rules for every stage
 
@@ -371,22 +360,16 @@ A plan's branch takes main in before each of its turns.
   branch only. The stage's agent does not commit: it leaves its changes
   unstaged and writes the commit message to a file in the scratchpad.
   Once the stage's checks pass, the coordinator stages every change in
-  the worktree and commits it on `feature/variable-2d` with that
+  the worktree and commits it on `feature/variable-sized` with that
   message, the trailer set to the session's attribution line. One commit
   per stage, step or audit; an audit's fixes are a commit of their own.
   No push, and no merge into main, until the user says.
 
 ## Step 0: the worktree
 
-**Agent:** Opus 5.5, low (0.1 and 0.2 in one run).
-
-0.1. `git -C /Users/colin/git/shapelogic/shapelogic worktree add
-/Users/colin/git/shapelogic/feature_variable-2d -b feature/variable-2d
-main`.
-
-0.2. In it: `just build`, `just build release`, `just app-install`, then
-in `web/`: `node node_modules/electron/install.js` (a new worktree's
-`npm ci` leaves Electron's binary out).
+The build plan's step 0 makes it, for both plans:
+`/Users/colin/git/shapelogic/feature_variable-sized`, on the branch
+`feature/variable-sized`.
 
 ## Stage L: corner cuts in the lab
 
@@ -417,8 +400,10 @@ samples run to the end in minutes. The largest side and cut that still
 do is the mode's limit (100 mm unless the numbers say lower). If deep
 cuts do not,
 the mode is built with cuts of at most half a side (octagons and
-shallow corners, which the lab has proven) and the designer refuses a
-deeper cut with that reason; the user decides before stage A.
+shallow corners, which the lab has proven), the designer refuses a
+deeper cut with that reason, and the presets that need one are left out.
+The build goes on either way (the build plan's gate G2); the user can
+ask for deep cuts again later.
 
 ## Stage A: geometry, model and file
 
@@ -541,8 +526,8 @@ an example if so.
 **Agent:** Fable 5.2, xhigh.
 
 With a release build, one solve at a time on a quiet machine: the
-table's times, then the user's table at bevels 0.5 and 0.9 mm in the
-82.6 mm tray as the benchmark (`tests/bench/`).
+table's times, then stage L's samples and the user's nine pieces in
+whole units (tray 65, bevel 1) as the benchmark (`tests/bench/`).
 
 - Threads: the first placements made into tasks for the solve's
   `ThreadPool`, the packings merged in a fixed order so the result does
@@ -554,9 +539,10 @@ table's times, then the user's table at bevels 0.5 and 0.9 mm in the
 - The limits: the time against the largest side and cut, to confirm
   stage L's limit or lower it.
 
-Write the measurements into this plan. Go on if the 0.5 mm benchmark
-runs in a few minutes on all threads; if not, say what it costs and ask
-the user before stage E.
+Write the measurements into this plan. Go when the benchmark runs to
+the end in a few minutes on all threads. If it does not, the build goes
+on (the build plan's gate G3): the Solver's note says the search may be
+long, and the packings limit is on by default.
 
 ## Stage E: the solve session
 
@@ -693,7 +679,7 @@ plan moved to `docs/PLAN_FINISHED/`.
 
 | Step | Status |
 |---|---|
-| 0 | not started (a first worktree, `feature_beveled-tray`, held only the lab; the lab went to main and that worktree and its branch were removed, 2026-12-13) |
+| 0 | the build plan's step 0 (a first worktree, `feature_beveled-tray`, held only the lab; the lab went to main and that worktree was removed, 2026-12-13) |
 | L | not started |
 | A | not started |
 | B | not started |
